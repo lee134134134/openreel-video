@@ -10,9 +10,9 @@ import { RenderedVideoCard } from "./RenderedVideoCard";
 import type { VideogenJobDTO } from "@openreel/plugin-sdk";
 
 const SUGGESTIONS = [
-  "用 4 页幻灯片介绍一款轻便相机，并配上解说旁白",
-  "做一份 16:9 横屏的咖啡店开业分享演示文稿",
-  "生成 3 页极简风格的 AI 工具介绍幻灯片",
+  "拍一部 30 秒的城市清晨短片，纪实旁白，真实自然光",
+  "做一支 16:9 的咖啡店开业电影感短片，温暖日常",
+  "生成 4 个镜头的产品故事，写实摄影，画面里不要文字",
 ];
 
 type ThreadItem =
@@ -64,8 +64,8 @@ export function ServerChatThread(): JSX.Element {
       {empty && (
         <div className="flex min-h-full flex-col items-center justify-center px-3 text-center">
           <div className="grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent"><Sparkles size={20} aria-hidden /></div>
-          <h2 className="mt-3 text-[13px] font-semibold text-fg">从一句话开始做演示文稿</h2>
-          <p className="mt-1 max-w-64 text-[11px] leading-relaxed text-fg-muted">服务器会生成演示大纲，确认后逐页生成 Apple 风格静态幻灯片并配上解说旁白。</p>
+          <h2 className="mt-3 text-[13px] font-semibold text-fg">从一句话开始拍一部片子</h2>
+          <p className="mt-1 max-w-64 text-[11px] leading-relaxed text-fg-muted">服务器会先给分镜大纲，确认后用 AI 摄影与电影运镜生成写实成片，并配上解说旁白。</p>
           <div className="mt-4 w-full space-y-1.5">
             {SUGGESTIONS.map((suggestion) => <Button key={suggestion} label={suggestion} variant="ghost" size="sm" onClick={() => void send(suggestion)} className="h-auto w-full whitespace-normal border border-border px-2.5 py-2 text-left text-[11px] leading-relaxed" />)}
           </div>

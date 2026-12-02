@@ -117,6 +117,7 @@ xcuserdata/
 /services/cosyvoice/CosyVoice/
 /services/cosyvoice/pretrained_models/
 /services/cosyvoice/.ready
+/services/cosyvoice/__pycache__/
 
 # CosyVoice service logs
 /services/cosyvoice/*.log

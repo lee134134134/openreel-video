@@ -39,7 +39,7 @@ export class VideogenService {
     const now = this.sqlite.now();
     this.sqlite.get().prepare(
       "INSERT INTO videogen_jobs (id, state, progress, stage, error, plan, adapter_id, project_id, duration_sec, video_path, created_at, updated_at) VALUES (?, 'draft', 0, NULL, NULL, ?, ?, ?, NULL, NULL, ?, ?)",
-    ).run(id, JSON.stringify(this.normalizePlan(plan)), adapterId ?? "local-compose", projectId ?? null, now, now);
+    ).run(id, JSON.stringify(this.normalizePlan(plan)), adapterId ?? "cinematic", projectId ?? null, now, now);
     return this.get(id)!;
   }
 
@@ -155,7 +155,7 @@ export class VideogenService {
       const count = initial.plan.scenes.length;
       for (let index = 0; index < count; index += 1) {
         const scene = initial.plan.scenes[index];
-        this.update(jobId, { stage: `第 ${index + 1}/${count} 页幻灯片与配音`, progress: (index / count) * 0.5 });
+        this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5 });
         const clip = await adapter.generateScene(scene, {
           outDir,
           width: dims.width,
@@ -168,7 +168,7 @@ export class VideogenService {
         clips.push(clip);
         this.update(jobId, { progress: ((index + 1) / count) * 0.5 });
       }
-      this.update(jobId, { stage: "合成演示成片", progress: 0.5 });
+      this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
       const render = this.render.create("videogen-compose", {
         videogenJobId: jobId,
         clips: clips.map((clip, index) => ({
@@ -191,7 +191,7 @@ export class VideogenService {
         const row = this.render.get(render.id);
         if (!row) throw new Error(`合成任务丢失: ${render.id}`);
         if (row.state === "failed" || row.state === "cancelled") throw new Error(row.error || "FFmpeg 合成失败");
-        this.update(jobId, { stage: "合成演示成片", progress: Math.min(0.98, 0.5 + row.progress * 0.48) });
+        this.update(jobId, { stage: "合成电影成片", progress: Math.min(0.98, 0.5 + row.progress * 0.48) });
         if (row.state === "done") {
           if (!row.outputUrl) throw new Error("合成完成但缺少输出地址");
           const filename = path.basename(row.outputUrl);
@@ -199,7 +199,7 @@ export class VideogenService {
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
           const warnings: string[] = [];
           if (clips.some((clip) => clip.placeholder)) {
-            warnings.push("部分场景使用占位画面（未配置 IMAGE_BASE_URL / IMAGE_API_KEY，且 LLM 插画生成失败）");
+            warnings.push("部分场景未使用电影级画面（电影引擎未配置图像模型或生成失败）");
           }
           const tts = selectPreferredTts(this.ttsRegistry.list(), process.env as Record<string, string | undefined>);
           if (tts.id === "mock") {

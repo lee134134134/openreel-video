@@ -205,7 +205,7 @@ const DEFAULT_PANELS: Record<PanelId, PanelState> = {
   audioMixer: { visible: false, width: 300 },
   colorGrading: { visible: false, width: 400 },
   subtitles: { visible: false, width: 300 },
-  agentChat: { visible: false, width: 380 },
+  agentChat: { visible: true, width: 380 },
 };
 
 export const useUIStore = create<UIState>()(
@@ -603,7 +603,7 @@ export const useUIStore = create<UIState>()(
       }),
       {
         name: "openreel-ui-preferences",
-        version: 4,
+        version: 5,
         migrate: (persisted: unknown, version: number) => {
           const state = persisted as Record<string, unknown>;
           if (version === 0) {
@@ -618,6 +618,12 @@ export const useUIStore = create<UIState>()(
           }
           if (version < 3 && state.desktopPage === "motion") {
             state.desktopPage = "edit";
+          }
+          if (version < 5) {
+            // AI-first workspace: the agent chat is the editing surface.
+            const panels = (state.panels ?? {}) as Record<string, PanelState>;
+            panels.agentChat = { ...(panels.agentChat ?? DEFAULT_PANELS.agentChat), visible: true };
+            state.panels = panels;
           }
           return state;
         },

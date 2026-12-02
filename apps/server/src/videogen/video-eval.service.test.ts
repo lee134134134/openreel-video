@@ -34,7 +34,7 @@ async function makeVideo(name: string, source: string): Promise<string> {
 }
 
 describe("video quality self-check", () => {
-  it("rewards a still slide deck and flags overly frequent motion", async () => {
+  it("rewards cinematic motion and flags a frozen shot", async () => {
     process.env.VIDEO_EVAL_VISION = "0";
     const still = await makeVideo("still.mp4", "color=c=blue:s=640x360");
     // testsrc2 keeps changing every frame, so freezedetect should report ~0.
@@ -47,11 +47,11 @@ describe("video quality self-check", () => {
     expect(stillReport.metrics.height).toBe(360);
     expect(stillReport.metrics.fps).toBeGreaterThanOrEqual(29);
     expect(stillReport.metrics.freezeRatio).toBeGreaterThan(0.5);
-    expect(stillReport.passed).toBe(true);
-    expect(stillReport.issues.join(" ")).not.toMatch(/静止|幻灯片感/);
+    expect(stillReport.passed).toBe(false);
+    expect(stillReport.issues.join(" ")).toMatch(/几乎静止|缺少电影运镜/);
 
     expect(movingReport.metrics.freezeRatio).toBeLessThan(stillReport.metrics.freezeRatio);
-    expect(movingReport.issues.join(" ")).toMatch(/频繁|静态幻灯片/);
-    expect(movingReport.score).toBeLessThan(stillReport.score);
+    expect(movingReport.issues.join(" ")).not.toMatch(/几乎静止|缺少电影运镜/);
+    expect(movingReport.score).toBeGreaterThan(stillReport.score);
   }, 30_000);
 });

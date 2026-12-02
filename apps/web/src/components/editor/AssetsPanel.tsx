@@ -99,8 +99,8 @@ const ASSETS_TABS: ReadonlyArray<{
   },
   {
     value: "ai",
-    label: "AI 生成",
-    description: "生成片段、字幕与辅助剪辑。",
+    label: "AI 电影",
+    description: "生成写实成片、数字人口播、旁白与字幕。",
   },
   {
     value: "recipes",
@@ -638,7 +638,7 @@ const LoadingIndicator: React.FC<{ message: string }> = ({ message }) => (
 
 export const AssetsPanel: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [activeTab, setActiveTabRaw] = useState<AssetsTab>("media");
+  const [activeTab, setActiveTabRaw] = useState<AssetsTab>("ai");
   const ttsHasUnsaved = useTtsAudioStore((s) => s.generatedAudio !== null && !s.isAudioSaved);
   const playheadPosition = useTimelineStore((state) => state.playheadPosition);
   const selectedIds = useUIStore((state) => state.selectedItems);

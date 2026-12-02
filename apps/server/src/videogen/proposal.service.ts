@@ -15,38 +15,36 @@ export interface ProposePlanInput {
 }
 
 const RATIOS: VideogenAspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
+const MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "dynamic", "static"] as const;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 /**
- * Slide-style picture requirements. The output is an Apple Keynote-style
- * share/explainer video: clean static slides, restrained typography, lots of
- * whitespace, no camera moves. Keeping `motion: "static"` is what prevents the
- * render pipeline from applying zoompan or Ken Burns effects.
+ * Cinematic picture requirements. The product only ships one look: a
+ * photoreal live-action film. Every scene must be a real, filmable shot with
+ * motivated lighting and camera movement — never a presentation slide.
  */
-const SLIDE_VISUAL_REQUIREMENTS = `【画面硬要求 · Apple 风格演示幻灯片】
-这是一段分享说明视频，视觉上是一组 Apple Keynote 风格的演示幻灯片，不是实拍视频，不要任何运镜：
-- visualPrompt 写成一张可绘制的幻灯片：浅灰或白色背景（#F5F5F7 / #FFFFFF），无衬线字体（SF Pro / 苹方 / Helvetica Neue），一个大标题 + 1 到 3 行精简说明 + 一个简明图示（卡片、线条、箭头、几何形状），大量留白；文字用深灰 #1D1D1F，强调色用苹果蓝 #0071E3，发丝线边框。
-- 每页只讲一个要点，文字少而精；用简短标签、数字和关键词表达，不堆段落，不写大段说明文字。
-- motion 必须固定为 "static"；禁止 zoom-in / zoom-out / pan-* / dynamic，不要推拉摇移，不要 Ken Burns，不要镜头运动。
-- motionDescription 可省略；如填写只能是"无镜头运动，幻灯片静态呈现"这类说明。
-- beats 写 2 到 4 条，描述同一页上的信息依次出现或高亮的顺序（先标题、再图示、再要点），不是镜头运动；相邻页保持同一套版式与配色。
-- requiresVideo 必须为 false；这是演示文稿，不调用视频生成模型。`;
+const CINEMATIC_VISUAL_REQUIREMENTS = `【画面硬要求 · 电影级写实】
+这是一部真人实拍质感的电影短片，不是演示文稿、不是 PPT、不是卡通或插画：
+- visualPrompt 必须是"摄影机拍到的真实场景"：写清地点、时间、天气、人物、服装、动作、道具、光源方向、景别与镜头焦段；所有细节必须符合物理真实。
+- 画面风格固定为电影摄影：自然光或动机明确的实用光，浅景深，真实皮肤纹理与毛孔，35mm 胶片颗粒，轻微光晕，冷暗部与温暖高光的电影调色；构图按成片画幅使用电影宽银幕语言，主体不要贴边。
+- 每个镜头都必须有摄影机运动：motion 从 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 中选择，motionDescription 用一句电影语言写清运镜（例如"镜头缓慢推近人物面部，呼吸感轻微手持"）。
+- requiresVideo 按镜头需要填写：有人物表演、行走、车辆、水流、风吹衣物等真实运动时为 true；只有静物或空镜时为 false。
+- 禁止：文字、字幕、标题、logo、水印、图表、几何图示、卡片、UI、边框、浅色留白版式；禁止卡通、动漫、插画、3D 渲染、CGI 感、游戏画面、海报、信息图、PPT 模板。
+- 禁止把内容写成"要点列表"；信息只能由画面、人物动作与旁白承载。`;
 
 /**
- * A single restrained slide template reused across the whole deck, mirroring
- * Apple's keynote visual system: one accent colour, one type hierarchy, lots
- * of breathing room.
+ * One continuous film world across every shot.
  */
-const SLIDE_SYSTEM_REQUIREMENTS = `【版式一致性 · 一套 Apple 风模板贯穿全片】
-- 先写 continuityBible，把它当作"演示模板规范"（一段话，不超过 120 字）：背景色、字体层级（标题/正文/标注）、强调色、卡片与圆角、留白比例、图示风格。所有页必须严格复用同一套规范。
-- 每个场景的 beats 按信息呈现顺序描述要点如何逐步出现，不允许换版式、换配色、换字体、换图示风格。
-- 场景之间用信息递进关系衔接（从概览到细节、从问题到方案），干净切换，不要花哨转场。
-- 全片禁止：写实照片、电影海报、运镜、噪点、暗角、电影滤镜、浓重渐变、花哨 PPT 模板、图标堆砌、复杂插画。`;
+const CINEMATIC_SYSTEM_REQUIREMENTS = `【电影连续性 · 同一部片子的镜头语言】
+- 先写 continuityBible，把它当作"影片摄影圣经"（一段话，不超过 160 字）：年代与地点、时间与天气、主色调与色温、灯光方向、镜头焦段与景深、胶片质感、人物造型与关键道具。所有镜头必须严格复用。
+- 镜头之间用电影语法衔接：景别递进（远景交代环境 → 中景人物关系 → 近景情绪）、动作匹配、视线匹配；不要无动机跳切，不要每镜头换风格。
+- 每个场景的 beats 写 2 到 4 条"镜头内的画面动作"，按时间顺序，不是信息出现顺序，也不是转场效果。
+- 全片保持同一套调色、同一批人物与场景；除非旁白明确要求，不出现文字、字幕、界面或演示元素。`;
 
 /** Spoken-style requirements prepended to every plan prompt. The delivery is
  * clear and composed, like a product share/demo narration: short sentences,
  * information first, restrained emotion. */
-const NARRATION_STYLE_GUIDE = `旁白 narration 是成片的解说声，语气必须清晰、从容、克制，像产品分享或说明演示的旁白，不要浮夸、不要咋呼：
+const NARRATION_STYLE_GUIDE = `旁白 narration 是电影短片的解说声，语气必须清晰、从容、克制，像纪录片旁白，不要浮夸、不要咋呼：
 - 短句为主，每句一般不超过 20 个字，用标点制造自然停顿和呼吸感；
 - 以陈述信息为主，情绪克制；开头用一句有信息量的陈述引入，不喊口号；
 - 禁止网感口头禅和网络流行语（如「你知道吗」「更妙的是」「绝绝子」），不要刻意煽情；
@@ -115,16 +113,13 @@ function salvagePlan(content: string, request: ProposePlanInput): unknown {
       subtitle: field(block, "subtitle") || narration,
       durationSec: number(block, "durationSec") || 6,
       visualPrompt,
-      motion: "static",
+      motion: MOTIONS.includes(motion.toLowerCase() as (typeof MOTIONS)[number])
+        ? motion.toLowerCase() as (typeof MOTIONS)[number]
+        : "dynamic",
       motionDescription: motionDescription || undefined,
       beats: beats.length > 1 ? beats : undefined,
-      requiresVideo: false,
+      requiresVideo: true,
       emotion: emotion || undefined,
-      slide: {
-        title: (field(block, "subtitle") || narration).trim().slice(0, 16) || "演示文稿",
-        bullets: beats.slice(0, 3).map((beat) => beat.trim().slice(0, 24)).filter(Boolean),
-        diagram: undefined,
-      },
     };
   });
   if (!scenes.some((scene) => scene.narration || scene.visualPrompt)) return null;
@@ -150,34 +145,6 @@ function parsePlanResponse(content: string, request: ProposePlanInput): unknown 
     if (!salvaged) throw error;
     return salvaged;
   }
-}
-
-/** Normalize the structured slide content used by the code renderer. Falls
- * back to the subtitle/narration and beats when the model omits `slide`. */
-function parseSlide(
-  value: unknown,
-  fallback: { subtitle?: string; narration: string; beats?: string[] },
-): NonNullable<VideogenScenePlan["slide"]> {
-  const raw = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  const diagrams = ["cards", "steps", "metrics", "outline"] as const;
-  const title = String(raw.title ?? "").trim().slice(0, 16)
-    || String(fallback.subtitle ?? fallback.narration ?? "").trim().slice(0, 16)
-    || "演示文稿";
-  const bullets = Array.isArray(raw.bullets)
-    ? raw.bullets.map((item) => String(item ?? "").trim().slice(0, 24)).filter(Boolean).slice(0, 3)
-    : [];
-  const derived = (fallback.beats ?? [])
-    .map((beat) => String(beat ?? "").trim().slice(0, 24))
-    .filter(Boolean)
-    .slice(0, 3);
-  const diagramRaw = String(raw.diagram ?? "");
-  return {
-    title,
-    bullets: bullets.length ? bullets : derived,
-    diagram: diagrams.includes(diagramRaw as (typeof diagrams)[number])
-      ? diagramRaw as (typeof diagrams)[number]
-      : undefined,
-  };
 }
 
 export function validatePlan(value: unknown, request: ProposePlanInput): VideogenPlan {
@@ -210,19 +177,20 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
       subtitle: item.subtitle ? String(item.subtitle) : narration,
       durationSec,
       visualPrompt: String(item.visualPrompt ?? "").trim() || `${request.styleHint ?? "professional cinematic"}, ${narration}`,
-      motion: "static",
+      motion: MOTIONS.includes(String(item.motion ?? "").toLowerCase() as (typeof MOTIONS)[number])
+        ? String(item.motion).toLowerCase() as (typeof MOTIONS)[number]
+        : "dynamic",
       motionDescription: item.motionDescription ? String(item.motionDescription).trim() : undefined,
       beats: beats.length > 1 ? beats : undefined,
-      requiresVideo: false,
+      requiresVideo: item.requiresVideo === true,
       emotion: (AZURE_TTS_PLAN_STYLES as readonly string[]).includes(emotionRaw)
         ? emotionRaw
         : undefined,
-      slide: parseSlide(item.slide, { subtitle: item.subtitle ? String(item.subtitle) : narration, narration, beats }),
     });
     total += durationSec;
   }
   if (!scenes.length) throw new Error("视频计划没有有效场景");
-  const fps = [24, 30, 60].includes(Number(rawOptions.fps)) ? Number(rawOptions.fps) as 24 | 30 | 60 : 30;
+  const fps = [24, 30, 60].includes(Number(rawOptions.fps)) ? Number(rawOptions.fps) as 24 | 30 | 60 : 24;
   const resolution = [720, 1080, 2160].includes(Number(rawOptions.resolution))
     ? Number(rawOptions.resolution) as 720 | 1080 | 2160
     : 1080;
@@ -242,41 +210,96 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
   };
 }
 
+const FALLBACK_SHOTS = [
+  {
+    motion: "zoom-in",
+    motionDescription: "远景缓慢推近，交代真实环境与光线。",
+    beats: ["远景交代环境、天气与时间。", "镜头缓慢推进，主体进入画面。"],
+    frame: "远景建立镜头",
+  },
+  {
+    motion: "pan-right",
+    motionDescription: "镜头从侧面横向平移，跟随主体的真实动作。",
+    beats: ["中景跟随主体动作。", "镜头平移带出周边真实环境。"],
+    frame: "中景跟拍镜头",
+  },
+  {
+    motion: "pan-up",
+    motionDescription: "镜头从细节缓慢上摇到人物与空间。",
+    beats: ["近景聚焦手部与道具细节。", "镜头上摇，露出人物与空间关系。"],
+    frame: "近景细节镜头",
+  },
+  {
+    motion: "zoom-out",
+    motionDescription: "特写缓慢拉远，呼吸感轻微手持。",
+    beats: ["特写捕捉皮肤与材质纹理。", "镜头拉远，环境逐渐完整。"],
+    frame: "特写情绪镜头",
+  },
+  {
+    motion: "dynamic",
+    motionDescription: "手持跟随主体穿过场景，轻微晃动。",
+    beats: ["主体在真实空间中行动。", "镜头跟随，背景产生自然视差。"],
+    frame: "跟随运动镜头",
+  },
+  {
+    motion: "pan-left",
+    motionDescription: "镜头缓慢左摇，收束在环境与光线里。",
+    beats: ["景别递进到环境全貌。", "镜头左摇，落在收束构图上。"],
+    frame: "远景收束镜头",
+  },
+] as const;
+
 export function fallbackPlan(request: ProposePlanInput): VideogenPlan {
   const brief = request.brief.trim() || "未命名短视频";
-  const durationSec = clamp(brief.length * 0.09, 2, 60);
+  const clean = brief.replace(/[。！？!?\s]+$/g, "");
+  const sentences = brief
+    .split(/[。！？!?\n]+/)
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  const requestedSeconds = Number(brief.match(/(\d+)\s*(?:秒|s\b|seconds?)/i)?.[1] ?? 0);
+  const totalSec = clamp(
+    requestedSeconds > 0 ? requestedSeconds : brief.length * 0.12,
+    4,
+    120,
+  );
+  // 兜底分镜以文字句子为单位，避免同一句旁白在多个镜头里被重复配音。
+  const count = clamp(
+    Math.min(
+      Math.round(request.sceneCount ?? Math.min(6, Math.max(2, totalSec / 5))),
+      Math.max(1, sentences.length),
+    ),
+    1,
+    12,
+  );
+  const durationSec = clamp(totalSec / count, 2, 60);
+  const scenes: VideogenScenePlan[] = Array.from({ length: count }, (_, index) => {
+    const shot = FALLBACK_SHOTS[index % FALLBACK_SHOTS.length];
+    const narration = sentences[index % Math.max(1, sentences.length)] || clean;
+    return {
+      index,
+      narration,
+      subtitle: narration,
+      durationSec,
+      visualPrompt: `电影级实拍画面：${clean}。${shot.frame}，真实地点与自然光，35mm 镜头，浅景深，人物皮肤纹理真实，轻微胶片颗粒，冷暗部与温暖高光的电影调色，无任何文字或图示。`,
+      motion: shot.motion,
+      motionDescription: shot.motionDescription,
+      beats: [...shot.beats],
+      requiresVideo: true,
+    };
+  });
   return {
     options: {
-      title: brief.slice(0, 120),
+      title: clean.slice(0, 120),
       aspectRatio: request.aspectRatio ?? "16:9",
-      fps: 30,
+      fps: 24,
       resolution: 1080,
       language: request.language ?? "zh-CN",
       ttsVoiceId: "mock",
       accentColorHex: "#0071E3",
     },
-    scenes: [{
-      index: 0,
-      narration: brief,
-      subtitle: brief,
-      durationSec,
-      visualPrompt: `Apple 风格演示幻灯片：浅灰背景 #F5F5F7，无衬线大标题「${brief}」，下方 1 到 3 行精简要点，苹果蓝 #0071E3 强调，一个简洁几何图示，大量留白，无镜头运动。`,
-      motion: "static",
-      motionDescription: "无镜头运动，幻灯片静态呈现。",
-      beats: [
-        `${brief}：先出现居中大标题，背景为浅灰留白。`,
-        `标题下方出现 1 到 3 行精简要点与一个简洁几何图示。`,
-        `要点依次高亮，强调色保持苹果蓝，版式不变。`,
-      ],
-      requiresVideo: false,
-      slide: {
-        title: brief.slice(0, 16),
-        bullets: [`一页一个核心观点`, `用数字与关键词说明`, `保持简洁与留白`],
-        diagram: "outline",
-      },
-    }],
-    continuityBible: `统一的 Apple 风演示模板：浅灰 #F5F5F7 背景，白色卡片与发丝线边框，深灰 #1D1D1F 文字，强调色 #0071E3；SF Pro / 苹方字体层级固定，标题大而醒目、正文简短，留白充足，不使用照片、渐变、噪点与运镜。`,
-    estimatedDurationSec: durationSec,
+    scenes,
+    continuityBible: `同一部写实电影：自然光源与动机光，35mm 镜头浅景深，真实皮肤与道具质感，低饱和电影调色，冷暗部与温暖高光，轻微 35mm 胶片颗粒；全片人物造型、地点与色调保持一致。`,
+    estimatedDurationSec: durationSec * scenes.length,
   };
 }
 
@@ -298,11 +321,11 @@ export class ProposalService {
         maxTokens: 6000,
         // Structured JSON: skip hidden reasoning so the whole budget goes to
         // the plan instead of a truncated reasoning trace.
-        reasoningEffort: "none",
+        reasoningEffort: "low",
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + SLIDE_VISUAL_REQUIREMENTS + "\n\n" + SLIDE_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是 Apple 风格演示文稿设计师。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:\"演示模板规范\",scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[\"标题出现\",\"图示出现\",\"要点高亮\"],requiresVideo,emotion,slide:{title,bullets:[\"要点1\",\"要点2\"],diagram}}],estimatedDurationSec}。motion 必须固定为 static；requiresVideo 必须为 false。beats 按信息出现顺序描述同一页的内容呈现，2 到 4 条。slide 必须提供：title 不超过 16 字的页面大标题，bullets 为 1 到 3 条、每条不超过 24 字的精简要点，diagram 只能是 cards / steps / metrics / outline；画面由代码按 slide 字段排版生成，不要用视觉提示词描述插画。fps 只能是24/30/60，resolution只能720/1080/2160，aspectRatio只能16:9/9:16/1:1/4:5。每个场景2到60秒，视觉提示词写成静态演示幻灯片；默认横屏 16:9，只有用户明确要求竖屏时才用 9:16。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion}],estimatedDurationSec}。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、人物、服装、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。",
           },
           { role: "user", content: JSON.stringify({ ...request, sceneCount: clamp(Math.round(request.sceneCount ?? 4), 1, 12) }) },
         ],
@@ -331,11 +354,11 @@ export class ProposalService {
         maxTokens: 6000,
         // Structured JSON: skip hidden reasoning so the whole budget goes to
         // the plan instead of a truncated reasoning trace.
-        reasoningEffort: "none",
+        reasoningEffort: "low",
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + SLIDE_VISUAL_REQUIREMENTS + "\n\n" + SLIDE_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt() + "\n\n你是 Apple 风格演示文稿设计师。用户会给一个现有演示计划和修改要求，输出修订后的完整计划。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:\"演示模板规范\",scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[\"标题出现\",\"图示出现\",\"要点高亮\"],requiresVideo,emotion,slide:{title,bullets:[\"要点1\",\"要点2\"],diagram}}],estimatedDurationSec}。motion 必须固定为 static；requiresVideo 必须为 false。beats 按信息出现顺序描述同一页的内容呈现，2 到 4 条。slide 必须提供：title 不超过 16 字的页面大标题，bullets 为 1 到 3 条、每条不超过 24 字的精简要点，diagram 只能是 cards / steps / metrics / outline；画面由代码按 slide 字段排版生成，不要用视觉提示词描述插画。fps 只能是24/30/60，resolution只能720/1080/2160，aspectRatio只能16:9/9:16/1:1/4:5。每个场景2到60秒；未涉及修改的部分保持原样；默认横屏 16:9，只有用户明确要求竖屏时才用 9:16。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt() + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion}],estimatedDurationSec}。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
           },
           { role: "user", content: JSON.stringify({ originalPlan: base, feedback: request.brief }) },
         ],

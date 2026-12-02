@@ -5,9 +5,9 @@ import type { VideogenJobDTO } from "@openreel/plugin-sdk";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 
 const STAGES: Record<string, string> = {
-  preparing: "生成幻灯片",
-  prepare: "生成幻灯片",
-  assets: "生成幻灯片",
+  preparing: "生成镜头",
+  prepare: "生成镜头",
+  assets: "生成镜头",
   subtitles: "字幕",
   subtitle: "字幕",
   audio: "配音",
@@ -18,8 +18,8 @@ const STAGES: Record<string, string> = {
   packaging: "封装成片",
   muxing: "封装成片",
   queued: "排队中",
-  draft: "生成幻灯片",
-  running: "生成幻灯片",
+  draft: "生成镜头",
+  running: "生成镜头",
 };
 
 export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
@@ -28,7 +28,7 @@ export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
   const streamError = useVideogenJobsStore((state) => state.errors[job.id]);
   const failed = job.state === "failed" || job.state === "cancelled";
   const percent = Math.max(0, Math.min(100, Math.round(job.progress <= 1 ? job.progress * 100 : job.progress)));
-  const stage = STAGES[job.stage ?? job.state] ?? job.stage ?? "生成幻灯片";
+  const stage = STAGES[job.stage ?? job.state] ?? job.stage ?? "生成镜头";
   const elapsed = Math.max(0, Date.now() - new Date(job.createdAt).getTime()) / 1000;
   const remaining = percent >= 5 && percent < 100 ? Math.round(elapsed * (100 - percent) / percent) : null;
 
@@ -49,7 +49,7 @@ export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
         </div>
       )}
-      {failed && <p className="mt-2 line-clamp-3 text-[10px] leading-relaxed text-status-error">{job.error || streamError || "服务器未返回错误详情"}</p>}
+      {failed && <p className="mt-2 break-words text-[10px] leading-relaxed text-status-error">{job.error || streamError || "服务器未返回错误详情"}</p>}
       {!failed && streamError && <p className="mt-2 text-[10px] text-status-warning">{streamError}，正在等待重连。</p>}
       {failed && (
         <div className="mt-2 flex justify-end gap-2">

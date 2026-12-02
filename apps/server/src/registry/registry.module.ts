@@ -50,6 +50,10 @@ export class VideogenRegistry {
   resolve(adapterId: string | undefined): LocalVideogenAdapter {
     const explicit = adapterId ? this.adapters.get(adapterId) : undefined;
     if (explicit) return explicit;
+    // Photoreal cinematic engine is the product default; the legacy slide
+    // composer stays registered for explicitly requested legacy jobs.
+    const cinematic = this.adapters.get("cinematic");
+    if (cinematic) return cinematic;
     const local = this.adapters.get("local-compose");
     if (local) return local;
     const first = this.list()[0];

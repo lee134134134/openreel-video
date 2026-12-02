@@ -50,8 +50,9 @@ export class VideoEvalService {
     const resolutionScore = height >= 1080 ? 20 : height >= 720 ? 16 : height >= 480 ? 10 : height > 0 ? 4 : 0;
     const fpsScore = fps >= 24 ? 15 : fps >= 20 ? 11 : fps >= 15 ? 7 : fps > 0 ? 3 : 0;
     const integrityScore = durationSec > 0 && frameCount > 0 && motion.decodeOk ? 15 : durationSec > 0 ? 8 : 0;
-    // Slides are meant to be still: stability is a positive signal, not a defect.
-    const motionScore = Math.round(40 * Math.min(1, freezeRatio / 0.2));
+    // Cinematic shots must move: camera motion is the product promise, so a
+    // long frozen stretch is a defect rather than a stability signal.
+    const motionScore = Math.round(40 * Math.max(0, 1 - freezeRatio / 0.5));
     const clarityScore = blackRatio < 0.02 ? 10 : blackRatio < 0.1 ? 6 : 0;
     const score = Math.round(resolutionScore + fpsScore + integrityScore + motionScore + clarityScore);
 
@@ -61,15 +62,15 @@ export class VideoEvalService {
     }
     if (fps > 0 && fps < 24) {
       issues.push(`帧率偏低（${fps.toFixed(1)} fps）`);
-      suggestions.push("把帧率设为 30 fps，运动画面会更流畅");
+      suggestions.push("把帧率设为 24 fps 的电影标准帧率");
     }
-    if (freezeRatio < 0.15) {
-      issues.push(`画面变化过于频繁（静止占比 ${(freezeRatio * 100).toFixed(0)}%），偏离静态幻灯片风格`);
-      suggestions.push("检查是否误启用了运镜或视频生成；演示文稿应保持页面静止，只用柔和淡入淡出");
+    if (freezeRatio > 0.5) {
+      issues.push(`画面几乎静止（静止占比 ${(freezeRatio * 100).toFixed(0)}%），缺少电影运镜`);
+      suggestions.push("确认镜头 motion 不是 static，并检查写实画面是否按运镜参数生成");
     }
     if (blackRatio >= 0.1) {
       issues.push(`黑屏/空白画面占比 ${(blackRatio * 100).toFixed(0)}%`);
-      suggestions.push("检查页面是否渲染为空白（占位卡），确认代码生成与 Chrome 可用");
+      suggestions.push("检查画面是否生成失败或存在占位帧，确认图像模型与电影引擎可用");
     }
     if (!motion.decodeOk) {
       issues.push("存在部分无法解码的画面帧");
@@ -77,7 +78,7 @@ export class VideoEvalService {
     if (bitrateKbps > 0 && bitrateKbps < 600 && durationSec > 2) {
       issues.push(`码率偏低（${bitrateKbps.toFixed(0)} kbps），可能出现块状模糊`);
     }
-    if (!issues.length) suggestions.push("幻灯片稳定性、清晰度与音画结构均达标，可直接交付");
+    if (!issues.length) suggestions.push("画面运动、清晰度与音画结构均达标，可直接交付");
 
     const grade: VideoEvalReport["grade"] = score >= 85 ? "excellent" : score >= 70 ? "good" : score >= 55 ? "fair" : "poor";
     const report: VideoEvalReport = {
@@ -195,7 +196,7 @@ export class VideoEvalService {
       text: [
         "你是一名资深视频审片。下面是从一条自动生成的视频中抽取的 3 帧（按时间顺序）。",
         `视频标题：${plan.options?.title ?? ""}；时长 ${durationSec.toFixed(1)} 秒。`,
-        "请评估：visualQuality（画面清晰度/构图/真实感）、watchability（可观看性）、dynamism（动态感/是否像静态幻灯片）、sync（画面与旁白主题的契合度），以及 notes（一句话改进建议）。",
+        "请评估：visualQuality（画面清晰度/构图/真实感/是否像实拍电影）、watchability（可观看性）、dynamism（运镜与运动的成立度，过静应低分）、sync（画面与旁白主题的契合度），以及 notes（一句话改进建议）。禁止把幻灯片、卡通、图示当作合格画面。",
         "只输出严格 JSON：{visualQuality,watchability,dynamism,sync,overall,notes}，分值 0-100 整数。不要 Markdown。",
       ].join("\n"),
     }];

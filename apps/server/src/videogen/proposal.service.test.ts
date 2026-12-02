@@ -52,7 +52,7 @@ describe("videogen proposal", () => {
     expect(plan.scenes).toHaveLength(1);
   });
 
-  it("forces static Apple-style slides and disables video generation", () => {
+  it("defaults to cinematic motion and never forces static slides", () => {
     const plan = validatePlan({
       options: {},
       scenes: [
@@ -60,13 +60,16 @@ describe("videogen proposal", () => {
         { index: 1, narration: "b", durationSec: 6, visualPrompt: "v", motion: "pan-left" },
       ],
     }, { brief: "测试" });
-    expect(plan.scenes[0].motion).toBe("static");
+    expect(plan.scenes[0].motion).toBe("dynamic");
     expect(plan.scenes[0].motionDescription).toBe("主体走动，镜头侧跟");
-    expect(plan.scenes[0].requiresVideo).toBe(false);
-    expect(plan.scenes[1].motion).toBe("static");
+    expect(plan.scenes[0].requiresVideo).toBe(true);
+    expect(plan.scenes[1].motion).toBe("pan-left");
     expect(plan.scenes[1].requiresVideo).toBe(false);
-    expect(fallbackPlan({ brief: "离线" }).scenes[0].motion).toBe("static");
-    expect(fallbackPlan({ brief: "离线" }).scenes[0].requiresVideo).toBe(false);
+    const fallback = fallbackPlan({ brief: "离线" });
+    expect(fallback.scenes[0].motion).toBe("zoom-in");
+    expect(fallback.scenes.every((scene) => scene.motion !== "static")).toBe(true);
+    expect(fallback.scenes.every((scene) => scene.requiresVideo)).toBe(true);
+    expect(fallback.options.fps).toBe(24);
   });
 
   it("keeps whitelisted emotion styles and drops unknown ones", () => {

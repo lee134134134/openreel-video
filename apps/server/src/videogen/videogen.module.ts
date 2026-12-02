@@ -5,6 +5,7 @@ import type { VideogenPlan } from "@openreel/plugin-sdk";
 import { VideogenService } from "./videogen.service";
 import { ProposalService, type ProposePlanInput } from "./proposal.service";
 import { LocalComposeAdapter } from "./local-compose.adapter";
+import { CinematicAdapter } from "./cinematic.adapter";
 import { VideoEvalService } from "./video-eval.service";
 import { VideogenRegistry } from "../registry/registry.module";
 import { LlmModule } from "../llm/llm.module";
@@ -94,7 +95,11 @@ export class VideogenController {
 
   @Get("adapters")
   adapters(): unknown {
-    return this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
+    // The legacy slide composer stays registered only as an explicit escape
+    // hatch; it is not part of the product workflow and must not be offered.
+    return this.registry.list()
+      .filter((adapter) => adapter.id !== "local-compose")
+      .map((adapter) => ({ id: adapter.id, label: adapter.label }));
   }
 
   /** Re-run the quality self-check on an existing finished job. */
@@ -114,12 +119,13 @@ export class VideogenController {
 @Module({
   imports: [LlmModule, RenderModule, StorageModule],
   controllers: [VideogenController],
-  providers: [VideogenService, ProposalService, LocalComposeAdapter, VideoEvalService],
+  providers: [VideogenService, ProposalService, CinematicAdapter, LocalComposeAdapter, VideoEvalService],
   exports: [VideogenService, ProposalService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(
     private readonly registry: VideogenRegistry,
+    private readonly cinematic: CinematicAdapter,
     private readonly localCompose: LocalComposeAdapter,
     private readonly tools: ToolRegistry,
     private readonly proposals: ProposalService,
@@ -129,6 +135,7 @@ export class VideogenModule implements OnModuleInit {
   ) {}
 
   onModuleInit(): void {
+    this.registry.register(this.cinematic);
     this.registry.register(this.localCompose);
     this.tools.register({
       name: "propose_videogen_plan",

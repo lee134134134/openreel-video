@@ -39,7 +39,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
   const handleNewCreation = useCallback(async () => {
     startNewChat();
     resetJobs();
-    toast.success("已开始新创作", "对话、幻灯片大纲与成片列表已清空，可以直接输入新需求。");
+    toast.success("已开始新创作", "对话、分镜大纲与成片列表已清空，可以直接输入新需求。");
     try {
       const session = await createAgentSession("新创作");
       useServerChatStore.setState({ sessionId: session.id });
@@ -63,11 +63,11 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
               <div className="p-3">
                 <div className="mb-2 text-[12px] font-semibold text-fg">创作技能</div>
                 <p className="mb-2 text-[11px] leading-relaxed text-fg-muted">
-                  技能会在大纲生成时自动加载，统一旁白语气与 Apple 风格幻灯片版式。
+                  技能会在分镜生成时自动加载，统一旁白语气与电影写实摄影风格。
                 </p>
                 <ToolcraftSwitchControl
-                  label="Apple 风格演示设计师（默认加载）"
-                  description="自动组织每页标题与要点，统一极简版式"
+                  label="电影导演 · 写实摄影（默认加载）"
+                  description="自动设计镜头、光线与运镜，统一写实电影质感"
                   checked={skills.includes("director")}
                   onCheckedChange={() => toggleSkill("director")}
                 />

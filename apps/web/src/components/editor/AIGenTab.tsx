@@ -1,39 +1,23 @@
 import React, { useState, useCallback } from "react";
 import {
-  Mic,
-  Subtitles,
-  Palette,
-  Music,
-  Video,
-  Layers,
-  ChevronRight,
   AudioLines,
+  Clapperboard,
+  Subtitles,
+  UserRound,
+  ChevronRight,
   Wand2,
-  FileStack,
-  Volume2,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftClickableCard as ClickableCard } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
 import { AutoCaptionPanel } from "./inspector/AutoCaptionPanel";
 import { TextToSpeechPanel } from "./inspector/TextToSpeechPanel";
-import { FilterPresetsPanel } from "./inspector/FilterPresetsPanel";
-import { MusicLibraryPanel } from "./inspector/MusicLibraryPanel";
-import { VoiceOverPanel } from "./inspector/VoiceOverPanel";
-import { TemplatesBrowserPanel } from "./inspector/TemplatesBrowserPanel";
-import { MultiCameraPanel } from "./inspector/MultiCameraPanel";
+import { AvatarPresenterPanel } from "./inspector/AvatarPresenterPanel";
 import { useTtsAudioStore } from "../../stores/tts-store";
+import { useUIStore } from "../../stores/ui-store";
 import { toast } from "../../stores/notification-store";
 
-type FeatureId =
-  | "templates"
-  | "captions"
-  | "voiceover"
-  | "tts"
-  | "filters"
-  | "music"
-  | "multicam"
-  | null;
+type FeatureId = "avatar" | "tts" | "captions" | null;
 
 interface FeatureCardProps {
   icon: React.ElementType;
@@ -123,22 +107,20 @@ export const AIGenTab: React.FC = () => {
     navigateAway(activeFeature === id ? null : id);
   };
 
+  const openMovieStudio = useCallback(() => {
+    useUIStore.getState().setChatMode("studio");
+    useUIStore.getState().setPanelVisible("agentChat", true);
+    toast.success("在右侧 AI 工作室开机", "写清题材、时长、主角与画面风格，AI 会先给分镜，再生成写实电影成片。");
+  }, []);
+
   const renderActivePanel = () => {
     switch (activeFeature) {
-      case "templates":
-        return <TemplatesBrowserPanel />;
+      case "avatar":
+        return <AvatarPresenterPanel />;
       case "captions":
         return <AutoCaptionPanel />;
-      case "voiceover":
-        return <VoiceOverPanel />;
       case "tts":
         return <TextToSpeechPanel />;
-      case "filters":
-        return <FilterPresetsPanel />;
-      case "music":
-        return <MusicLibraryPanel />;
-      case "multicam":
-        return <MultiCameraPanel />;
       default:
         return null;
     }
@@ -148,7 +130,7 @@ export const AIGenTab: React.FC = () => {
     return (
       <div className="flex-1 flex flex-col overflow-y-auto w-full min-w-0">
         <Button
-          label="返回 AI 工具"
+          label="返回 AI 电影工作台"
           onClick={() => navigateAway(null)}
           variant="ghost"
           icon={<ChevronRight size={14} className="rotate-180" aria-hidden />}
@@ -165,81 +147,57 @@ export const AIGenTab: React.FC = () => {
     <div className="flex-1 w-full overflow-y-auto">
       <div className="p-4 space-y-6 min-w-0">
         <div className="text-center pb-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-gradient-to-br from-primary/20 to-primary/5 mb-3">
-            <Wand2 size={24} className="text-primary" aria-hidden />
+          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-accent-soft mb-3">
+            <Clapperboard size={24} className="text-accent" aria-hidden />
           </div>
           <Text as="h2" type="label" weight="bold" display="block">
-            AI 工具
+            AI 电影工作台
           </Text>
           <Text type="supporting" color="secondary" display="block" className="mt-1 text-[11px]">
-            用智能功能自动化你的剪辑流程
+            一条流程：生成写实成片 → 数字人口播 → 对话继续剪辑
           </Text>
         </div>
 
-        <FeatureSection title="内容生成" icon={Wand2}>
+        <FeatureSection title="生成" icon={Wand2}>
           <FeatureCard
-            icon={Mic}
-            title="文字转语音"
-            description="将文字转换成自然的配音"
-            isActive={activeFeature === "tts"}
-            onClick={() => handleFeatureClick("tts")}
+            icon={Clapperboard}
+            title="AI 电影成片"
+            description="电影级写实画面、电影运镜与旁白"
+            isActive={false}
+            onClick={openMovieStudio}
           />
+        </FeatureSection>
+
+        <FeatureSection title="口播与声音" icon={UserRound}>
           <FeatureCard
-            icon={Subtitles}
-            title="自动字幕"
-            description="根据音频自动生成字幕"
-            isActive={activeFeature === "captions"}
-            onClick={() => handleFeatureClick("captions")}
+            icon={UserRound}
+            title="真人口播 · 卡通分身"
+            description="本机读表情，成片替换成卡通主播"
+            isActive={activeFeature === "avatar"}
+            onClick={() => handleFeatureClick("avatar")}
           />
           <FeatureCard
             icon={AudioLines}
-            title="口播配音"
-            description="用麦克风录制旁白，自动放到配音轨"
-            isActive={activeFeature === "voiceover"}
-            onClick={() => handleFeatureClick("voiceover")}
+            title="文字转语音"
+            description="把文案直接变成电影旁白"
+            isActive={activeFeature === "tts"}
+            onClick={() => handleFeatureClick("tts")}
           />
         </FeatureSection>
 
-        <FeatureSection title="模板与预设" icon={FileStack}>
+        <FeatureSection title="字幕" icon={Subtitles}>
           <FeatureCard
-            icon={Layers}
-            title="项目模板"
-            description="从预设好的项目结构开始"
-            isActive={activeFeature === "templates"}
-            onClick={() => handleFeatureClick("templates")}
-          />
-          <FeatureCard
-            icon={Palette}
-            title="滤镜预设"
-            description="一键套用电影级调色"
-            isActive={activeFeature === "filters"}
-            onClick={() => handleFeatureClick("filters")}
-          />
-        </FeatureSection>
-
-        <FeatureSection title="媒体库" icon={Volume2}>
-          <FeatureCard
-            icon={Music}
-            title="音乐与音效"
-            description="浏览可用于项目的免版税音频"
-            isActive={activeFeature === "music"}
-            onClick={() => handleFeatureClick("music")}
-          />
-        </FeatureSection>
-
-        <FeatureSection title="工具" icon={Video}>
-          <FeatureCard
-            icon={Video}
-            title="多机位剪辑"
-            description="同步并在多个机位之间切换"
-            isActive={activeFeature === "multicam"}
-            onClick={() => handleFeatureClick("multicam")}
+            icon={Subtitles}
+            title="自动字幕"
+            description="按成片音频自动生成字幕轨"
+            isActive={activeFeature === "captions"}
+            onClick={() => handleFeatureClick("captions")}
           />
         </FeatureSection>
 
         <div className="pt-2 border-t border-border">
-          <Text type="supporting" color="secondary" display="block" justify="center" className="text-[11px]">
-            更多 AI 功能即将推出 — 图像生成、自动剪辑等
+          <Text type="supporting" color="secondary" display="block" justify="center" className="text-[11px] leading-relaxed">
+            剪辑以 AI 对话为主：在右侧用一句话修改，时间线只用来核对结果。
           </Text>
         </div>
       </div>

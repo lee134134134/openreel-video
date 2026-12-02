@@ -29,7 +29,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const filename = `${safeName(title)}.mp4`;
 
   return (
-    <section className="overflow-hidden rounded-lg border border-status-success/25 bg-bg-2" aria-label={`演示成片：${title}`}>
+    <section className="overflow-hidden rounded-lg border border-status-success/25 bg-bg-2" aria-label={`电影成片：${title}`}>
       <div className="relative">
         <video
           key={reloadKey}
