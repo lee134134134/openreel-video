@@ -279,6 +279,7 @@ describe("OpencodeClient request body", () => {
 describe("OpencodeClient account failover", () => {
   afterEach(() => {
     delete process.env.OPENCODE_FAILOVER_RECOVERY_MS;
+    delete process.env.OPENCODE_MODEL_COOLDOWN_MS;
   });
 
   function failoverClient(): OpencodeClient {
@@ -287,6 +288,21 @@ describe("OpencodeClient account failover", () => {
       apiKey: "go-key",
       model: "go-model",
       fallback: { baseUrl: "https://free.test/v1", apiKey: "person-key", model: "free-model" },
+    });
+  }
+
+  function pooledClient(): OpencodeClient {
+    return new OpencodeClient({
+      baseUrl: "https://gateway.test/v1",
+      apiKey: "go-key",
+      model: "go-a",
+      freeModels: ["go-a", "go-b"],
+      fallback: {
+        baseUrl: "https://free.test/v1",
+        apiKey: "person-key",
+        model: "p-a",
+        freeModels: ["p-a", "p-b"],
+      },
     });
   }
 
@@ -392,5 +408,83 @@ describe("OpencodeClient account failover", () => {
 
     await expect(failoverClient().complete(request)).rejects.toMatchObject({ status: 500 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("fails over on a 403 permission error from OpenCode Go", async () => {
+    // Go lists free models even without an active subscription, but rejects
+    // chat with permission_error; the personal account must take over.
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            error: {
+              type: "permission_error",
+              message: "An active OpenCode Go subscription is required to use OpenCode Go models.",
+            },
+          }),
+          { status: 403 },
+        ),
+      )
+      .mockImplementation(() => Promise.resolve(jsonResponse(completion("from personal"))));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(failoverClient().complete(request)).resolves.toMatchObject({ content: "from personal" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(lastCall(fetchMock)).toMatchObject({
+      url: "https://free.test/v1/chat/completions",
+      auth: "Bearer person-key",
+      model: "free-model",
+    });
+  });
+
+  it("keeps using the personal account after a 403 instead of retrying Go each turn", async () => {
+    process.env.OPENCODE_FAILOVER_RECOVERY_MS = "600000";
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("no subscription", { status: 403 }))
+      .mockImplementation(() => Promise.resolve(jsonResponse(completion("personal"))));
+    vi.stubGlobal("fetch", fetchMock);
+    const opencode = failoverClient();
+
+    await opencode.complete(request);
+    await opencode.complete(request);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(lastCall(fetchMock).auth).toBe("Bearer person-key");
+  });
+
+  it("rotates through every free model before leaving the account", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockImplementation(() => Promise.resolve(jsonResponse(completion("from go-b"))));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(pooledClient().complete(request)).resolves.toMatchObject({ content: "from go-b" });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(lastCall(fetchMock)).toMatchObject({
+      url: "https://gateway.test/v1/chat/completions",
+      auth: "Bearer go-key",
+      model: "go-b",
+    });
+  });
+
+  it("moves to the other account after every free model on the first account fails", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("no subscription", { status: 403 }))
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockResolvedValueOnce(new Response("limited", { status: 429, headers: { "Retry-After": "0" } }))
+      .mockImplementation(() => Promise.resolve(jsonResponse(completion("from p-b"))));
+    vi.stubGlobal("fetch", fetchMock);
+
+    // A 403 cools the whole Go account, so go-b is skipped.
+    await expect(pooledClient().complete(request)).resolves.toMatchObject({ content: "from p-b" });
+    expect(lastCall(fetchMock)).toMatchObject({
+      url: "https://free.test/v1/chat/completions",
+      auth: "Bearer person-key",
+      model: "p-b",
+    });
   });
 });

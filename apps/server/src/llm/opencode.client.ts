@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { LlmChatMessage, LlmChatRequest, LlmChatResult, LlmStreamChunk, LlmToolDefinition } from "@openreel/plugin-sdk";
+import { isFreeModel } from "./opencode-free-models";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -10,6 +11,9 @@ export interface OpencodeAccountConfig {
   /** Free sibling model on the same account, used when the preferred model
    * hits its quota (e.g. `hy4` → `hy4-flash-free` on OpenCode Go). */
   freeModel?: string;
+  /** Every free model the account advertises, best first. The client builds
+   * one route per model so it can rotate past quota/permission failures. */
+  freeModels?: string[];
 }
 
 export interface OpencodeClientConfig extends OpencodeAccountConfig {
@@ -62,23 +66,42 @@ async function waitForRetry(response: Response): Promise<void> {
   await new Promise<void>((resolve) => setTimeout(resolve, delay));
 }
 
-/** Errors that mean "this account cannot serve right now" — quota exhausted
- * (429), billing required (402), or the key was rejected (401). These trigger
- * a switch to the next account instead of surfacing the failure. */
-const FAILOVER_STATUSES = new Set([401, 402, 429]);
+/** Errors that mean "this route cannot serve right now" — quota exhausted
+ * (429), billing required (402), key rejected (401), missing subscription
+ * (403) or a model that no longer exists (404). All trigger a switch to the
+ * next free model/account instead of surfacing the failure. */
+const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429]);
+
+/** Account-wide failures: every model on this account will fail the same way,
+ * so cool the whole account instead of burning one request per model. */
+const ACCOUNT_COOLDOWN_STATUSES = new Set([401, 402, 403]);
 
 /** After failing over, probe the primary again after this long so a rate
  * limit (minutes) or a reset monthly quota reactivates it automatically. */
 const DEFAULT_FAILOVER_RECOVERY_MS = 600_000;
+const DEFAULT_MODEL_COOLDOWN_MS = 60_000;
 
 function failoverRecoveryMs(): number {
   const configured = Number(process.env.OPENCODE_FAILOVER_RECOVERY_MS ?? DEFAULT_FAILOVER_RECOVERY_MS);
   return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_FAILOVER_RECOVERY_MS;
 }
 
-/** True when at least one OpenCode account (primary or fallback) is configured. */
-export function hasOpencodeCredentials(): boolean {
+function modelCooldownMs(): number {
+  const configured = Number(process.env.OPENCODE_MODEL_COOLDOWN_MS ?? DEFAULT_MODEL_COOLDOWN_MS);
+  return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_MODEL_COOLDOWN_MS;
+}
+
+/** True when at least one OpenCode account (resolved or env) is configured. */
+export function hasOpencodeCredentials(
+  client?: { config?: { apiKey?: string }; fallback?: { apiKey?: string } },
+): boolean {
+  if (client?.config?.apiKey || client?.fallback?.apiKey) return true;
   return Boolean(process.env.OPENCODE_API_KEY || process.env.OPENCODE_FALLBACK_API_KEY);
+}
+
+interface ModelRoute {
+  accountIndex: number;
+  model: string;
 }
 
 /**
@@ -86,10 +109,12 @@ export function hasOpencodeCredentials(): boolean {
  * OpenAI-compatible POST {baseUrl}/chat/completions, streaming via SSE.
  * The API key is injected server-side and never reaches the browser.
  *
- * Supports a secondary fallback account (OPENCODE_FALLBACK_*): when the
- * primary OpenCode Go account hits its quota (429), requests automatically
- * switch to the fallback (personal free account) — sticky until the
- * recovery window elapses, then the primary is probed again.
+ * The client builds a pool from *every free model on both accounts*. A route
+ * is one account + one free model. Quota (429), permission (403), auth (401),
+ * billing (402) and retired-model (404) failures rotate to the next route;
+ * account-wide failures cool the whole account for the recovery window so the
+ * next request does not repeat the same rejection. Successful routes stay
+ * sticky for conversation consistency.
  */
 @Injectable()
 export class OpencodeClient {
@@ -97,10 +122,13 @@ export class OpencodeClient {
   /** Secondary free account (personal/opencode) used on quota failures. */
   readonly fallback?: OpencodeAccountConfig;
   private readonly accounts: OpencodeAccountConfig[];
-  private active = 0;
+  private readonly routes: ModelRoute[];
+  private activeRoute = 0;
   private switchedAt = 0;
-  /** Per-account demotion to a free sibling model after a quota failure. */
-  private readonly demoted = new Map<number, { model: string; until: number }>();
+  /** Account-wide cooldowns after 401/402/403. */
+  private readonly accountCooldownUntil: number[];
+  /** Per-route cooldowns after 429/404 so one exhausted model is skipped. */
+  private readonly modelCooldownUntil = new Map<string, number>();
 
   constructor(config: OpencodeClientConfig) {
     this.config = {
@@ -108,6 +136,7 @@ export class OpencodeClient {
       apiKey: config.apiKey,
       model: config.model,
       freeModel: config.freeModel,
+      freeModels: config.freeModels,
     };
     this.fallback = config.fallback?.apiKey
       ? {
@@ -115,65 +144,74 @@ export class OpencodeClient {
           apiKey: config.fallback.apiKey,
           model: config.fallback.model || config.model,
           freeModel: config.fallback.freeModel,
+          freeModels: config.fallback.freeModels,
         }
       : undefined;
-    this.accounts = [this.config];
-    if (config.fallback?.apiKey) {
-      this.accounts.push({
-        baseUrl: config.fallback.baseUrl || config.baseUrl,
-        apiKey: config.fallback.apiKey,
-        model: config.fallback.model || config.model,
-        freeModel: config.fallback.freeModel,
-      });
-    }
+    this.accounts = [this.config, ...(this.fallback ? [this.fallback] : [])];
+    this.accountCooldownUntil = this.accounts.map(() => 0);
+    this.routes = this.buildRoutes();
+  }
+
+  /** At least one resolved account has a key (env or OpenCode CLI auth store). */
+  get keyConfigured(): boolean {
+    return this.accounts.some((account) => Boolean(account.apiKey));
+  }
+
+  /** Model currently preferred for the next request (after failover). */
+  get activeModel(): string {
+    return this.routes[this.activeRoute]?.model ?? this.config.model;
+  }
+
+  /** Account backing the active route. */
+  get activeAccount(): OpencodeAccountConfig {
+    const route = this.routes[this.activeRoute];
+    return this.accounts[route?.accountIndex ?? 0] ?? this.config;
   }
 
   async complete(req: LlmChatRequest): Promise<LlmChatResult> {
+    const tried = new Set<number>();
+    let index = this.selectRoute(req.model);
     for (;;) {
-      const index = this.currentIndex();
-      const account = this.accounts[index];
+      tried.add(index);
+      const route = this.routes[index];
       try {
-        return await this.completeOnce(account, req, index);
+        const result = await this.completeOnce(this.accounts[route.accountIndex], req, route.model);
+        this.activeRoute = index;
+        return result;
       } catch (error) {
-        // A paid model that exhausted its quota (e.g. hy4 on OpenCode Go) must
-        // first retry the account's free sibling (hy4-flash-free) before we
-        // abandon the account entirely.
-        if (this.degradeToFreeModel(index, account, error)) continue;
-        if (!this.advanceAccount(error)) throw error;
+        const next = this.advanceRoute(index, error);
+        if (next === undefined || tried.has(next)) throw error;
+        index = next;
       }
     }
   }
 
   /**
    * Proxy one raw OpenAI-compatible request for callers that keep tool
-   * execution in the browser (AI 编辑器). Reuses the same account failover
-   * and free-model preference as the agent loop; the upstream key never
-   * leaves the server.
+   * execution in the browser (AI 编辑器). Reuses the same free-model pool,
+   * account failover and key isolation as the agent loop.
    */
   async chatRaw(raw: unknown): Promise<unknown> {
     const record = isRecord(raw) ? raw : {};
     const requested = typeof record.model === "string" ? record.model : undefined;
+    const tried = new Set<number>();
+    let index = this.selectRoute(requested);
     for (;;) {
-      const index = this.currentIndex();
-      const account = this.accounts[index];
-      const model = this.rawModelFor(index, account, requested);
+      tried.add(index);
+      const route = this.routes[index];
       try {
-        return await this.chatRawOnce(account, { ...record, model });
+        const result = await this.chatRawOnce(this.accounts[route.accountIndex], {
+          ...record,
+          model: route.model,
+        });
+        this.activeRoute = index;
+        return result;
       } catch (error) {
-        if (!this.advanceAccount(error)) throw error;
+        const next = this.advanceRoute(index, error);
+        if (next === undefined || tried.has(next)) throw error;
+        index = next;
       }
     }
-  }
-
-  /** Raw requests must also stay on free models: a paid id from the browser
-   * is replaced by the account's free sibling. */
-  private rawModelFor(
-    index: number,
-    account: OpencodeAccountConfig,
-    requested: string | undefined,
-  ): string {
-    if (index === 0 && requested && /(^|-)free($|-)/.test(requested)) return requested;
-    return account.freeModel || (index === 0 ? requested : undefined) || account.model;
   }
 
   private async chatRawOnce(
@@ -197,9 +235,9 @@ export class OpencodeClient {
   private async completeOnce(
     account: OpencodeAccountConfig,
     req: LlmChatRequest,
-    accountIndex: number,
+    model: string,
   ): Promise<LlmChatResult> {
-    const body = this.requestBody(account, req, false, this.modelFor(accountIndex, account, req.model));
+    const body = this.requestBody(account, req, false, model);
     for (let attempt = 0; ; attempt++) {
       const response = await this.post(account, "/chat/completions", body);
       if (!response.ok) {
@@ -234,22 +272,29 @@ export class OpencodeClient {
 
   /** Parse OpenAI-style SSE and yield normalized chunks. */
   async *stream(req: LlmChatRequest): AsyncGenerator<LlmStreamChunk, void, undefined> {
+    const tried = new Set<number>();
+    let index = this.selectRoute(req.model);
     for (;;) {
-      const index = this.currentIndex();
-      const account = this.accounts[index];
-      const body = this.requestBody(account, req, true, this.modelFor(index, account, req.model));
+      tried.add(index);
+      const route = this.routes[index];
+      const account = this.accounts[route.accountIndex];
+      const body = this.requestBody(account, req, true, route.model);
       const response = await this.post(account, "/chat/completions", body);
       if (!response.ok) {
         const error = await responseError(response);
-        if (this.degradeToFreeModel(index, account, error)) continue;
-        if (this.advanceAccount(error)) continue;
-        yield { type: "error", message: error.message };
-        return;
+        const next = this.advanceRoute(index, error);
+        if (next === undefined || tried.has(next)) {
+          yield { type: "error", message: error.message };
+          return;
+        }
+        index = next;
+        continue;
       }
       if (!response.body) {
         yield { type: "error", message: "LLM gateway returned an empty stream" };
         return;
       }
+      this.activeRoute = index;
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -328,59 +373,124 @@ export class OpencodeClient {
     }
   }
 
-  /** The account index to use for this request, probing the primary again once
-   * the failover recovery window has elapsed (quota may have reset by then). */
-  private currentIndex(): number {
-    if (this.active > 0) {
+  /** Build one route per advertised free model. Accounts resolved before
+   * discovery still contribute their single configured model so a transient
+   * `/models` failure does not disable the LLM. */
+  private buildRoutes(): ModelRoute[] {
+    const routes: ModelRoute[] = [];
+    this.accounts.forEach((account, accountIndex) => {
+      if (account.freeModels === undefined) {
+        if (account.model) routes.push({ accountIndex, model: account.model });
+        return;
+      }
+      for (const model of account.freeModels) {
+        if (!model) continue;
+        if (routes.some((route) => route.accountIndex === accountIndex && route.model === model)) continue;
+        routes.push({ accountIndex, model });
+      }
+    });
+    if (!routes.length) {
+      const model = this.config.freeModel || (isFreeModel(this.config.model) ? this.config.model : "");
+      if (model) routes.push({ accountIndex: 0, model });
+    }
+    return routes;
+  }
+
+  private routeIndexFor(model?: string): number | undefined {
+    if (!model) return undefined;
+    const index = this.routes.findIndex((route) => route.model === model);
+    return index >= 0 ? index : undefined;
+  }
+
+  private routeKey(route: ModelRoute): string {
+    return `${route.accountIndex}:${route.model}`;
+  }
+
+  private routeCoolingUntil(route: ModelRoute): number {
+    return Math.max(
+      this.accountCooldownUntil[route.accountIndex] ?? 0,
+      this.modelCooldownUntil.get(this.routeKey(route)) ?? 0,
+    );
+  }
+
+  private healthyFrom(start: number): number | undefined {
+    for (let offset = 0; offset < this.routes.length; offset++) {
+      const index = (start + offset) % this.routes.length;
+      if (this.routeCoolingUntil(this.routes[index]) <= Date.now()) return index;
+    }
+    return undefined;
+  }
+
+  /** Pick the next route: honour an explicitly requested free model, keep the
+   * current route sticky, and probe the preferred route again after the
+   * recovery window. When every route is cooling, use the one that recovers
+   * soonest instead of failing hard. */
+  private selectRoute(requested?: string): number {
+    if (!this.routes.length) {
+      throw new LlmError(
+        503,
+        "没有可用的 OpenCode 免费模型；请配置 OPENCODE_API_KEY 或运行 opencode auth login。",
+      );
+    }
+
+    const requestedIndex = this.routeIndexFor(requested);
+    if (requestedIndex !== undefined && this.routeCoolingUntil(this.routes[requestedIndex]) <= Date.now()) {
+      this.activeRoute = requestedIndex;
+      return requestedIndex;
+    }
+
+    if (this.activeRoute !== 0) {
       const recovery = failoverRecoveryMs();
       if (recovery > 0 && Date.now() - this.switchedAt >= recovery) {
-        this.active = 0;
+        this.activeRoute = 0;
       }
     }
-    return this.active;
-  }
 
-  /** Effective model for an account: a demoted free sibling wins for its
-   * demotion window; otherwise the caller's model (primary) or account model. */
-  private modelFor(index: number, account: OpencodeAccountConfig, requested?: string): string {
-    const demotion = this.demoted.get(index);
-    if (demotion) {
-      if (demotion.until > Date.now()) return demotion.model;
-      this.demoted.delete(index);
+    const healthy = this.healthyFrom(this.activeRoute);
+    if (healthy !== undefined) {
+      this.activeRoute = healthy;
+      return healthy;
     }
-    return index === 0 ? requested || account.model : account.model;
+
+    let soonest = this.activeRoute;
+    let soonestAt = Infinity;
+    this.routes.forEach((route, index) => {
+      const until = this.routeCoolingUntil(route);
+      if (until < soonestAt) {
+        soonestAt = until;
+        soonest = index;
+      }
+    });
+    this.activeRoute = soonest;
+    return soonest;
   }
 
-  /** On a quota/billing failure for a paid model, retry the same account with
-   * its free sibling (hy4 → hy4-flash-free) before switching accounts. */
-  private degradeToFreeModel(index: number, account: OpencodeAccountConfig, error: unknown): boolean {
+  /** Move past a failed route. Returns the next route index, or undefined when
+   * the error is not failover-worthy or every route has been tried. */
+  private advanceRoute(failedIndex: number, error: unknown): number | undefined {
     const status = error instanceof LlmError ? error.status : 0;
-    if (status !== 402 && status !== 429) return false;
-    const freeModel = account.freeModel;
-    if (!freeModel) return false;
-    const current = this.modelFor(index, account);
-    if (!current || current === freeModel) return false;
-    const windowMs = failoverRecoveryMs() || DEFAULT_FAILOVER_RECOVERY_MS;
-    this.demoted.set(index, { model: freeModel, until: Date.now() + windowMs });
-    console.warn(
-      `[opencode] model ${current} hit ${status} on account #${index}; retrying with free model ${freeModel} for ${Math.round(windowMs / 1000)}s`,
-    );
-    return true;
-  }
+    if (!FAILOVER_STATUSES.has(status)) return undefined;
+    const route = this.routes[failedIndex];
+    if (!route) return undefined;
 
-  /** Switch to the next account on quota/auth failures; false when the error
-   * is not failover-worthy or no fallback account remains. */
-  private advanceAccount(error: unknown): boolean {
-    const status = error instanceof LlmError ? error.status : 0;
-    if (!FAILOVER_STATUSES.has(status)) return false;
-    const next = this.active + 1;
-    if (next >= this.accounts.length) return false;
-    console.warn(
-      `[opencode] account #${this.active} failed with ${status}; switching to fallback account #${next} (${this.accounts[next].baseUrl})`,
-    );
-    this.active = next;
-    this.switchedAt = Date.now();
-    return true;
+    const now = Date.now();
+    if (ACCOUNT_COOLDOWN_STATUSES.has(status)) {
+      const until = now + (failoverRecoveryMs() || DEFAULT_FAILOVER_RECOVERY_MS);
+      this.accountCooldownUntil[route.accountIndex] = Math.max(
+        this.accountCooldownUntil[route.accountIndex] ?? 0,
+        until,
+      );
+    } else {
+      const until = now + modelCooldownMs();
+      const key = this.routeKey(route);
+      this.modelCooldownUntil.set(key, Math.max(this.modelCooldownUntil.get(key) ?? 0, until));
+    }
+    this.switchedAt = now;
+
+    const next = this.healthyFrom((failedIndex + 1) % this.routes.length);
+    if (next === undefined) return undefined;
+    this.activeRoute = next;
+    return next;
   }
 
   private requestBody(

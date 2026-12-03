@@ -105,7 +105,7 @@ export class PromptDirectorService {
 
   async direct(plan: VideogenPlan): Promise<VideogenPlan> {
     const base = this.withDeterministicPacks(plan);
-    if (!hasOpencodeCredentials()) return base;
+    if (!hasOpencodeCredentials(this.client)) return base;
     try {
       const payload = this.parse(await this.complete(base));
       const characters = parseCharacters(payload.characters);

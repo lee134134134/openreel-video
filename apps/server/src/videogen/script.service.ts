@@ -57,7 +57,7 @@ export class ScriptService {
       styleHint: input.styleHint,
       language: input.language,
     };
-    if (!hasOpencodeCredentials()) return this.fallback(article, request, input);
+    if (!hasOpencodeCredentials(this.client)) return this.fallback(article, request, input);
     try {
       const result = await this.client.complete({
         model: "",

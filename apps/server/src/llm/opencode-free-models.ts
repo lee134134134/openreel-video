@@ -1,7 +1,5 @@
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
 import type { OpencodeAccountConfig, OpencodeClientConfig } from "./opencode.client";
+import { storedOpencodeKey } from "./opencode-auth";
 
 /**
  * Auto-connect the two opencode2 accounts used by the OpenCode CLI:
@@ -9,8 +7,10 @@ import type { OpencodeAccountConfig, OpencodeClientConfig } from "./opencode.cli
  *  - personal/opencode (https://opencode.ai/inference/openai/v1)
  *
  * Both accounts expose free models whose ids end in `-free`. We probe their
- * `/models` endpoints at startup and pick a free model for each account, so
- * the server never has to be reconfigured when the gateway rotates models.
+ * `/models` endpoints at startup and keep *every* free model each account
+ * advertises, so the client can rotate through the whole pool when a model is
+ * rate-limited or an account (e.g. Go without an active subscription) returns
+ * 403 permission errors.
  */
 export const OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1";
 export const OPENCODE_PERSONAL_URL = "https://opencode.ai/inference/openai/v1";
@@ -39,13 +39,18 @@ export function isFreeModel(id: string): boolean {
   return /(^|-)free($|-)/.test(id);
 }
 
+/** All free ids, de-duplicated and ordered by the preference list. */
+export function orderFreeModels(ids: readonly string[]): string[] {
+  const free = [...new Set(ids.filter(isFreeModel))];
+  const preferred = FREE_MODEL_PREFERENCE.filter((model) => free.includes(model));
+  const rest = free.filter((model) => !FREE_MODEL_PREFERENCE.includes(model));
+  return [...preferred, ...rest];
+}
+
 export function pickFreeModel(ids: readonly string[], preferred?: string): string | undefined {
-  const free = ids.filter(isFreeModel);
+  const free = orderFreeModels(ids);
   if (!free.length) return undefined;
   if (preferred && free.includes(preferred)) return preferred;
-  for (const candidate of FREE_MODEL_PREFERENCE) {
-    if (free.includes(candidate)) return candidate;
-  }
   return free[0];
 }
 
@@ -54,54 +59,6 @@ export function pickFreeModel(ids: readonly string[], preferred?: string): strin
 export function pickModel(ids: readonly string[], preferred?: string): string | undefined {
   if (preferred && ids.includes(preferred)) return preferred;
   return pickFreeModel(ids, preferred);
-}
-
-/**
- * Dynamic free-model rotor: returns the next free model in the account's
- * advertised list, cycling when the current one is exhausted (429/402).
- * Call on each LLM error to advance past a depleted model.
- */
-export function createFreeModelRoter(
-  accountFreeModels: readonly string[],
-  startIndex = 0,
-): {
-  current: string;
-  next: () => string;
-  previous: () => string;
-  advanceIfExhausted: (errorStatus: number) => string | null;
-} {
-  const free = accountFreeModels.filter(isFreeModel);
-  if (!free.length) return { current: "", next: () => "", previous: () => "", advanceIfExhausted: () => null };
-
-  let idx = startIndex % free.length;
-  const updateIdx = (delta: number) => { idx = (idx + delta + free.length) % free.length; };
-
-  return {
-    current: free[idx],
-    next: () => { updateIdx(1); return free[idx]; },
-    previous: () => { updateIdx(-1); return free[idx]; },
-    advanceIfExhausted: (errorStatus: number): string | null => {
-      // 429 (rate limit) or 402 (insufficient funds) → advance to next free model
-      if (errorStatus >= 400 && errorStatus < 600) {
-        updateIdx(1);
-        const newModel = free[idx];
-        return newModel || null;
-      }
-      return null;
-    },
-  };
-}
-
-function storedOpencodeKey(): string | undefined {
-  try {
-    const authPath = path.join(os.homedir(), ".local", "share", "opencode", "auth.json");
-    const auth = JSON.parse(fs.readFileSync(authPath, "utf8")) as {
-      opencode?: { key?: string };
-    };
-    return auth.opencode?.key || undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function unique(values: Array<string | undefined>): string[] {
@@ -128,10 +85,10 @@ async function probeAccount(
       // Always prefer a free model, even when a paid one was configured:
       // OpenCode Go exposes free siblings (hy4 → hy4-flash-free) and the
       // product must spend zero quota whenever one is available.
+      const freeModels = orderFreeModels(ids);
       const model = pickFreeModel(ids, preferredModel) ?? pickModel(ids, preferredModel);
       if (model) {
-        const freeIds = ids.filter(isFreeModel);
-        return { baseUrl: url, apiKey, model, freeModel: freeIds[0] ?? undefined, freeModels: freeIds, models: ids };
+        return { baseUrl: url, apiKey, model, freeModel: freeModels[0], freeModels, models: ids };
       }
     } catch {
       // Try the next key / account; startup must never fail because of a probe.
@@ -140,19 +97,41 @@ async function probeAccount(
   return null;
 }
 
-/** Resolution result: primary account, optional fallback, and per-account rotors
-  * for dynamic free‑model cycling when a model’s quota is exhausted. */
+/** Resolution result: primary account, optional fallback, and the merged free
+ * model pool the client rotates through on quota/permission failures. */
 export interface ResolvedOpencodeAccounts {
   primary: OpencodeAccountConfig;
   fallback: OpencodeAccountConfig | undefined;
-  primaryRoter: ReturnType<typeof createFreeModelRoter>;
-  fallbackRoter: ReturnType<typeof createFreeModelRoter> | undefined;
+  freeModels: string[];
 }
 
-/** Resolve both accounts: honour an explicitly configured model (e.g. `hy4`)
- * on its account, and remember each account's free sibling for quota fallback.
- * Each account's free models are scanned fresh; a per-account rotor is returned
- * so callers can advance past depleted models at runtime. */
+function toAccount(
+  probe: ProbedAccount | null,
+  fallbackUrl: string,
+  fallbackKey: string,
+  preferredModel?: string,
+): OpencodeAccountConfig {
+  if (!probe) {
+    // Discovery failed (offline / gateway error): keep one configured model so
+    // a transient probe failure does not disable the LLM entirely.
+    const model = preferredModel && isFreeModel(preferredModel)
+      ? preferredModel
+      : fallbackKey
+        ? preferredModel || ""
+        : "";
+    return { baseUrl: fallbackUrl, apiKey: fallbackKey, model, freeModels: undefined };
+  }
+  const freeModel = pickFreeModel(probe.freeModels) ?? (isFreeModel(probe.model) ? probe.model : undefined);
+  return {
+    baseUrl: probe.baseUrl,
+    apiKey: probe.apiKey,
+    model: freeModel ?? probe.model,
+    freeModel,
+    freeModels: probe.freeModels,
+  };
+}
+
+/** Resolve both accounts and every free model they advertise. */
 export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Promise<ResolvedOpencodeAccounts> {
   const storedKey = storedOpencodeKey();
   const goUrl = config.baseUrl.includes("/inference/go/") ? config.baseUrl : OPENCODE_GO_URL;
@@ -166,62 +145,46 @@ export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Pro
 
   const [go, personal] = await Promise.all([
     probeAccount(goUrl, goKeys, config.model),
-    probeAccount(personalUrl, personalKeys),
+    probeAccount(personalUrl, personalKeys, config.fallback?.model),
   ]);
 
-  const primary: OpencodeAccountConfig = go
-    ? {
-        baseUrl: go.baseUrl,
-        apiKey: go.apiKey,
-        model: go.model,
-        freeModel: pickFreeModel(go.freeModels) ?? (isFreeModel(go.model) ? go.model : undefined),
-      }
-    : { baseUrl: goUrl, apiKey: config.apiKey || storedKey || "", model: config.model };
-
-  // Build a rotor for the primary account's free models.
-  const primaryRoter = createFreeModelRoter(go?.freeModels ?? [], 0);
-
-  const secondarySource = personal && personal.baseUrl !== primary.baseUrl
-    ? personal
-    : go && go.baseUrl !== primary.baseUrl
-      ? go
-      : null;
-
-  const fallback: OpencodeAccountConfig | undefined = secondarySource
-    ? {
-        baseUrl: secondarySource.baseUrl,
-        apiKey: secondarySource.apiKey,
-        model: pickFreeModel(secondarySource.freeModels) ?? secondarySource.model,
-        freeModel: pickFreeModel(secondarySource.freeModels),
-      }
-    : config.fallback && config.fallback.apiKey
-      ? {
-          baseUrl: config.fallback.baseUrl || personalUrl,
-          apiKey: config.fallback.apiKey,
-          model: config.fallback.model || config.model,
-          freeModel: config.fallback.freeModel,
-        }
-    : undefined;
-
-// Build a rotor for the fallback account's free models, if we have one.
-  // `fallback` here is OpencodeAccountConfig (from probeAccount result), which has freeModel but not freeModels.
-  // Pull the free-model list from the secondarySource's advertised models instead.
-  const fallbackRoter = fallback && secondarySource
-    ? createFreeModelRoter(secondarySource.models.filter(isFreeModel) ?? [], 0)
-    : undefined;
-
-  console.log(
-    `[opencode] accounts: go=${primary.model}` +
-      (primary.freeModel ? ` (free: ${primary.freeModel})` : "") +
-      ` · ${primary.baseUrl.includes("/go/") ? "go" : "personal"}` +
-      (fallback ? ` · fallback=${fallback.model}` : " · fallback=none") +
-      ` · rotor=${primaryRoter.current}`,
+  const goAccount = toAccount(go, goUrl, config.apiKey || storedKey || "", config.model);
+  const personalAccount = toAccount(
+    personal,
+    personalUrl,
+    storedKey || config.fallback?.apiKey || "",
+    config.fallback?.model,
   );
 
-  return {
-    primary,
-    fallback,
-    primaryRoter,
-    fallbackRoter,
-  };
+  // Prefer Go when it advertises models, otherwise start on the personal
+  // account so a Go key without an active subscription never blocks startup.
+  let primary: OpencodeAccountConfig;
+  let fallback: OpencodeAccountConfig | undefined;
+  if (go) {
+    primary = goAccount;
+    // Keep the personal key as a fallback even if its /models probe failed
+    // transiently; the chat endpoint may still work with the configured model.
+    fallback = personalAccount.apiKey ? personalAccount : undefined;
+  } else if (personal) {
+    primary = personalAccount;
+    fallback = goKeys.length ? goAccount : undefined;
+  } else {
+    primary = goAccount;
+    fallback = config.fallback?.apiKey ? personalAccount : undefined;
+  }
+
+  const freeModels = unique([
+    ...(primary.freeModels ?? []),
+    ...(fallback?.freeModels ?? []),
+  ]);
+
+  console.log(
+    `[opencode] accounts: primary=${primary.model}` +
+      (primary.freeModels ? ` (${primary.freeModels.length} free)` : "") +
+      ` · ${primary.baseUrl.includes("/go/") ? "go" : "personal"}` +
+      (fallback ? ` · fallback=${fallback.model} (${fallback.freeModels?.length ?? 0} free)` : " · fallback=none") +
+      ` · pool=${freeModels.length}`,
+  );
+
+  return { primary, fallback, freeModels };
 }

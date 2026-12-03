@@ -85,44 +85,41 @@ export class ModelsController {
 
   /**
    * Auto-discovery for the AI 编辑器: report the free model the server
-   * selected on OpenCode Go (and fallback) plus the account's free model ids,
-   * so the browser can connect without asking the user for a key or endpoint.
-   * Models are fetched fresh on each request to handle dynamic free‑model changes.
+   * selected (after any account failover) plus every free model across both
+   * accounts, so the browser can connect without asking for a key or endpoint.
+   * Models are fetched fresh on each request to handle dynamic free-model
+   * changes, falling back to the startup discovery when `/models` is down.
    */
   @Get("connection")
   async connection(): Promise<ServerConnection> {
+    const active = this.client.activeAccount;
     const primary = this.client.config;
     const fallback = this.client.fallback;
     // Fetch models from both accounts fresh each time.
     const primaryAdvertised = await this.fetchModels(primary);
     const primaryFreeModels = primaryAdvertised.map((m) => m.id).filter(isFreeModel);
-    // Start with primary free models, then add any free models from fallback.
-    let allFreeModels = [...primaryFreeModels];
+    const knownPrimary = primary.freeModels ?? [];
+    let allFreeModels = [...new Set([...knownPrimary, ...primaryFreeModels])];
     let fallbackFreeModels: string[] = [];
     if (fallback) {
       const fallbackAdvertised = await this.fetchModels(fallback);
       fallbackFreeModels = fallbackAdvertised.map((m) => m.id).filter(isFreeModel);
-      // Add only those not already present.
-      for (const m of fallbackFreeModels) {
-        if (!allFreeModels.includes(m)) allFreeModels.push(m);
-      }
+      const knownFallback = fallback.freeModels ?? [];
+      allFreeModels = [...new Set([...allFreeModels, ...knownFallback, ...fallbackFreeModels])];
     }
-    // Pick the best free model: primary's explicit freeModel, then primary's first free, then fallback's first free.
-    let freeModel: string | null = null;
-    if (primary.freeModel && primaryFreeModels.includes(primary.freeModel)) {
-      freeModel = primary.freeModel;
-    } else if (primaryFreeModels.length > 0) {
-      freeModel = primaryFreeModels[0];
-    } else if (fallback && fallbackFreeModels.length > 0) {
-      freeModel = fallbackFreeModels[0];
-    }
+    // Prefer the route that actually served the last request; it already
+    // survived account/model failover.
+    const activeModel = this.client.activeModel;
+    const freeModel = allFreeModels.includes(activeModel)
+      ? activeModel
+      : primaryFreeModels[0] ?? primary.freeModel ?? fallbackFreeModels[0] ?? allFreeModels[0] ?? null;
     const freeModels = allFreeModels;
     return {
-      baseUrl: primary.baseUrl,
-      model: freeModel ?? primary.model,
+      baseUrl: active.baseUrl,
+      model: freeModel ?? active.model,
       freeModel,
       freeModels,
-      keyConfigured: Boolean(primary.apiKey) || (fallback && Boolean(fallback.apiKey)) ? true : false,
+      keyConfigured: this.client.keyConfigured,
       fallback: fallback
         ? {
             baseUrl: fallback.baseUrl,
@@ -134,11 +131,11 @@ export class ModelsController {
   }
 
   /** Server-side chat proxy for browser editing sessions. The model is
-   * forced to a free OpenCode Go model; only the response crosses back. */
+   * forced onto the free-model pool; only the response crosses back. */
   @Post("chat")
   async chat(@Body() body: unknown): Promise<unknown> {
-    if (!this.client.config.apiKey) {
-      throw new ServiceUnavailableException("服务器未配置 OpenCode Go 密钥，无法自动连接免费模型。");
+    if (!this.client.keyConfigured) {
+      throw new ServiceUnavailableException("服务器未配置 OpenCode 账号，无法自动连接免费模型。");
     }
     const messages = (body as { messages?: unknown })?.messages;
     if (!Array.isArray(messages) || messages.length === 0) {
@@ -170,8 +167,8 @@ export class ModelsController {
       durationSec?: number;
     },
   ): Promise<{ highlights: Array<{ start: number; end: number; score: number; title: string; reason: string }> }> {
-    if (!this.client.config.apiKey) {
-      throw new ServiceUnavailableException("服务器未配置 OpenCode Go 密钥，无法进行语义高光分析。");
+    if (!this.client.keyConfigured) {
+      throw new ServiceUnavailableException("服务器未配置 OpenCode 账号，无法进行语义高光分析。");
     }
     const transcript = Array.isArray(body?.transcript) ? body.transcript.slice(0, 400) : [];
     const candidates = Array.isArray(body?.candidates) ? body.candidates.slice(0, 40) : [];

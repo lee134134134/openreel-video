@@ -120,14 +120,22 @@ FFMPEG_PATH=ffmpeg
 
 服务端只认 OpenAI 兼容接口。默认指向 OpenCode 网关（`/inference/go/openai/v1`）。
 
-- `OPENCODE_MODEL` 必须是当前账户可用的模型；`GET /api/llm/models` 可列出。
-  默认配置为 OpenCode Go 的 `hy4`；若该模型额度用尽（429/402），服务端会先在同一
-  账户内自动降级到 `hy4-flash-free` 并保持 10 分钟，仍失败才切到备用账户。
-- 主账户返回 401/402/429 时，会自动切到 `OPENCODE_FALLBACK_*` 账户（个人免费账户），
-  并把默认模型替换为 `OPENCODE_FALLBACK_MODEL`；`OPENCODE_FAILOVER_RECOVERY_MS`（默认 10 分钟）
-  之后回探主账户。
+启动时会同时探测两个账号并汇总**全部 free 模型**：
+
+1. OpenCode Go（`OPENCODE_API_KEY` 或 auth.json）
+2. personal/opencode（auth.json 的 `opencode.key` 或 `OPENCODE_FALLBACK_API_KEY`）
+
+每个“账号 × free 模型”都是免费模型池里的一条路由。对话、AI 编辑器、分镜生成、
+文章改编、提示词导演、语义高光和画面自检全部走同一套池子，自动分配，无需手动选模型。
+
+- 429（限额）或 404（模型下线）只冷却当前模型（`OPENCODE_MODEL_COOLDOWN_MS`，默认 60 秒），
+  下一次请求继续用同账号的下一个 free 模型。
+- 401/402/**403** 属于账号级失败（例如 Go 未订阅会返回
+  `permission_error: An active OpenCode Go subscription is required`）：整个账号冷却
+  `OPENCODE_FAILOVER_RECOVERY_MS`（默认 10 分钟），立即切到另一个账号，403 不会抛给用户。
+- 成功后的路由保持粘滞，避免多轮对话中途换模型；恢复窗口过后自动回探主账号。
 - 网关返回的 `Retry-After` 若超过 5 秒（例如"16 天后恢复"），服务端不会傻等，而是立即失败，
-  让上层走备用账户或离线兜底。这是为了避免请求被挂死。
+  让上层走下一个免费模型或离线兜底。这是为了避免请求被挂死。
 - 单次请求超时由 `OPENCODE_TIMEOUT_MS` 控制（默认 120000）。
 
 ## 画面与成片

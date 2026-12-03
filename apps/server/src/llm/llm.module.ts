@@ -97,19 +97,27 @@ export class AgentSessionsController {
 }
 
 /**
- * Build an OpencodeClientConfig from a resolved accounts object.
- * We use the primary account's model (or its free sibling) and forward
- * the per-account rotor so the client can advance past depleted models at runtime.
+ * Build an OpencodeClientConfig from the resolved accounts. Both accounts and
+ * every free model they advertise are forwarded so the client can rotate the
+ * whole pool on quota/permission failures.
  */
 function buildOpencodeConfig(resolved: ResolvedOpencodeAccounts): OpencodeClientConfig {
-  const { primary, primaryRoter } = resolved;
-  // The rotor's current model is the best free model available right now.
-  const model = primaryRoter.current || primary.model;
+  const { primary, fallback } = resolved;
   return {
     baseUrl: primary.baseUrl,
     apiKey: primary.apiKey,
-    model,
+    model: primary.model,
     freeModel: primary.freeModel,
+    freeModels: primary.freeModels,
+    fallback: fallback
+      ? {
+          baseUrl: fallback.baseUrl,
+          apiKey: fallback.apiKey,
+          model: fallback.model,
+          freeModel: fallback.freeModel,
+          freeModels: fallback.freeModels,
+        }
+      : undefined,
   };
 }
 

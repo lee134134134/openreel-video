@@ -14,12 +14,20 @@
 | GET | /api/agent/session/:id/messages | Message history for one session |
 | POST | /api/agent/stream | SSE chat; body {sessionId?, message, model?, history?}; events = AgentEvent |
 
-Config env: `OPENCODE_BASE_URL`, `OPENCODE_API_KEY`, `OPENCODE_MODEL` (default deepseek-v4.1-flash),
-`OPENCODE_TIMEOUT_MS` (default 120000). Optional second account for quota exhaustion:
-`OPENCODE_FALLBACK_BASE_URL`, `OPENCODE_FALLBACK_API_KEY`, `OPENCODE_FALLBACK_MODEL`, and
-`OPENCODE_FAILOVER_RECOVERY_MS` (default 600000). 401/402/429 on the primary switches every later
-request to the fallback until the recovery window elapses; `Retry-After` values beyond 5 s are treated
-as a quota horizon and fail fast instead of sleeping.
+Config env: `OPENCODE_BASE_URL`, `OPENCODE_API_KEY`, `OPENCODE_MODEL` (fallback only),
+`OPENCODE_TIMEOUT_MS` (default 120000). The second account comes from
+`OPENCODE_FALLBACK_BASE_URL`, `OPENCODE_FALLBACK_API_KEY`, `OPENCODE_FALLBACK_MODEL`, or the
+OpenCode CLI auth store (`~/.local/share/opencode/auth.json`). At startup both `/models`
+endpoints are probed and **every** free model is kept; each account×model pair is one route in a
+shared pool used by chat, the agent, videogen planning, article adaptation, prompt direction,
+semantic highlights and video self-check.
+
+429/404 cools only that model (`OPENCODE_MODEL_COOLDOWN_MS`, default 60000) and moves to the next
+free model on the same account. 401/402/**403** is account-wide (Go without an active subscription
+returns `permission_error`): the account cools for `OPENCODE_FAILOVER_RECOVERY_MS` (default 600000)
+and the next account takes over, so the 403 is never surfaced. Successful routes stay sticky until
+the recovery window expires. `Retry-After` values beyond 5 s are treated as a quota horizon and
+fail fast instead of sleeping.
 
 AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see plugin-sdk/src/llm-protocol.ts).
 

@@ -350,7 +350,7 @@ export class ProposalService {
   async proposePlan(input: ProposePlanInput | GenerateVideogenPlanArgs): Promise<VideogenPlan> {
     const request: ProposePlanInput = { ...input, brief: String(input.brief ?? "").trim() };
     if (!request.brief) throw new Error("brief 不能为空");
-    if (!hasOpencodeCredentials()) return this.direct(fallbackPlan(request));
+    if (!hasOpencodeCredentials(this.client)) return this.direct(fallbackPlan(request));
     try {
       const result = await this.client.complete({
         // Empty model lets the client use the auto-discovered free model of
@@ -394,7 +394,7 @@ export class ProposalService {
       aspectRatio: base.options?.aspectRatio,
       language: base.options?.language,
     };
-    if (!hasOpencodeCredentials()) return base;
+    if (!hasOpencodeCredentials(this.client)) return base;
     try {
       const result = await this.client.complete({
         // Empty model lets the client use the auto-discovered free model of

@@ -188,7 +188,7 @@ export class VideoEvalService {
     outDir: string,
     ffmpeg: string,
   ): Promise<VideoEvalReport["vision"] | undefined> {
-    if (process.env.VIDEO_EVAL_VISION === "0" || !hasOpencodeCredentials()) return undefined;
+    if (process.env.VIDEO_EVAL_VISION === "0" || !hasOpencodeCredentials(this.llm)) return undefined;
     fs.mkdirSync(outDir, { recursive: true });
     const times = [0.2, 0.5, 0.8].map((fraction) => Math.max(0, Math.min(durationSec - 0.1, durationSec * fraction)));
     const parts: Array<{ type: "text"; text: string } | { type: "image_url"; imageUrl: string }> = [{
