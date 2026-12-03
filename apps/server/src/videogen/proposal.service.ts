@@ -1,8 +1,9 @@
 import { Injectable, Logger } from "@nestjs/common";
-import type { GenerateVideogenPlanArgs, VideogenAspectRatio, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { GenerateVideogenPlanArgs, VideogenAspectRatio, VideogenCharacter, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
 import { AZURE_TTS_PLAN_STYLES } from "../tts/azure-tts.adapter";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveSkillPrompt } from "../llm/skills";
+import { PromptDirectorService } from "./prompt-director.service";
 
 export interface ProposePlanInput {
   brief: string;
@@ -63,12 +64,8 @@ const NARRATION_STYLE_GUIDE = `旁白 narration 是电影短片的解说声，�
   不要用 whispering、angry、fearful 等极端情绪。
 `;
 
-export function extractPlanJson(content: string): unknown {
-  const fenced = content.match(/```(?:json)?\s*([\s\S]*?)```/i)?.[1];
-  const candidate = fenced ?? content.match(/\{[\s\S]*\}/)?.[0];
-  if (!candidate) throw new Error("LLM 响应中没有 JSON 计划");
-  return JSON.parse(candidate) as unknown;
-}
+export { extractPlanJson } from "./plan-json";
+import { extractPlanJson } from "./plan-json";
 
 function jsonString(raw: string): string {
   try {
@@ -155,6 +152,26 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
   const ratio = RATIOS.includes(rawOptions.aspectRatio as VideogenAspectRatio)
     ? rawOptions.aspectRatio as VideogenAspectRatio
     : request.aspectRatio ?? "16:9";
+  const characters: VideogenCharacter[] = [];
+  if (Array.isArray(raw.characters)) {
+    for (const entry of raw.characters.slice(0, 6)) {
+      if (!entry || typeof entry !== "object") continue;
+      const item = entry as Record<string, unknown>;
+      const name = String(item.name ?? "").trim().slice(0, 60);
+      const appearance = String(item.appearance ?? "").trim().slice(0, 600);
+      if (!name || !appearance) continue;
+      const id = (String(item.id ?? `c${characters.length + 1}`).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-") || `c${characters.length + 1}`);
+      if (characters.some((character) => character.id === id)) continue;
+      characters.push({
+        id,
+        name,
+        appearance,
+        anchorPrompt: item.anchorPrompt ? String(item.anchorPrompt).trim().slice(0, 800) : undefined,
+        seed: Number.isFinite(Number(item.seed)) ? Math.max(0, Math.floor(Number(item.seed))) : undefined,
+      });
+    }
+  }
+  const characterIds = new Set(characters.map((character) => character.id));
   const wanted = clamp(Math.round(request.sceneCount ?? raw.scenes.length), 1, 12);
   const scenes: VideogenScenePlan[] = [];
   let total = 0;
@@ -171,6 +188,18 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
       .map((beat) => String(beat ?? "").trim())
       .filter(Boolean)
       .slice(0, 4);
+    const sceneCharacters = Array.isArray(item.characters)
+      ? item.characters.map((id) => String(id ?? "").trim()).filter((id) => characterIds.has(id))
+      : [];
+    const rawPack = (item.promptPack ?? {}) as Record<string, unknown>;
+    const promptPack = rawPack && typeof rawPack === "object" && (rawPack.image || rawPack.video)
+      ? {
+          image: String(rawPack.image ?? "").trim().slice(0, 3_800),
+          video: String(rawPack.video ?? "").trim().slice(0, 1_800),
+          negative: String(rawPack.negative ?? "").trim().slice(0, 1_200),
+          seed: Number.isFinite(Number(rawPack.seed)) ? Math.max(0, Math.floor(Number(rawPack.seed))) : undefined,
+        }
+      : undefined;
     scenes.push({
       index: position,
       narration,
@@ -186,6 +215,8 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
       emotion: (AZURE_TTS_PLAN_STYLES as readonly string[]).includes(emotionRaw)
         ? emotionRaw
         : undefined,
+      characters: sceneCharacters.length ? sceneCharacters : undefined,
+      promptPack,
     });
     total += durationSec;
   }
@@ -203,8 +234,11 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
       language: String(rawOptions.language ?? request.language ?? "zh-CN"),
       ttsVoiceId: rawOptions.ttsVoiceId ? String(rawOptions.ttsVoiceId) : undefined,
       accentColorHex: rawOptions.accentColorHex ? String(rawOptions.accentColorHex) : "#0071E3",
+      bgmRef: rawOptions.bgmRef ? String(rawOptions.bgmRef) : undefined,
+      bgmVolume: Number.isFinite(Number(rawOptions.bgmVolume)) ? Math.max(0, Math.min(1, Number(rawOptions.bgmVolume))) : undefined,
     },
     continuityBible: String(raw.continuityBible ?? "").trim().slice(0, 600) || undefined,
+    characters: characters.length ? characters : undefined,
     scenes,
     estimatedDurationSec: Number(total.toFixed(3)),
   };
@@ -307,12 +341,16 @@ export function fallbackPlan(request: ProposePlanInput): VideogenPlan {
 export class ProposalService {
   private readonly logger = new Logger(ProposalService.name);
 
-  constructor(private readonly client: OpencodeClient) {}
+  constructor(
+    private readonly client: OpencodeClient,
+    /** Optional so unit tests can exercise the raw planner without a second LLM pass. */
+    private readonly director?: PromptDirectorService,
+  ) {}
 
   async proposePlan(input: ProposePlanInput | GenerateVideogenPlanArgs): Promise<VideogenPlan> {
     const request: ProposePlanInput = { ...input, brief: String(input.brief ?? "").trim() };
     if (!request.brief) throw new Error("brief 不能为空");
-    if (!hasOpencodeCredentials()) return fallbackPlan(request);
+    if (!hasOpencodeCredentials()) return this.direct(fallbackPlan(request));
     try {
       const result = await this.client.complete({
         // Empty model lets the client use the auto-discovered free model of
@@ -325,15 +363,26 @@ export class ProposalService {
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion}],estimatedDurationSec}。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、人物、服装、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态），后续镜头必须逐字复用；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、人物、服装、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。",
           },
           { role: "user", content: JSON.stringify({ ...request, sceneCount: clamp(Math.round(request.sceneCount ?? 4), 1, 12) }) },
         ],
       });
-      return validatePlan(parsePlanResponse(result.content, request), request);
+      return this.direct(validatePlan(parsePlanResponse(result.content, request), request));
     } catch (err) {
       this.logger.warn(`LLM plan failed, using deterministic fallback: ${String((err as Error)?.message ?? err)}`);
-      return fallbackPlan(request);
+      return this.direct(fallbackPlan(request));
+    }
+  }
+
+  /** Run the second prompt-engineering pass when wired in production. */
+  private async direct(plan: VideogenPlan): Promise<VideogenPlan> {
+    if (!this.director) return plan;
+    try {
+      return await this.director.direct(plan);
+    } catch (err) {
+      this.logger.warn(`提示词导演失败，保留原计划: ${String((err as Error)?.message ?? err)}`);
+      return plan;
     }
   }
 
@@ -358,15 +407,15 @@ export class ProposalService {
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt() + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion}],estimatedDurationSec}。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt() + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。保留原有人物的固定外观，新增人物必须补全外观；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
           },
           { role: "user", content: JSON.stringify({ originalPlan: base, feedback: request.brief }) },
         ],
       });
-      return validatePlan(parsePlanResponse(result.content, request), request);
+      return this.direct(validatePlan(parsePlanResponse(result.content, request), request));
     } catch (err) {
       this.logger.warn(`LLM plan revision failed, keeping base plan: ${String((err as Error)?.message ?? err)}`);
-      return base;
+      return this.direct(base);
     }
   }
 }

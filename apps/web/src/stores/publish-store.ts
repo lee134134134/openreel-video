@@ -1,6 +1,8 @@
 import { create } from "zustand";
 import type { PublishConnectorDTO, PublishRecord } from "@openreel/plugin-sdk";
 import {
+  cancelPublishRecord,
+  confirmPublishRecord,
   getConnectors,
   getRecordStatus,
   listRecords,
@@ -40,6 +42,8 @@ interface PublishState {
   connect: (connectorId: string, values?: Record<string, unknown>) => Promise<void>;
   publishDraft: () => Promise<PublishRecord>;
   refreshRecord: (recordId: string) => Promise<void>;
+  confirmRecord: (recordId: string) => Promise<void>;
+  cancelRecord: (recordId: string) => Promise<void>;
 }
 
 export const emptyPublishDraft = (): PublishDraft => ({
@@ -146,6 +150,18 @@ export const usePublishStore = create<PublishState>()((set, get) => ({
     } catch (error) {
       set({ error: message(error) });
     }
+  },
+  confirmRecord: async (recordId) => {
+    try {
+      const record = await confirmPublishRecord(recordId);
+      set((state) => ({ records: state.records.map((r) => r.id === recordId ? record : r) }));
+    } catch (error) { set({ error: message(error) }); throw error; }
+  },
+  cancelRecord: async (recordId) => {
+    try {
+      const record = await cancelPublishRecord(recordId);
+      set((state) => ({ records: state.records.map((r) => r.id === recordId ? record : r) }));
+    } catch (error) { set({ error: message(error) }); throw error; }
   },
 }));
 

@@ -18,6 +18,12 @@ CREATE TABLE publish_records (
   video_path TEXT NOT NULL,
   response_raw TEXT,
   error TEXT,
+  scheduled_at TEXT,
+  idempotency_key TEXT,
+  requested_via TEXT,
+  audit TEXT,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );

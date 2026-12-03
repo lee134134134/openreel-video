@@ -58,11 +58,22 @@ export interface PublishConnectorDTO {
   docs?: string;
 }
 
+export type PublishRecordState =
+  | "draft"
+  | "scheduled"
+  | "uploading"
+  | "awaiting_manual_confirm"
+  | "published"
+  | "queued_remote"
+  | "failed"
+  | "canceled"
+  | "unknown";
+
 export interface PublishRecord {
   id: string;
   platform: string;
   connectorId: string;
-  state: string;
+  state: PublishRecordState | string;
   platformPostId?: string;
   url?: string;
   title: string;
@@ -70,4 +81,9 @@ export interface PublishRecord {
   createdAt: string;
   updatedAt: string;
   error?: string;
+  scheduledAt?: string;
+  requestedVia?: "chat" | "panel";
+  idempotencyKey?: string;
+  attemptCount?: number;
+  lastCheckedAt?: string;
 }

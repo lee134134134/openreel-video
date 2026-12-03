@@ -27,7 +27,8 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 
 | Tool | Owner module | Args | Returns |
 |---|---|---|---|
-| propose_videogen_plan | videogen | {brief, sceneCount, aspectRatio?, styleHint?, language?} | VideogenPlan |
+| propose_videogen_plan | videogen | {brief, sceneCount, aspectRatio?, styleHint?, language?} | VideogenPlan (characters + prompt packs filled) |
+| adapt_article_to_video | videogen | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} | {script, plan} |
 | create_videogen_job | videogen | {plan, adapterId?} | VideogenJobDTO |
 | get_videogen_job | videogen | {jobId} | VideogenJobDTO |
 | list_projects | projects | {} | ProjectRow[] |
@@ -42,18 +43,27 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 |---|---|---|
 | GET | /api/videogen/avatars | Person presets |
 | GET | /api/videogen/adapters | Registered videogen adapters (builtin + plugins) |
-| POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM |
+| POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM (+ prompt director) |
+| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} → {script, plan} |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
 | GET | /api/videogen/jobs/:id | Job detail |
+| GET | /api/videogen/jobs/:id/assets | {characters:[{id,name,appearance,anchorUrl?}], stills:[{sceneIndex,url}], lastFrames:[{sceneIndex,url}]} |
 | POST | /api/videogen/jobs | {plan, adapterId?} → create + queue |
 | POST | /api/videogen/jobs/:id/run | Execute pipeline now |
 | POST | /api/videogen/jobs/run/:id | Legacy alias of the line above |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
-Pipeline state: draft → queued → running(adapter scenes) → composing(FFmpeg) → done | failed.
-Final MP4 at `/api/files/jobs/<id>.mp4`. Scene narration goes through the TTS adapter chosen by
-`selectPreferredTts` (see TTS below); missing image generation degrades to an LLM-authored SVG
-illustration and then to a captioned placeholder card (recorded in the job's `warnings`).
+Pipeline state: draft → queued → running(prepare anchors → per-scene keyframe + video + TTS) →
+composing(FFmpeg) → done | failed. Final MP4 at `/api/files/jobs/<id>.mp4`.
+
+`plan.characters` locks recurring identities: `prepare()` generates one anchor portrait per
+character, every keyframe reuses it as a reference, and `scene.promptPack` carries the normalized
+image/video/negative prompts. The service extracts each clip's last frame
+(`clip-<n>-last.png`) and passes it to the next scene as `chainedFirstFrame`; with a ComfyUI
+FLF2V workflow the next shot opens on exactly that frame. Without ComfyUI the adapter uses
+`IMAGE_BASE_URL` stills plus FFmpeg camera motion; with neither configured the job fails with a
+clear setup error instead of falling back to slides. `LOCAL_ONLY=1` disables every cloud
+image/video/BGM/TTS path.
 
 ## TTS (配音)
 

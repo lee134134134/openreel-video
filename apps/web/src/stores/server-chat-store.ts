@@ -76,6 +76,8 @@ interface ServerChatState {
   startNewChat: () => void;
   chatRevision: number;
   updatePlan: (artifactId: string, plan: VideogenPlan) => void;
+  /** Add a plan produced outside the agent loop (e.g. article adaptation). */
+  addPlan: (plan: VideogenPlan) => string;
 }
 
 let activeRequest: AbortController | null = null;
@@ -194,7 +196,7 @@ export const useServerChatStore = create<ServerChatState>()(
               set({ thinking: event.status === "done" || event.status === "idle" ? null : event.tool ? `正在执行 ${event.tool}` : "正在思考" });
             }
             if (event.type === "message") appendAssistant(assistantId, event.content, set);
-            if (event.type === "tool_result" && (event.name === "propose_videogen_plan" || event.name === "revise_videogen_plan")) {
+            if (event.type === "tool_result" && (event.name === "propose_videogen_plan" || event.name === "revise_videogen_plan" || event.name === "adapt_article_to_video")) {
               const plan = findPlan(event.result);
               if (plan) {
                 set((state) => ({ plans: [...state.plans, { id: makeId("plan"), plan, createdAt: Date.now() }] }));
@@ -275,6 +277,13 @@ export const useServerChatStore = create<ServerChatState>()(
       updatePlan: (artifactId, plan) => set((state) => ({
         plans: state.plans.map((artifact) => artifact.id === artifactId ? { ...artifact, plan } : artifact),
       })),
+      addPlan: (plan) => {
+        const id = makeId("plan");
+        set((state) => ({
+          plans: [...state.plans.slice(-(MAX_STORED_PLANS - 1)), { id, plan, createdAt: Date.now() }],
+        }));
+        return id;
+      },
     }),
     {
       name: "openreel-server-chat",

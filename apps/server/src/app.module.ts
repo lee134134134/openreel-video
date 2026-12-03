@@ -11,6 +11,7 @@ import { RenderModule } from "./render/render.module";
 import { PublishModule } from "./publish/publish.module";
 import { PluginsModule } from "./plugins/plugins.module";
 import { HealthController } from "./health/health.controller";
+import { TasksController } from "./tasks/tasks.controller";
 
 @Module({
   imports: [
@@ -28,6 +29,6 @@ import { HealthController } from "./health/health.controller";
     PublishModule,
     PluginsModule,
   ],
-  controllers: [HealthController],
+  controllers: [HealthController, TasksController],
 })
 export class AppModule {}

@@ -86,6 +86,20 @@ export async function testServerConnection(): Promise<ServerHealth> {
   }
 }
 
+export interface ServerConnection {
+  baseUrl: string;
+  model: string;
+  freeModel: string | null;
+  freeModels: string[];
+  keyConfigured: boolean;
+  fallback: { baseUrl: string; model: string; keyConfigured: boolean } | null;
+}
+
+/** The free OpenCode Go model the server picked automatically. */
+export async function getServerConnection(): Promise<ServerConnection> {
+  return apiRequest<ServerConnection>("/llm/connection");
+}
+
 export async function getServerModels(): Promise<ServerModel[]> {
   type ModelPayload = ServerModel | string;
   const payload = await apiRequest<ModelPayload[] | { models: ModelPayload[] }>("/llm/models");

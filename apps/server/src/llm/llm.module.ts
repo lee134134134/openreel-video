@@ -1,13 +1,13 @@
 import { Body, Controller, Get, Module, Param, Post, Res } from "@nestjs/common";
 import type { Response } from "express";
 import type { AgentEvent, LlmChatMessage } from "@openreel/plugin-sdk";
-import { OpencodeClient } from "./opencode.client";
+import { OpencodeClient, type OpencodeClientConfig } from "./opencode.client";
 import { AgentLoopService } from "./agent-loop.service";
 import { ToolRegistry } from "./tool-registry.service";
 import { ChatSessionsService } from "./chat-sessions.service";
 import { ModelsController } from "./models.controller";
 import { SettingsService } from "../config/settings.module";
-import { resolveOpencodeAccounts } from "./opencode-free-models";
+import { resolveOpencodeAccounts, type ResolvedOpencodeAccounts } from "./opencode-free-models";
 
 /**
  * Stream one turn of the agentic loop over SSE.
@@ -96,10 +96,29 @@ export class AgentSessionsController {
   }
 }
 
+/**
+ * Build an OpencodeClientConfig from a resolved accounts object.
+ * We use the primary account's model (or its free sibling) and forward
+ * the per-account rotor so the client can advance past depleted models at runtime.
+ */
+function buildOpencodeConfig(resolved: ResolvedOpencodeAccounts): OpencodeClientConfig {
+  const { primary, primaryRoter } = resolved;
+  // The rotor's current model is the best free model available right now.
+  const model = primaryRoter.current || primary.model;
+  return {
+    baseUrl: primary.baseUrl,
+    apiKey: primary.apiKey,
+    model,
+    freeModel: primary.freeModel,
+  };
+}
+
 const OPENCODE_PROVIDER = {
   provide: OpencodeClient,
-  useFactory: async (settings: SettingsService) =>
-    new OpencodeClient(await resolveOpencodeAccounts(settings.settings.opencode)),
+  useFactory: async (settings: SettingsService) => {
+    const resolved = await resolveOpencodeAccounts(settings.settings.opencode);
+    return new OpencodeClient(buildOpencodeConfig(resolved));
+  },
   inject: [SettingsService],
 };
 

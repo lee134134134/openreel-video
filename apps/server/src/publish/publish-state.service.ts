@@ -19,12 +19,12 @@ export class PublishStateService {
     private readonly settings: SettingsService,
   ) {}
 
-  recordPublish(input: { connectorId: string; platform: string; title: string; videoPath: string; result?: { platformPostId?: string; url?: string; state?: string }, raw?: unknown, error?: string }): PublishRecord {
+  recordPublish(input: { connectorId: string; platform: string; title: string; videoPath: string; result?: { platformPostId?: string; url?: string; state?: string }, raw?: unknown, error?: string; scheduledAt?: string; requestedVia?: "chat" | "panel"; idempotencyKey?: string; audit?: unknown; attemptCount?: number }): PublishRecord {
     const db = this.sqlite.get();
     const now = this.sqlite.now();
     const id = crypto.randomUUID();
     db.prepare(
-      "INSERT INTO publish_records (id, platform, connector_id, state, platform_post_id, url, title, video_path, response_raw, error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "INSERT INTO publish_records (id, platform, connector_id, state, platform_post_id, url, title, video_path, response_raw, error, scheduled_at, idempotency_key, requested_via, audit, attempt_count, last_checked_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     ).run(
       id,
       input.platform,
@@ -36,10 +36,21 @@ export class PublishStateService {
       input.videoPath,
       input.raw ? JSON.stringify(input.raw).slice(0, 8000) : null,
       input.error ?? null,
+      input.scheduledAt ?? null,
+      input.idempotencyKey ?? null,
+      input.requestedVia ?? null,
+      input.audit ? JSON.stringify(input.audit).slice(0, 8000) : null,
+      input.attemptCount ?? 0,
+      null,
       now,
       now,
     );
     return this.getRecord(id)!;
+  }
+
+  findByIdempotencyKey(key: string): PublishRecord | undefined {
+    const row = this.sqlite.get().prepare("SELECT * FROM publish_records WHERE idempotency_key = ? ORDER BY created_at DESC LIMIT 1").get(key) as Record<string, unknown> | undefined;
+    return row ? this.mapRecord(row) : undefined;
   }
 
   listRecords(): PublishRecord[] {
@@ -54,14 +65,18 @@ export class PublishStateService {
     return row ? this.mapRecord(row) : undefined;
   }
 
-  updateRecord(id: string, patch: { state?: string; platformPostId?: string; url?: string; error?: string }): void {
+  updateRecord(id: string, patch: { state?: string; platformPostId?: string; url?: string; error?: string; scheduledAt?: string; audit?: unknown; attemptCount?: number; lastCheckedAt?: string }): void {
     const db = this.sqlite.get();
     const sets: string[] = [];
-    const values: Array<string> = [];
+    const values: Array<string | number> = [];
     if (patch.state !== undefined) { sets.push("state = ?"); values.push(patch.state); }
     if (patch.platformPostId !== undefined) { sets.push("platform_post_id = ?"); values.push(patch.platformPostId); }
     if (patch.url !== undefined) { sets.push("url = ?"); values.push(patch.url); }
     if (patch.error !== undefined) { sets.push("error = ?"); values.push(patch.error); }
+    if (patch.scheduledAt !== undefined) { sets.push("scheduled_at = ?"); values.push(patch.scheduledAt); }
+    if (patch.audit !== undefined) { sets.push("audit = ?"); values.push(JSON.stringify(patch.audit).slice(0, 8000)); }
+    if (patch.attemptCount !== undefined) { sets.push("attempt_count = ?"); values.push(patch.attemptCount); }
+    if (patch.lastCheckedAt !== undefined) { sets.push("last_checked_at = ?"); values.push(patch.lastCheckedAt); }
     if (!sets.length) return;
     sets.push("updated_at = ?"); values.push(this.sqlite.now(), id);
     db.prepare(`UPDATE publish_records SET ${sets.join(", ")} WHERE id = ?`).run(...values);
@@ -132,6 +147,11 @@ export class PublishStateService {
       createdAt: String(r.created_at),
       updatedAt: String(r.updated_at),
       error: r.error ? String(r.error) : undefined,
+      scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
+      requestedVia: r.requested_via === "chat" || r.requested_via === "panel" ? r.requested_via : undefined,
+      idempotencyKey: r.idempotency_key ? String(r.idempotency_key) : undefined,
+      attemptCount: r.attempt_count === null || r.attempt_count === undefined ? undefined : Number(r.attempt_count),
+      lastCheckedAt: r.last_checked_at ? String(r.last_checked_at) : undefined,
     };
   }
 }

@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { VideogenPlan, VideogenJobDTO, VideogenPlanOptions, VideogenScenePlan, VideogenClip, VideoEvalReport } from "@openreel/plugin-sdk";
 import { SqliteService } from "../database/database.module";
@@ -7,8 +8,9 @@ import { StorageService } from "../storage/storage.service";
 import { SettingsService } from "../config/settings.module";
 import { RenderService } from "../render/render.service";
 import { selectPreferredTts } from "../tts/adapter-context";
-import { probeVideoDurationUse } from "../render/ffmpeg.utils";
+import { probeVideoDurationUse, run } from "../render/ffmpeg.utils";
 import { VideoEvalService } from "./video-eval.service";
+import { isLocalOnly } from "./local-mode";
 
 export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number): { width: number; height: number } {
   const base = res;
@@ -73,6 +75,7 @@ export class VideogenService {
     return {
       options: options as VideogenPlanOptions,
       continuityBible: String(source.continuityBible ?? "").trim() || undefined,
+      characters: Array.isArray(source.characters) ? source.characters : undefined,
       scenes,
       estimatedDurationSec:
         Number(source.estimatedDurationSec) > 0
@@ -87,6 +90,17 @@ export class VideogenService {
     void this.execute(id).catch((err) => {
       this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
+  }
+
+  retry(id: string): VideogenJobDTO {
+    const job = this.get(id);
+    if (!job) throw new Error(`videogen job not found: ${id}`);
+    if (this.active.has(id)) return job;
+    this.update(id, { state: "queued", stage: "重新排队", progress: 0, error: "" });
+    void this.execute(id).catch((err) => {
+      this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+    });
+    return this.get(id)!;
   }
 
   update(
@@ -150,11 +164,30 @@ export class VideogenService {
       const dims = dimsFor(initial.plan.options.aspectRatio, initial.plan.options.resolution);
       const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
       this.storage.ensureDir(outDir);
-      this.update(jobId, { state: "running", progress: 0.01, stage: "准备场景", error: "" });
+      this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "" });
       const clips: VideogenClip[] = [];
       const count = initial.plan.scenes.length;
+      const preparation = adapter.prepare
+        ? await adapter.prepare(initial.plan, { outDir, width: dims.width, height: dims.height, fps: initial.plan.options.fps })
+        : undefined;
+      let chainedFirstFrame: string | undefined;
+      if (preparation?.warnings?.length) {
+        this.update(jobId, { warnings: preparation.warnings });
+      }
+      const checkpointPath = path.join(outDir, "clips.json");
+      const checkpoint: Record<string, VideogenClip> = fs.existsSync(checkpointPath)
+        ? JSON.parse(fs.readFileSync(checkpointPath, "utf-8")) as Record<string, VideogenClip>
+        : {};
       for (let index = 0; index < count; index += 1) {
         const scene = initial.plan.scenes[index];
+        const key = String(scene.index ?? index);
+        const cached = checkpoint[key];
+        if (cached?.mediaPath && fs.existsSync(cached.mediaPath)) {
+          clips.push(cached);
+          chainedFirstFrame = await this.lastFrame(cached, outDir, index);
+          this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5 });
+          continue;
+        }
         this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5 });
         const clip = await adapter.generateScene(scene, {
           outDir,
@@ -164,11 +197,17 @@ export class VideogenService {
           voiceId: initial.plan.options.ttsVoiceId ?? initial.plan.options.avatar?.voiceId ?? "mock",
           continuity: initial.plan.continuityBible,
           previousVisualPrompt: index > 0 ? initial.plan.scenes[index - 1]?.visualPrompt : undefined,
+          characterAnchors: preparation?.characterAnchors,
+          chainedFirstFrame,
         });
         clips.push(clip);
+        chainedFirstFrame = await this.lastFrame(clip, outDir, index);
+        checkpoint[key] = clip;
+        fs.writeFileSync(checkpointPath, JSON.stringify(checkpoint));
         this.update(jobId, { progress: ((index + 1) / count) * 0.5 });
       }
       this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
+      const audioTracks = await this.resolveBgmTracks(initial.plan.options, outDir);
       const render = this.render.create("videogen-compose", {
         videogenJobId: jobId,
         clips: clips.map((clip, index) => ({
@@ -185,6 +224,7 @@ export class VideogenService {
         fps: initial.plan.options.fps,
         renderPlan: dims,
         outputFormat: "mp4",
+        audioTracks,
       });
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 400));
@@ -197,9 +237,12 @@ export class VideogenService {
           const filename = path.basename(row.outputUrl);
           const outputPath = path.join(this.storage.jobsDir(), filename);
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
-          const warnings: string[] = [];
+          const warnings: string[] = [...(preparation?.warnings ?? [])];
           if (clips.some((clip) => clip.placeholder)) {
             warnings.push("部分场景未使用电影级画面（电影引擎未配置图像模型或生成失败）");
+          }
+          if (clips.length > 1 && !clips.some((clip) => clip.kind_meta?.engine === "comfyui-flf2v")) {
+            warnings.push("未启用首尾帧视频模型：镜头间以分镜图保证连续性；配置 ComfyUI FLF2V 工作流可实现末帧接首帧无缝衔接");
           }
           const tts = selectPreferredTts(this.ttsRegistry.list(), process.env as Record<string, string | undefined>);
           if (tts.id === "mock") {
@@ -240,5 +283,63 @@ export class VideogenService {
     } finally {
       this.active.delete(jobId);
     }
+  }
+
+  /**
+   * Grab the final frame of a finished clip. Feeding it to the next shot as
+   * `chainedFirstFrame` is what makes consecutive clips join without a cut.
+   * Cached clips reuse the deterministic filename on disk.
+   */
+  private async lastFrame(
+    clip: VideogenClip,
+    outDir: string,
+    index: number,
+  ): Promise<string | undefined> {
+    const existing = clip.kind_meta?.lastFrame;
+    if (typeof existing === "string" && fs.existsSync(existing)) return existing;
+    if (!clip.mediaPath || !fs.existsSync(clip.mediaPath)) return undefined;
+    const frame = path.join(outDir, `clip-${index}-last.png`);
+    if (fs.existsSync(frame)) return frame;
+    const result = await run(
+      ["-y", "-sseof", "-0.15", "-i", clip.mediaPath, "-frames:v", "1", "-q:v", "2", frame],
+      { command: this.settings.settings.ffmpegPath, timeoutSec: 60 },
+    );
+    if (result.code !== 0 || !fs.existsSync(frame)) return undefined;
+    return frame;
+  }
+
+  /** Resolve plan BGM into render audioTracks. Supports data-file refs, absolute paths, and http(s) URLs. */
+  private async resolveBgmTracks(
+    options: VideogenPlan["options"],
+    outDir: string,
+  ): Promise<Array<{ fileRef: string; volume: number; delaySec: number; loop: boolean; role: "bgm" }>> {
+    const ref = String(options.bgmRef ?? "").trim();
+    if (!ref) return [];
+    const volume = Math.max(0, Math.min(1, Number(options.bgmVolume ?? 0.18) || 0.18));
+    try {
+      const fileRef = await this.resolveMediaRef(ref, outDir, "bgm");
+      if (!fileRef) return [];
+      return [{ fileRef, volume, delaySec: 0, loop: true, role: "bgm" }];
+    } catch {
+      return [];
+    }
+  }
+
+  private async resolveMediaRef(ref: string, outDir: string, basename: string): Promise<string | null> {
+    if (/^https?:\/\//i.test(ref)) {
+      if (isLocalOnly()) throw new Error("纯本地模式禁止下载远程 BGM");
+      const res = await fetch(ref, { signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) throw new Error(`BGM 下载失败: ${res.status}`);
+      const ext = path.extname(new URL(ref).pathname) || ".mp3";
+      const dest = path.join(outDir, `${basename}${ext}`);
+      fs.writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+      return dest;
+    }
+    if (ref.startsWith("/api/files/")) {
+      const rel = ref.replace(/^\/api\/files\//, "");
+      return this.storage.resolveDataFile(rel) ?? this.storage.resolveDataFile(`uploads/${rel}`);
+    }
+    if (path.isAbsolute(ref) && fs.existsSync(ref)) return ref;
+    return this.storage.resolveDataFile(ref) ?? this.storage.resolveDataFile(`uploads/${ref}`) ?? (fs.existsSync(ref) ? ref : null);
   }
 }

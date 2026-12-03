@@ -7,6 +7,7 @@ import type {
   VideogenAspectRatio,
   VideogenJobDTO,
   VideogenPlan,
+  VideogenScriptResult,
 } from "@openreel/plugin-sdk";
 import { apiRequest, getServerUrl } from "./api";
 
@@ -52,6 +53,21 @@ export function postVideogenPlan(input: {
 }): Promise<VideogenPlan> {
   const body: GenerateVideogenPlanArgs = { sceneCount: 4, ...input };
   return apiRequest<VideogenPlan>("/videogen/plans", jsonPost(body));
+}
+
+export interface AdaptArticleInput {
+  article: string;
+  title?: string;
+  targetDurationSec?: number;
+  sceneCount?: number;
+  aspectRatio?: VideogenAspectRatio;
+  styleHint?: string;
+  language?: string;
+}
+
+/** Article → screenplay + shot list + locked prompts (server LLM, local fallback). */
+export function adaptArticle(input: AdaptArticleInput): Promise<VideogenScriptResult> {
+  return apiRequest<VideogenScriptResult>("/videogen/scripts", jsonPost(input));
 }
 
 export function createVideogenJob(
@@ -160,6 +176,14 @@ export function listRecords(): Promise<PublishRecord[]> {
 
 export function getRecordStatus(recordId: string): Promise<PublishStatus> {
   return apiRequest<PublishStatus>(`/publish/records/${id(recordId)}/status`);
+}
+
+export function confirmPublishRecord(recordId: string): Promise<PublishRecord> {
+  return apiRequest<PublishRecord>(`/publish/records/${id(recordId)}/confirm`, jsonPost({}));
+}
+
+export function cancelPublishRecord(recordId: string): Promise<PublishRecord> {
+  return apiRequest<PublishRecord>(`/publish/records/${id(recordId)}/cancel`, jsonPost({}));
 }
 
 export function listPlugins(): Promise<ServerPlugin[]> {

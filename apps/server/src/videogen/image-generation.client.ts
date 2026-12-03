@@ -16,7 +16,8 @@ import * as path from "node:path";
  * slides instead of silently degrading to a deck.
  */
 
-export type ImagePayloadStyle = "openai" | "kie";
+export type ImagePayloadStyle = "openai" | "kie" | "pollinations";
+export type ImageSelectionStrategy = "default" | "free-model-fallback" | "paid-model-first";
 
 export interface ImageGenConfig {
   baseUrl: string;
@@ -42,16 +43,33 @@ export interface GenerateImageInput {
 export function readImageGenConfig(
   env: Record<string, string | undefined> = process.env,
 ): ImageGenConfig | undefined {
+  // Local-only mode never talks to a cloud image service.
+  if (/^(1|true|yes|on)$/i.test(String(env.LOCAL_ONLY ?? env.VIDEOGEN_LOCAL_ONLY ?? "").trim())) {
+    return undefined;
+  }
   const baseUrl = String(env.IMAGE_BASE_URL ?? "").trim().replace(/\/+$/, "");
   const apiKey = String(env.IMAGE_API_KEY ?? "").trim();
-  if (!baseUrl || !apiKey) return undefined;
+  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   const declared = String(env.IMAGE_PAYLOAD_STYLE ?? "").toLowerCase();
-  const style: ImagePayloadStyle = declared === "kie" || declared === "openai"
-    ? declared
+  // Pollinations is a cloud service and must be an explicit opt-in; the
+  // default local pipeline never sends prompts off the machine.
+  if (declared === "pollinations" && !baseUrl) {
+    return {
+      baseUrl: "https://image.pollinations.ai",
+      apiKey: "",
+      model: String(env.IMAGE_MODEL ?? "").trim() || "flux",
+      style: "pollinations",
+      size: String(env.IMAGE_SIZE ?? "").trim() || undefined,
+      pollTimeoutMs: 180_000,
+      pollIntervalMs: 3_000,
+    };
+  }
+  if (!baseUrl || !apiKey) return undefined;
+  const style: ImagePayloadStyle = declared === "kie" || declared === "openai" || declared === "pollinations"
+    ? (declared as ImagePayloadStyle)
     : /(^|\.)kie\.ai$/i.test(new URL(baseUrl).hostname) || /api\.kie\.ai/i.test(baseUrl)
       ? "kie"
       : "openai";
-  const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
   return {
     baseUrl,
     apiKey,
@@ -89,9 +107,9 @@ function obj(value: unknown): Record<string, unknown> {
 async function downloadImage(url: string, output: string, apiKey?: string): Promise<void> {
   const attempt = async (headers: Record<string, string>): Promise<Response> =>
     fetch(url, { headers, signal: AbortSignal.timeout(120_000) });
-  let res = await attempt({});
+  let res = await attempt({ "User-Agent": "OpenReel/1.0" });
   if (!res.ok && apiKey && (res.status === 401 || res.status === 403)) {
-    res = await attempt({ Authorization: `Bearer ${apiKey}` });
+    res = await attempt({ Authorization: `Bearer ${apiKey}`, "User-Agent": "OpenReel/1.0" });
   }
   if (!res.ok) throw new Error(`图像下载失败: ${res.status}`);
   const bytes = Buffer.from(await res.arrayBuffer());
@@ -217,7 +235,40 @@ async function generateKie(config: ImageGenConfig, input: GenerateImageInput): P
   }
 }
 
+async function generatePollinations(config: ImageGenConfig, input: GenerateImageInput): Promise<void> {
+  const prompt = input.negativePrompt ? `${input.prompt}. Avoid: ${input.negativePrompt}` : input.prompt;
+  const models = [config.model || "flux", "flux", "turbo", "zimage"].filter((m, i, a) => a.indexOf(m) === i);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const model = models[Math.min(attempt, models.length - 1)];
+    const seed = (Date.now() + attempt * 9973) % 1000000;
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt.slice(0, 1200))}?width=${input.width}&height=${input.height}&nologo=true&model=${encodeURIComponent(model)}&seed=${seed}`;
+    try {
+      await downloadImage(url, input.output);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const msg = String((err as Error)?.message ?? err);
+      const retryable = /503|502|504|429|timeout|fetch failed/i.test(msg);
+      if (!retryable && attempt > 0) break;
+      await new Promise((r) => setTimeout(r, 1200 * (attempt + 1)));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+}
+
 export async function generateImage(config: ImageGenConfig, input: GenerateImageInput): Promise<void> {
+  if (config.style === "pollinations") return generatePollinations(config, input);
   if (config.style === "kie") return generateKie(config, input);
-  return generateOpenAi(config, input);
+  try {
+    return await generateOpenAi(config, input);
+  } catch (err) {
+    // If the configured OpenAI-compatible endpoint does not support images,
+    // fall back to free Pollinations so generation still works.
+    const msg = String((err as Error)?.message ?? err);
+    if (/404|not found|unsupported|unknown/i.test(msg)) {
+      return generatePollinations({ ...config, style: "pollinations", model: "flux" }, input);
+    }
+    throw err;
+  }
 }

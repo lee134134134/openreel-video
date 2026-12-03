@@ -5,6 +5,7 @@ import {
   OPENCODE_PERSONAL_URL,
   pickFreeModel,
   resolveOpencodeAccounts,
+  type ResolvedOpencodeAccounts,
 } from "./opencode-free-models";
 
 afterEach(() => {
@@ -28,15 +29,36 @@ describe("opencode free model discovery", () => {
       return new Response(JSON.stringify({ data: models }), { status: 200 });
     }));
 
-    const resolved = await resolveOpencodeAccounts({
+    const resolved = (await resolveOpencodeAccounts({
       baseUrl: OPENCODE_PERSONAL_URL,
       apiKey: "test-key",
       model: "old-model",
-    });
+    })) as ResolvedOpencodeAccounts;
 
-    expect(resolved.baseUrl).toBe(OPENCODE_GO_URL);
-    expect(resolved.model).toBe("hy4-flash-free");
+    // Primary is the Go account; fallback is the personal account.
+    expect(resolved.primary.baseUrl).toBe(OPENCODE_GO_URL);
+    expect(resolved.primary.model).toBe("hy4-flash-free");
     expect(resolved.fallback?.baseUrl).toBe(OPENCODE_PERSONAL_URL);
     expect(resolved.fallback?.model).toBe("deepseek-v4.1-flash-free");
+  });
+
+  it("ignores a configured paid Go model when a free sibling exists", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL) => {
+      const url = String(input);
+      const models = url.includes("/go/")
+        ? [{ id: "hy4" }, { id: "hy4-flash-free" }]
+        : [{ id: "deepseek-v4.1-flash-free" }];
+      return new Response(JSON.stringify({ data: models }), { status: 200 });
+    }));
+
+    const resolved = (await resolveOpencodeAccounts({
+      baseUrl: OPENCODE_GO_URL,
+      apiKey: "test-key",
+      model: "hy4",
+    })) as ResolvedOpencodeAccounts;
+
+    // Primary's model is advanced to the free sibling.
+    expect(resolved.primary.model).toBe("hy4-flash-free");
+    expect(resolved.primary.freeModel).toBe("hy4-flash-free");
   });
 });

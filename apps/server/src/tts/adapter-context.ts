@@ -21,18 +21,30 @@ export const TTS_ADAPTER_PRIORITY: readonly { id: string; envKeys: string[] }[] 
  * Pick the highest-priority adapter whose required configuration is present.
  * Pure function (env passed in) so the priority can be unit-tested.
  */
+/** Adapters that must never be used when the machine runs local-only. */
+const CLOUD_TTS = new Set(["elevenlabs", "openai-tts", "azure-tts", "edge-tts"]);
+
+export function isLocalOnlyEnv(env: Record<string, string | undefined>): boolean {
+  return /^(1|true|yes|on)$/i.test(String(env.LOCAL_ONLY ?? env.VIDEOGEN_LOCAL_ONLY ?? "").trim());
+}
+
 export function selectPreferredTts(
   adapters: readonly TtsAdapter[],
   env: Record<string, string | undefined>,
 ): TtsAdapter {
-  const mock = adapters.find((adapter) => adapter.id === "mock");
+  const localOnly = isLocalOnlyEnv(env);
+  const allowed = localOnly
+    ? adapters.filter((adapter) => !CLOUD_TTS.has(adapter.id))
+    : adapters;
+  const mock = allowed.find((adapter) => adapter.id === "mock") ?? adapters.find((adapter) => adapter.id === "mock");
   for (const preference of TTS_ADAPTER_PRIORITY) {
+    if (localOnly && CLOUD_TTS.has(preference.id)) continue;
     const configured = preference.envKeys.every((key) => Boolean(env[key]));
     if (!configured) continue;
-    const adapter = adapters.find((item) => item.id === preference.id);
+    const adapter = allowed.find((item) => item.id === preference.id);
     if (adapter) return adapter;
   }
-  return mock ?? adapters[0];
+  return mock ?? allowed[0] ?? adapters[0];
 }
 
 export function resolveTts(registry: TtsRegistry, adapterId?: string): TtsAdapter {

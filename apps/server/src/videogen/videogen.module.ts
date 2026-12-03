@@ -1,12 +1,16 @@
 import { Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Query, Res } from "@nestjs/common";
+import * as fs from "node:fs";
 import * as path from "node:path";
 import type { Response } from "express";
-import type { VideogenPlan } from "@openreel/plugin-sdk";
+import type { AdaptArticleArgs, VideogenPlan } from "@openreel/plugin-sdk";
 import { VideogenService } from "./videogen.service";
 import { ProposalService, type ProposePlanInput } from "./proposal.service";
 import { LocalComposeAdapter } from "./local-compose.adapter";
 import { CinematicAdapter } from "./cinematic.adapter";
 import { VideoEvalService } from "./video-eval.service";
+import { ComfyUiService } from "./comfyui/service";
+import { PromptDirectorService } from "./prompt-director.service";
+import { ScriptService } from "./script.service";
 import { VideogenRegistry } from "../registry/registry.module";
 import { LlmModule } from "../llm/llm.module";
 import { ToolRegistry } from "../llm/tool-registry.service";
@@ -22,11 +26,18 @@ export class VideogenController {
     private readonly registry: VideogenRegistry,
     private readonly evaluator: VideoEvalService,
     private readonly storage: StorageService,
+    private readonly scripts: ScriptService,
   ) {}
 
   @Post("plans")
   plan(@Body() body: ProposePlanInput): Promise<VideogenPlan> {
     return this.proposals.proposePlan(body);
+  }
+
+  /** Article → screenplay + shot list + locked character/prompt packs. */
+  @Post("scripts")
+  adaptArticle(@Body() body: AdaptArticleArgs): Promise<unknown> {
+    return this.scripts.adaptArticle(body);
   }
 
   @Post("jobs")
@@ -76,6 +87,53 @@ export class VideogenController {
     return job;
   }
 
+  /**
+   * Anchors and storyboard stills produced for one job. Files live under the
+   * job's upload dir; this only reports the ones that exist so the UI can show
+   * the locked character faces and the per-shot keyframes.
+   */
+  @Get("jobs/:id/assets")
+  assets(@Param("id") id: string): unknown {
+    const job = this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    const dirName = `videogen-${id.slice(0, 8)}`;
+    const dir = path.join(this.storage.uploadDir(), dirName);
+    const url = (file: string): string => `/api/files/uploads/${dirName}/${encodeURIComponent(file)}`;
+    const find = (base: string): string | undefined =>
+      ["png", "jpg", "jpeg", "webp"].map((ext) => `${base}.${ext}`).find((file) => fs.existsSync(path.join(dir, file)));
+    const characters = (job.plan.characters ?? []).map((character) => {
+      const file = find(`anchor-${character.id}`);
+      return {
+        id: character.id,
+        name: character.name,
+        appearance: character.appearance,
+        anchorUrl: file ? url(file) : undefined,
+      };
+    });
+    const stills = job.plan.scenes
+      .map((scene, position) => {
+        const file = find(`scene-${Math.max(0, Math.round(scene.index ?? position))}-still`);
+        return file ? { sceneIndex: scene.index ?? position, url: url(file) } : null;
+      })
+      .filter(Boolean);
+    const lastFrames = job.plan.scenes
+      .map((scene, position) => {
+        const file = `clip-${position}-last.png`;
+        return fs.existsSync(path.join(dir, file))
+          ? { sceneIndex: scene.index ?? position, url: url(file) }
+          : null;
+      })
+      .filter(Boolean);
+    return { jobId: id, characters, stills, lastFrames };
+  }
+
+  @Post("jobs/:id/retry")
+  retry(@Param("id") id: string): unknown {
+    const job = this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return this.videogen.retry(id);
+  }
+
   @Post("jobs/:id/run")
   run(@Param("id") id: string): unknown {
     if (!this.videogen.get(id)) throw new NotFoundException(`videogen job ${id} not found`);
@@ -114,13 +172,62 @@ export class VideogenController {
     this.videogen.update(id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
     return this.videogen.get(id);
   }
+
+  @Get("jobs/:id/publish-pack")
+  publishPack(@Param("id") id: string): unknown {
+    const job = this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    const scenes = job.plan.scenes ?? [];
+    let cursor = 0;
+    const srtLines: string[] = [];
+    scenes.forEach((scene, i) => {
+      const start = cursor;
+      const dur = Math.max(0.5, Number(scene.durationSec) || 3);
+      const end = cursor + dur;
+      cursor = end;
+      const text = String(scene.subtitle ?? scene.narration ?? "").trim();
+      if (!text) return;
+      srtLines.push(String(srtLines.length/4 + 1));
+      srtLines.push(`${fmtSrt(start)} --> ${fmtSrt(end)}`);
+      srtLines.push(text);
+      srtLines.push("");
+    });
+    return {
+      jobId: job.id,
+      title: job.plan.options.title,
+      description: scenes.map((s, i) => `${i + 1}. ${String(s.narration ?? "").trim()}`).join("\n"),
+      tags: ["OpenReel", "AI视频", "电影级"],
+      videoUrl: job.videoUrl,
+      durationSec: job.durationSec ?? job.plan.estimatedDurationSec,
+      subtitles: { srt: srtLines.join("\n") },
+      coverSuggestion: scenes[0]?.visualPrompt ?? "",
+    };
+  }
+}
+
+function fmtSrt(sec: number): string {
+  const ms = Math.max(0, Math.round(sec * 1000));
+  const h = Math.floor(ms / 3600000);
+  const m = Math.floor((ms % 3600000) / 60000);
+  const s = Math.floor((ms % 60000) / 1000);
+  const mm = ms % 1000;
+  return `${String(h).padStart(2,"0")}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")},${String(mm).padStart(3,"0")}`;
 }
 
 @Module({
   imports: [LlmModule, RenderModule, StorageModule],
   controllers: [VideogenController],
-  providers: [VideogenService, ProposalService, CinematicAdapter, LocalComposeAdapter, VideoEvalService],
-  exports: [VideogenService, ProposalService],
+  providers: [
+    VideogenService,
+    ProposalService,
+    CinematicAdapter,
+    LocalComposeAdapter,
+    VideoEvalService,
+    ComfyUiService,
+    PromptDirectorService,
+    ScriptService,
+  ],
+  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(
@@ -132,6 +239,7 @@ export class VideogenModule implements OnModuleInit {
     private readonly videogen: VideogenService,
     private readonly storage: StorageService,
     private readonly evaluator: VideoEvalService,
+    private readonly scripts: ScriptService,
   ) {}
 
   onModuleInit(): void {
@@ -147,6 +255,37 @@ export class VideogenModule implements OnModuleInit {
         language: args.language ? String(args.language) : undefined,
         skills: Array.isArray(args.skills) ? args.skills.map(String) : undefined,
       }),
+    });
+    this.tools.register({
+      name: "adapt_article_to_video",
+      description: "把用户粘贴的文章改编成短片剧本与分镜计划（自动识别角色、锁定形象、生成可直接渲染的提示词），返回后以卡片展示供用户确认",
+      parameters: {
+        type: "object",
+        properties: {
+          article: { type: "string", description: "原文全文" },
+          title: { type: "string" },
+          targetDurationSec: { type: "number" },
+          sceneCount: { type: "number" },
+          aspectRatio: { type: "string" },
+          styleHint: { type: "string" },
+          language: { type: "string" },
+        },
+        required: ["article"],
+      },
+      execute: async (args) => {
+        const article = String(args.article ?? "").trim();
+        if (!article) throw new Error("文章不能为空");
+        const result = await this.scripts.adaptArticle({
+          article,
+          title: args.title ? String(args.title) : undefined,
+          targetDurationSec: Number(args.targetDurationSec) || undefined,
+          sceneCount: Number(args.sceneCount) || undefined,
+          aspectRatio: args.aspectRatio as AdaptArticleArgs["aspectRatio"],
+          styleHint: args.styleHint ? String(args.styleHint) : undefined,
+          language: args.language ? String(args.language) : undefined,
+        });
+        return { script: result.script, plan: result.plan };
+      },
     });
     this.tools.register({
       name: "create_videogen_job",

@@ -85,7 +85,9 @@ FFMPEG_PATH=ffmpeg
 | 能力 | 变量 | 不配置时的行为 |
 |---|---|---|
 | 限额自动切换 | `OPENCODE_FALLBACK_API_KEY` 等 | 主账户 401/402/429 时直接报错 |
-| 图片生成 | `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL` | 用 LLM 生成 SVG 插画；仍失败则用带字幕的占位卡 |
+| 本地画面生成（推荐） | `COMFYUI_BASE_URL`（或 `VIDEOGEN_PROVIDER=comfyui`） | 未启用时回退云端图像服务；都没有则任务失败并提示配置 |
+| 云端图像生成 | `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL` | `LOCAL_ONLY=1` 时禁用；未配置时不会退回幻灯片 |
+| 纯本地模式 | `LOCAL_ONLY=1` / `VIDEOGEN_LOCAL_ONLY=1` | 默认关闭；开启后禁止所有云端画面/BGM 出网 |
 | Azure 配音 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | 回退到 CosyVoice / Edge / macOS 语音 |
 | 发布 | 插件中心填凭据，或 `OPENREEL_PLUGIN_<ID>_<KEY>` | 连接器显示"未配置" |
 
@@ -132,27 +134,48 @@ FFMPEG_PATH=ffmpeg
 
 分镜成片流水线：`draft → queued → running（逐场景画面+配音）→ composing（FFmpeg）→ done|failed`。
 
-**默认风格：Apple Keynote 风格的分享说明幻灯片**。分镜计划包含 `continuityBible`
-（这里作为"演示模板规范"：浅灰/白背景、`#1D1D1F` 深灰文字、`#0071E3` 苹果蓝强调、
-无衬线字体层级、卡片与留白）和每页的 `beats`（2–4 条，描述标题、图示、要点依次出现）。
-所有页复用同一套模板；`motion` 固定为 `static`，`requiresVideo` 固定为 `false`，
-因此不会调用视频生成模型，也不会出现镜头推拉摇移或晃动。
+**默认风格：电影级写实（cinematic）**。分镜计划包含 `continuityBible`（全片摄影圣经：
+地点年代、色调与色温、光源方向、镜头语言、材质与道具）和 `characters`（反复出现的人物，
+每人一份**逐字复用**的固定外观 + 锚点肖像提示词 + 固定 seed）。`PromptDirectorService`
+会在分镜生成后再做一次提示词导演：为每镜写 imagePrompt / videoPrompt / negativePrompt，
+并把角色圣经、摄影圣经、胶片质感与"无文字/无卡通/无换脸"硬约束合并进 `promptPack`。
+没有 LLM 时使用确定性兜底，不会阻塞渲染。
 
-每页画面**完全由代码生成**：`local-compose.adapter.ts` 从分镜的 `slide`
-字段（标题、1–3 条要点、图示类型）拼装 Apple 风格 SVG——浅灰 `#F5F5F7` 背景、深灰
-`#1D1D1F` 文字、苹果蓝 `#0071E3` 强调、无衬线字体、大量留白，再用 headless Chrome
-截图成 PNG。多个 beats 会生成同一页的多个渐进状态并柔和交叉溶解。
-不调用图片生成模型，也不调用视频生成模型；只有代码渲染异常时才退回浅色占位卡
-（任务 `warnings` 会说明原因）。`slide` 字段缺失时，渲染器会从 `subtitle` 与 `beats`
-自动推导标题与要点。
+**链路（每镜）**：
 
-> 旧的 `VIDEO_BASE_URL` / `VIDEO_API_KEY` 动态视频通道仍被代码支持，但默认分镜已不再
-> 启用它。只有手动把计划的 `requiresVideo` 改为 `true` 才会走 I2V/T2V。
+1. **角色锚点**（一次性，`prepare`）：为每个角色生成 `anchor-<id>.png` 并缓存；
+   后续所有含该角色的镜头都用它做参考图，避免换脸与服装漂移。
+2. **分镜图**：优先本地 ComfyUI T2I（有角色参考图时走 IPAdapter 模板），
+   失败才回退 `IMAGE_BASE_URL` 云端图像服务。
+3. **视频**：有上一镜末帧时优先 ComfyUI FLF2V（`firstFrame = 上一镜末帧`、
+   `lastFrame = 本镜分镜图`），实现末帧接首帧；没有末帧时走 I2V；再失败才回退
+   FFmpeg 静帧电影运镜（推拉摇移 + 胶片颗粒 + 调色）。末帧由服务端用 ffmpeg
+   抽取（`clip-<n>-last.png`）并传给下一镜。
+4. **合成**：FFmpeg 统一 24fps、字幕与旁白，成片写入 `jobs/`。
 
-**静态合成**：`buildAssembleArgs` 对多关键帧页面用 `xfade` 做 0.2–0.5 秒的柔和交叉溶解，
-不再叠加 `zoompan`（静态 `motion` 返回空滤镜）、噪点、暗角或电影滤镜；单页场景用短淡入淡出
-切换。场景总时长不变，旁白/字幕时间轴不受影响。演示设计师技能（`llm/skills.ts`）与分镜
-提示词（`videogen/proposal.service.ts`）强制统一模板、禁止运镜。
+任务完成后，成片卡片会显示 **角色锚点** 与 **分镜图** 缩略图（`GET /api/videogen/jobs/:id/assets`）。
+未启用 FLF2V 时 `warnings` 会提示"镜头间以分镜图保证连续性"。
+
+**文章改编**：`POST /api/videogen/scripts` 接收 `{ article, title?, targetDurationSec?, sceneCount?, aspectRatio? }`，
+LLM 先重写为"钩子 → 展开 → 收束"的短片剧本并识别角色，再交给提示词导演规范化；
+返回 `{ script, plan }`。AI Studio 输入框的 **文章改编** 按钮直接调用该接口并弹出分镜卡片；
+Agent 也可调用 `adapt_article_to_video` 工具。
+
+**纯本地模式**：设置 `LOCAL_ONLY=1`（或 `VIDEOGEN_LOCAL_ONLY=1`）后，云端图像/视频/BGM
+全部禁用，只允许 ComfyUI、CosyVoice/macOS 语音与本地文件。LLM 仍走 `OPENCODE_*`；
+要完全离线，把 `OPENCODE_BASE_URL` 指向本机 OpenAI 兼容端点即可。
+
+**ComfyUI 工作流**：位于 `apps/server/comfy-workflows/`，API 格式 JSON，使用
+`__PROMPT__` / `__NEGATIVE__` / `__WIDTH__` / `__HEIGHT__` / `__SEED__` / `__STEPS__` /
+`__CFG__` / `__FRAMES__` / `__FPS__` / `__FIRST_FRAME__` / `__LAST_FRAME__` /
+`__REF_IMAGE_1..3__` / `__CHECKPOINT__` / `__UNET__` / `__CLIP__` / `__VAE__` 等占位符。
+内置 SDXL T2I、Flux T2I、SDXL+IPAdapter 参考图 T2I、Wan I2V、Wan FLF2V 五套模板；
+模板缺失的可选工作流会自动降级。ComfyUI 只使用公开 HTTP API
+（`/system_stats`、`/prompt`、`/history/{id}`、`/view`、`/upload/image`），不依赖自定义节点
+（IPAdapter 模板除外，需要 `ComfyUI_IPAdapter_plus`，失败会自动回退普通 T2I）。
+
+> 旧的 Apple 幻灯片引擎（`local-compose`）仍保留为显式逃生舱，但不再出现在适配器列表，
+> 也不会被默认选中。
 
 配音旁白会先经 `spoken-text` 归一化（去掉 Markdown、符号、镜头术语），再交给 TTS。
 

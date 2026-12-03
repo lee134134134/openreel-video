@@ -12,6 +12,7 @@ import type { VideogenScenePlan } from "@openreel/plugin-sdk";
  */
 
 export type VideoPayloadStyle = "generic" | "kling" | "openai";
+export type VideoSelectionStrategy = "i2v-first" | "still-camera-move-first" | "auto-fallback";
 
 export interface VideoGenConfig {
   baseUrl: string;
@@ -28,6 +29,10 @@ export interface VideoGenConfig {
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 
 export function readVideoGenConfig(env: Record<string, string | undefined> = process.env): VideoGenConfig | undefined {
+  // Local-only mode never talks to a cloud video service.
+  if (/^(1|true|yes|on)$/i.test(String(env.LOCAL_ONLY ?? env.VIDEOGEN_LOCAL_ONLY ?? "").trim())) {
+    return undefined;
+  }
   const baseUrl = String(env.VIDEO_BASE_URL ?? "").trim().replace(/\/+$/, "");
   const apiKey = String(env.VIDEO_API_KEY ?? "").trim();
   if (!baseUrl || !apiKey) return undefined;

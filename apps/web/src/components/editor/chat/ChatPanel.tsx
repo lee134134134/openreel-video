@@ -1,5 +1,5 @@
 import type { JSX } from "react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
@@ -14,6 +14,7 @@ import { ChatErrorCard } from "./ChatErrorCard";
 import { ChatHistoryPanel } from "./ChatHistoryPanel";
 import { EditSharingPanel } from "./EditSharingPanel";
 import { useAIConnectionStore } from "../../../stores/ai-connection-store";
+import { autoConnectServerModel } from "../../../services/agent/server-llm-transport";
 import { useUIStore } from "../../../stores/ui-store";
 import { ChatModeSwitch } from "./ChatModeSwitch";
 import { AIStudioPanel } from "../ai-studio/AIStudioPanel";
@@ -33,7 +34,30 @@ function EmptyState({
   const send = useChatStore((s) => s.send);
   const connection = useAIConnectionStore();
   const openSettings = useSettingsStore((s) => s.openSettings);
-  const ready = !!connection.baseUrl.trim() && !!connection.model.trim() && (!!connection.apiKey || connection.provider === "compatible");
+  const serverMode = connection.mode === "server";
+  const ready = serverMode
+    ? !!connection.model.trim()
+    : !!connection.baseUrl.trim() && !!connection.model.trim() && (!!connection.apiKey || connection.provider === "compatible");
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+
+  const connect = useCallback(async (): Promise<void> => {
+    setConnecting(true);
+    setConnectError(null);
+    try {
+      await autoConnectServerModel();
+    } catch (error) {
+      setConnectError(error instanceof Error ? error.message : "无法自动连接 OpenCode Go 免费模型。");
+    } finally {
+      setConnecting(false);
+    }
+  }, []);
+
+  // AI 模型自动选择：进入对话时直接使用服务器发现的 OpenCode Go 免费模型。
+  useEffect(() => {
+    if (!hasOpenProject || !serverMode || connection.model.trim()) return;
+    void connect();
+  }, [connect, connection.model, hasOpenProject, serverMode]);
 
   return (
     <div className="flex h-full flex-col items-center justify-center px-2 text-center">
@@ -47,7 +71,29 @@ function EmptyState({
           : "打开或新建项目后，用大白话描述剪辑需求即可。"}
       </Text>
       {hasOpenProject && !ready && (
-        <Button label="连接模型" variant="secondary" size="sm" onClick={() => openSettings("ai-editor")} className="mt-4" />
+        <Button
+          label={connecting ? "正在搜索免费模型…" : "连接模型"}
+          variant="secondary"
+          size="sm"
+          isDisabled={connecting}
+          onClick={() => { void connect(); }}
+          className="mt-4"
+        />
+      )}
+      {hasOpenProject && !ready && connectError && (
+        <Text type="supporting" color="secondary" className="mt-2 max-w-[15rem] text-[10px] leading-relaxed text-status-error">
+          {connectError}
+        </Text>
+      )}
+      {hasOpenProject && !ready && connectError && (
+        <button type="button" className="mt-1 text-[10px] text-accent underline" onClick={() => openSettings("ai-editor")}>
+          手动设置模型
+        </button>
+      )}
+      {ready && serverMode && (
+        <Text type="supporting" color="secondary" className="mt-2 text-[10px] text-fg-muted">
+          已自动连接 OpenCode Go 免费模型：{connection.model}
+        </Text>
       )}
       {hasOpenProject && ready && (
         <div className="mt-4 w-full space-y-1.5">

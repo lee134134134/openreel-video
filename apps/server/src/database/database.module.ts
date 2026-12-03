@@ -66,6 +66,12 @@ CREATE TABLE IF NOT EXISTS publish_records (
   video_path TEXT NOT NULL,
   response_raw TEXT,
   error TEXT,
+  scheduled_at TEXT,
+  idempotency_key TEXT,
+  requested_via TEXT,
+  audit TEXT,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  last_checked_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -117,6 +123,12 @@ export class SqliteService implements OnModuleDestroy {
       this.ensureColumn("videogen_jobs", "warnings", "warnings TEXT");
       this.ensureColumn("videogen_jobs", "project_id", "project_id TEXT");
       this.ensureColumn("videogen_jobs", "eval_json", "eval_json TEXT");
+      this.ensureColumn("publish_records", "scheduled_at", "scheduled_at TEXT");
+      this.ensureColumn("publish_records", "idempotency_key", "idempotency_key TEXT");
+      this.ensureColumn("publish_records", "requested_via", "requested_via TEXT");
+      this.ensureColumn("publish_records", "audit", "audit TEXT");
+      this.ensureColumn("publish_records", "attempt_count", "attempt_count INTEGER NOT NULL DEFAULT 0");
+      this.ensureColumn("publish_records", "last_checked_at", "last_checked_at TEXT");
     }
     return this.db;
   }

@@ -48,6 +48,18 @@ describe("selectPreferredTts", () => {
     expect(selectPreferredTts(adapters, { ELEVENLABS_API_KEY: "x" }).id).toBe("elevenlabs");
   });
 
+  it("never selects a cloud voice in local-only mode", () => {
+    const adapters: TtsAdapter[] = [...registry(), new MacosSayTtsAdapter()];
+    const chosen = selectPreferredTts(adapters, {
+      LOCAL_ONLY: "1",
+      ELEVENLABS_API_KEY: "x",
+      OPENAI_API_KEY: "x",
+      AZURE_SPEECH_KEY: "x",
+      AZURE_SPEECH_REGION: "eastus",
+    });
+    expect(["macos-say", "mock"]).toContain(chosen.id);
+  });
+
   it("declares the priority order", () => {
     expect(TTS_ADAPTER_PRIORITY.map((entry) => entry.id)).toEqual([
       "elevenlabs",

@@ -209,6 +209,8 @@ export class PluginLoaderService {
     return {
       id: adapter.id,
       label: adapter.label,
+      // Extract spec from the adapter, compatible with ComfyUI node pattern
+      spec: (adapter as any).spec || { id: adapter.id, label: adapter.label, type: "video", priority: 0, tags: [] },
       async generateScene(scene: VideogenScenePlan, options: { outDir: string; width: number; height: number; fps: number; voiceId?: string }): Promise<VideogenClip> {
         const values: VideogenInputValues = { ...(ctx.credentials as VideogenInputValues) };
         return adapter.generateScene(scene, { outDir: options.outDir, values, width: options.width, height: options.height, fps: options.fps }, ctx, { onProgress: () => {} });

@@ -1,32 +1,16 @@
 import { Global, Injectable, Module } from "@nestjs/common";
 import type { TtsAdapter, PublishConnectorAdapter } from "@openreel/plugin-sdk";
-import type { VideogenAvatar, VideogenClip, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { VideogenAvatar, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { LocalVideogenAdapter } from "./videogen.adapter-interface";
 
-/** Reduced server-side contract; built-in scene generation needs no plugin context. */
-export interface LocalVideogenAdapter {
-  id: string;
-  label: string;
-  generateScene(
-    scene: VideogenScenePlan,
-    options: {
-      outDir: string;
-      width: number;
-      height: number;
-      fps: number;
-      voiceId?: string;
-      /** Film-wide continuity bible; every keyframe must reuse this art direction. */
-      continuity?: string;
-      /** Previous scene's visual prompt, for match-cut continuity. */
-      previousVisualPrompt?: string;
-    },
-  ): Promise<VideogenClip>;
-}
+export type { AdapterSpec, LocalVideogenAdapter } from "./videogen.adapter-interface";
 
 /** Singletons shared by videogen / tts / publish / plugins modules. */
 
 @Injectable()
 export class VideogenRegistry {
   private readonly adapters = new Map<string, LocalVideogenAdapter>();
+
   /** Built-in person presets surfaced in the AI Studio creator UI. */
   avatars: VideogenAvatar[] = [
     { id: "pro-host-f", label: "职业主播（女，线性叙述）", source: "builtin", voiceId: "openreel-narrator-f" },
@@ -47,7 +31,7 @@ export class VideogenRegistry {
     return [...this.adapters.values()];
   }
 
-  resolve(adapterId: string | undefined): LocalVideogenAdapter {
+  resolve(adapterId?: string): LocalVideogenAdapter {
     const explicit = adapterId ? this.adapters.get(adapterId) : undefined;
     if (explicit) return explicit;
     // Photoreal cinematic engine is the product default; the legacy slide

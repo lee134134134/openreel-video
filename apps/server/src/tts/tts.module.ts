@@ -33,6 +33,21 @@ export class TtsController {
     return this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
   }
 
+  @Get("voices")
+  async voices(): Promise<unknown> {
+    const adapters = this.registry.list();
+    const out: Array<{ adapterId: string; adapterLabel: string; voices: unknown[] }> = [];
+    for (const adapter of adapters) {
+      try {
+        const voices = await adapter.voices(builtinTtsContext);
+        out.push({ adapterId: adapter.id, adapterLabel: adapter.label, voices: voices.slice(0, 200) });
+      } catch {
+        out.push({ adapterId: adapter.id, adapterLabel: adapter.label, voices: [] });
+      }
+    }
+    return out;
+  }
+
   @Post("synthesize")
   async synthesize(@Body() body: SynthesizeBody): Promise<unknown> {
     if (!body?.text?.trim()) throw new BadRequestException("text 不能为空");

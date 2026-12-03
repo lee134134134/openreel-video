@@ -61,6 +61,8 @@ export interface AssemblyAudioTrack {
   volume?: number; // 0..1
   delaySec?: number;
   loop?: boolean;
+  /** Semantic role for mixing. BGM is auto-ducked under narration when present. */
+  role?: "narration" | "bgm" | "sfx";
 }
 
 export interface AssemblySubtitleSpan {

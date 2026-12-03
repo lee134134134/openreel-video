@@ -11,6 +11,7 @@ import type {
 } from "@openreel/agent";
 import { runExclusive } from "../services/agent/host-singleton";
 import { makeDirectBYOKClient, validateAIEndpoint } from "../services/agent/direct-llm-transport";
+import { autoConnectServerModel, makeServerLLMClient } from "../services/agent/server-llm-transport";
 import { EditingSession } from "../services/agent/editing-session";
 import { editingToolDefs, editingToolReadOnly, executeEditingTool, EDITING_SYSTEM } from "../services/agent/editing-tools";
 import { useAIConnectionStore } from "./ai-connection-store";
@@ -156,16 +157,30 @@ export const useChatStore = create<ChatState>((set, get) => ({
       get().setProjectContext(currentProjectId);
     }
 
-    const { provider, model, baseUrl: inputBaseUrl, apiKey } = useAIConnectionStore.getState();
-    if (!["openai", "anthropic", "compatible"].includes(provider)) { set({ error: "请在设置 → AI 编辑器中选择 API 格式。" }); return; }
-    if (!model.trim()) { set({ error: "请在设置 → AI 编辑器中输入模型 ID。" }); return; }
-    let baseUrl: string;
-    try { baseUrl = validateAIEndpoint(inputBaseUrl); } catch { set({ error: "请输入有效的 HTTPS 端点，或 localhost 上的 HTTP。" }); return; }
-    if (provider !== "compatible" && !apiKey) {
-      set({
-        error: "发送编辑请求前，请在设置 → AI 编辑器中添加会话 API 密钥。",
-      });
-      return;
+    let connection = useAIConnectionStore.getState();
+    const useServerModel = connection.mode === "server";
+    if (useServerModel && !connection.model.trim()) {
+      // Auto-select the free OpenCode Go model on first use.
+      try {
+        await autoConnectServerModel();
+        connection = useAIConnectionStore.getState();
+      } catch (error) {
+        set({ error: error instanceof Error ? error.message : "无法自动连接 OpenCode Go 免费模型。" });
+        return;
+      }
+    }
+    const { provider, model, baseUrl: inputBaseUrl, apiKey } = connection;
+    let baseUrl = "";
+    if (!useServerModel) {
+      if (!["openai", "anthropic", "compatible"].includes(provider)) { set({ error: "请在设置 → AI 编辑器中选择 API 格式。" }); return; }
+      if (!model.trim()) { set({ error: "请在设置 → AI 编辑器中输入模型 ID。" }); return; }
+      try { baseUrl = validateAIEndpoint(inputBaseUrl); } catch { set({ error: "请输入有效的 HTTPS 端点，或 localhost 上的 HTTP。" }); return; }
+      if (provider !== "compatible" && !apiKey) {
+        set({
+          error: "发送编辑请求前，请在设置 → AI 编辑器中添加会话 API 密钥。",
+        });
+        return;
+      }
     }
 
     const active = get();
@@ -259,13 +274,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
     const host = new EditingSession(controller.signal);
     let llm;
-    try { llm = makeDirectBYOKClient({
-      provider,
-      model,
-      baseUrl,
-      apiKey,
-      signal: controller.signal,
-    }); } catch (error) {
+    try {
+      llm = useServerModel
+        ? makeServerLLMClient(model)
+        : makeDirectBYOKClient({
+            provider,
+            model,
+            baseUrl,
+            apiKey,
+            signal: controller.signal,
+          });
+    } catch (error) {
       set({ status: "error", error: error instanceof Error ? error.message : "连接设置无效", abortController: null });
       return;
     }

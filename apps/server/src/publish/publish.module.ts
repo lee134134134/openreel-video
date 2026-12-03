@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, OnModuleInit, Param, Post, Put, Query } from "@nestjs/common";
+import { Body, Controller, Get, Module, OnModuleDestroy, OnModuleInit, Param, Post, Put, Query } from "@nestjs/common";
 import { PublishStateService } from "./publish-state.service";
 import { PublishService, type PublishHttpInput } from "./publish.service";
 import { PublishRegistry } from "../registry/registry.module";
@@ -47,6 +47,36 @@ export class PublishController {
     return this.publish.recordStatus(id);
   }
 
+  @Post("records/:id/confirm")
+  async confirm(@Param("id") id: string): Promise<unknown> {
+    return this.publish.confirm(id);
+  }
+
+  @Post("records/:id/cancel")
+  async cancel(@Param("id") id: string): Promise<unknown> {
+    this.state.updateRecord(id, { state: "canceled", error: "用户已取消" });
+    return this.state.getRecord(id);
+  }
+
+  @Get("records/:id/metrics")
+  async metrics(@Param("id") id: string): Promise<unknown> {
+    const record = this.state.getRecord(id);
+    if (!record) return { error: "not_found" };
+    // P2-2 scaffold: pluggable platform metrics adapters can fill this later.
+    return {
+      recordId: record.id,
+      platform: record.platform,
+      state: record.state,
+      platformPostId: record.platformPostId ?? null,
+      views: null,
+      likes: null,
+      comments: null,
+      shares: null,
+      updatedAt: record.updatedAt,
+      note: "metrics adapter 待接入；当前返回结构化占位，便于前端与后续采集对接。",
+    };
+  }
+
   @Put("credentials/:connectorId")
   credentials(@Param("connectorId") connectorId: string, @Body() body: Record<string, unknown>): unknown {
     this.state.ensureNotLocked();
@@ -90,7 +120,8 @@ export class PublishController {
   providers: [PublishStateService, PublishService],
   exports: [PublishStateService, PublishService],
 })
-export class PublishModule implements OnModuleInit {
+export class PublishModule implements OnModuleInit, OnModuleDestroy {
+  private timer?: NodeJS.Timeout;
   constructor(
     private readonly publish: PublishService,
     private readonly state: PublishStateService,
@@ -100,6 +131,8 @@ export class PublishModule implements OnModuleInit {
 
   /** LLM agent tools: chat can publish generated videos directly. */
   onModuleInit(): void {
+    this.timer = setInterval(() => { void this.publish.runDueScheduled().catch(() => undefined); }, 60_000);
+    void this.publish.runDueScheduled().catch(() => undefined);
     this.tools.register({
       name: "list_publish_connectors",
       description: "列出可用的第三方发布平台连接器（凭据校验状态）",
@@ -167,5 +200,9 @@ export class PublishModule implements OnModuleInit {
       parameters: { type: "object", properties: {} },
       execute: async () => this.state.listRecords(),
     });
+  }
+
+  onModuleDestroy(): void {
+    if (this.timer) clearInterval(this.timer);
   }
 }

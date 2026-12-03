@@ -281,28 +281,77 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
     });
   }
 
-  const audioLabels: string[] = [];
+  const narrationLabels: string[] = [];
+  const bgmLabels: string[] = [];
+  const otherLabels: string[] = [];
   let audioInputIndex = nextInputIndex;
-  const addAudio = (filePath: string, volume: number, delaySec: number, loop: boolean): void => {
+  let audioSeq = 0;
+  const addAudio = (filePath: string, volume: number, delaySec: number, loop: boolean, role: "narration" | "bgm" | "sfx"): string => {
     const index = audioInputIndex++;
     if (loop) args.push("-stream_loop", "-1");
     args.push("-i", filePath);
-    const label = `a${audioLabels.length}`;
+    const label = `a${audioSeq++}`;
     const delay = Math.max(0, Math.round(delaySec * 1000));
     const tail = total ? `,apad,atrim=duration=${total}` : "";
     filters.push(`[${index}:a]aresample=48000,volume=${Math.max(0, volume)},adelay=${delay}:all=1${tail}[${label}]`);
-    audioLabels.push(label);
+    if (role === "bgm") bgmLabels.push(label);
+    else if (role === "narration") narrationLabels.push(label);
+    else otherLabels.push(label);
+    return label;
   };
   let audioClipStart = 0;
   input.segments.forEach((segment, index) => {
-    if (segment.audioPath) addAudio(segment.audioPath, 1, audioClipStart, false);
+    if (segment.audioPath) addAudio(segment.audioPath, 1, audioClipStart, false, "narration");
     audioClipStart += durations[index] ?? 0;
   });
   (input.audioTracks ?? []).forEach((track) => {
-    addAudio(track.fileRef, track.volume ?? 1, track.delaySec ?? 0, track.loop ?? false);
+    const role = track.role ?? (track.loop && (track.volume ?? 1) <= 0.4 ? "bgm" : "sfx");
+    addAudio(track.fileRef, track.volume ?? 1, track.delaySec ?? 0, track.loop ?? false, role);
   });
+
+  const mixLabels: string[] = [];
+  let narrationMixLabel: string | undefined;
+  if (narrationLabels.length) {
+    if (narrationLabels.length === 1) {
+      narrationMixLabel = narrationLabels[0];
+    } else {
+      filters.push(`${narrationLabels.map((l) => `[${l}]`).join("")}amix=inputs=${narrationLabels.length}:duration=longest:dropout_transition=0[anarr]`);
+      narrationMixLabel = "anarr";
+    }
+  }
+  if (otherLabels.length) {
+    if (otherLabels.length === 1) mixLabels.push(otherLabels[0]);
+    else {
+      filters.push(`${otherLabels.map((l) => `[${l}]`).join("")}amix=inputs=${otherLabels.length}:duration=longest:dropout_transition=0[aoth]`);
+      mixLabels.push("aoth");
+    }
+  }
+  if (bgmLabels.length) {
+    let bgmLabel = bgmLabels[0];
+    if (bgmLabels.length > 1) {
+      filters.push(`${bgmLabels.map((l) => `[${l}]`).join("")}amix=inputs=${bgmLabels.length}:duration=longest:dropout_transition=0[abgmix]`);
+      bgmLabel = "abgmix";
+    }
+    // Auto-duck BGM under narration for clearer voiceover (Pixelle-style mix).
+    if (narrationMixLabel) {
+      filters.push(`[${narrationMixLabel}]asplit=2[anarrmix][anarrsc]`);
+      filters.push(`[${bgmLabel}][anarrsc]sidechaincompress=threshold=0.02:ratio=8:attack=80:release=700:makeup=1[abgmduck]`);
+      mixLabels.push("anarrmix");
+      bgmLabel = "abgmduck";
+    } else if (narrationMixLabel === undefined) {
+      // no narration; keep bgm as-is
+    }
+    mixLabels.push(bgmLabel);
+  } else if (narrationMixLabel) {
+    mixLabels.push(narrationMixLabel);
+  }
+  const audioLabels = mixLabels;
   if (audioLabels.length) {
-    filters.push(`${audioLabels.map((label) => `[${label}]`).join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[aout]`);
+    if (audioLabels.length === 1) {
+      filters.push(`[${audioLabels[0]}]anull[aout]`);
+    } else {
+      filters.push(`${audioLabels.map((label) => `[${label}]`).join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[aout]`);
+    }
   }
   if (filters.length) args.push("-filter_complex", filters.join(";"));
   args.push("-map", `[${videoLabel}]`);

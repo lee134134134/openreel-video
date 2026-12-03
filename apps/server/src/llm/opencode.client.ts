@@ -144,6 +144,56 @@ export class OpencodeClient {
     }
   }
 
+  /**
+   * Proxy one raw OpenAI-compatible request for callers that keep tool
+   * execution in the browser (AI 编辑器). Reuses the same account failover
+   * and free-model preference as the agent loop; the upstream key never
+   * leaves the server.
+   */
+  async chatRaw(raw: unknown): Promise<unknown> {
+    const record = isRecord(raw) ? raw : {};
+    const requested = typeof record.model === "string" ? record.model : undefined;
+    for (;;) {
+      const index = this.currentIndex();
+      const account = this.accounts[index];
+      const model = this.rawModelFor(index, account, requested);
+      try {
+        return await this.chatRawOnce(account, { ...record, model });
+      } catch (error) {
+        if (!this.advanceAccount(error)) throw error;
+      }
+    }
+  }
+
+  /** Raw requests must also stay on free models: a paid id from the browser
+   * is replaced by the account's free sibling. */
+  private rawModelFor(
+    index: number,
+    account: OpencodeAccountConfig,
+    requested: string | undefined,
+  ): string {
+    if (index === 0 && requested && /(^|-)free($|-)/.test(requested)) return requested;
+    return account.freeModel || (index === 0 ? requested : undefined) || account.model;
+  }
+
+  private async chatRawOnce(
+    account: OpencodeAccountConfig,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
+    for (let attempt = 0; ; attempt++) {
+      const response = await this.post(account, "/chat/completions", { ...body, stream: false });
+      if (!response.ok) {
+        const error = await responseError(response);
+        if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
+          await waitForRetry(response);
+          continue;
+        }
+        throw error;
+      }
+      return await response.json();
+    }
+  }
+
   private async completeOnce(
     account: OpencodeAccountConfig,
     req: LlmChatRequest,

@@ -11,7 +11,7 @@ import { detectSubtitleSupport, escapeFilterPath } from "../render/subtitles";
 import { escapeDrawtext } from "../render/args";
 import { synthesizeDefault } from "../tts/adapter-context";
 import { toSpokenNarration } from "../tts/spoken-text";
-import type { LocalVideogenAdapter } from "../registry/registry.module";
+import type { AdapterSpec, LocalVideogenAdapter } from "../registry/videogen.adapter-interface";
 import { OpencodeClient } from "../llm/opencode.client";
 
 const execFileAsync = promisify(execFile);
@@ -55,6 +55,13 @@ function escapeXml(value: string): string {
 export class LocalComposeAdapter implements LocalVideogenAdapter {
   readonly id = "local-compose";
   readonly label = "Apple 风格静态幻灯片（代码生成）+ TTS 配音";
+  readonly spec: AdapterSpec = {
+    id: "local-compose",
+    label: "Apple 风格幻灯片",
+    type: "video",
+    priority: 10,
+    tags: ["slides", "legacy"],
+  };
   private readonly logger = new Logger(LocalComposeAdapter.name);
 
   constructor(

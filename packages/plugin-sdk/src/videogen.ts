@@ -29,6 +29,36 @@ export interface VideogenAvatar {
   source: "builtin" | "upload" | "adapter";
 }
 
+/**
+ * A recurring character locked by an anchor portrait. Every shot containing
+ * the character reuses the same appearance text and reference image so the
+ * face, hair and costume never drift between clips.
+ */
+export interface VideogenCharacter {
+  id: string;
+  name: string;
+  /** Fixed physical description reused verbatim in every prompt. */
+  appearance: string;
+  /** Prompt used to generate the anchor portrait. */
+  anchorPrompt?: string;
+  /** Absolute path or /api/files URL of the locked anchor image (server-set). */
+  anchorImage?: string;
+  /** Seed shared by the anchor and every shot containing this character. */
+  seed?: number;
+}
+
+/** Normalized, model-ready prompts produced by the prompt director. */
+export interface VideogenPromptPack {
+  /** Expanded text-to-image prompt (character lock + continuity + film law). */
+  image: string;
+  /** Image-to-video motion prompt for the same shot. */
+  video: string;
+  /** Negative prompt shared by keyframe and video generation. */
+  negative: string;
+  seed?: number;
+}
+
+
 export interface VideogenScenePlan {
   index: number;
   /** Narration / spoken lines for this scene. */
@@ -74,6 +104,10 @@ export interface VideogenScenePlan {
   /** Optional narration emotion style (Azure express-as, e.g. "cheerful");
    * ignored by TTS adapters without style support. */
   emotion?: string;
+  /** Character ids present in this shot (must exist in plan.characters). */
+  characters?: string[];
+  /** Normalized/expanded prompts produced by the prompt director. */
+  promptPack?: VideogenPromptPack;
 }
 
 export interface VideogenPlanOptions {
@@ -103,7 +137,35 @@ export interface VideogenPlan {
    * it so shots read as one continuous world instead of unrelated posters.
    */
   continuityBible?: string;
+  /** Recurring characters locked by anchor portraits across every shot. */
+  characters?: VideogenCharacter[];
 }
+
+/** Screenplay + shot list adapted from a source article. */
+export interface VideogenScript {
+  title: string;
+  logline: string;
+  synopsis: string;
+  characters: VideogenCharacter[];
+  scenes: VideogenScenePlan[];
+}
+
+export interface AdaptArticleArgs {
+  article: string;
+  title?: string;
+  /** Target length of the finished film; used to budget scene count. */
+  targetDurationSec?: number;
+  sceneCount?: number;
+  aspectRatio?: VideogenAspectRatio;
+  styleHint?: string;
+  language?: string;
+}
+
+export interface VideogenScriptResult {
+  script: VideogenScript;
+  plan: VideogenPlan;
+}
+
 
 /** Artifact produced by a videogen adapter for one scene. */
 export interface VideogenClip {

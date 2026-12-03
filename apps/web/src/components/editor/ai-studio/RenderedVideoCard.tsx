@@ -10,6 +10,12 @@ import { useUIStore } from "../../../stores/ui-store";
 import { useServerChatStore } from "../../../stores/server-chat-store";
 import { toast } from "../../../stores/notification-store";
 
+interface JobAssets {
+  characters: Array<{ id: string; name: string; appearance: string; anchorUrl?: string }>;
+  stills: Array<{ sceneIndex: number; url: string }>;
+  lastFrames: Array<{ sceneIndex: number; url: string }>;
+}
+
 export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element | null {
   const [inserting, setInserting] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -19,7 +25,15 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [reloadKey, setReloadKey] = useState(0);
   const [evalReport, setEvalReport] = useState<VideoEvalReport | undefined>(job.eval);
   const [evaluating, setEvaluating] = useState(false);
+  const [assets, setAssets] = useState<JobAssets | null>(null);
   useEffect(() => setEvalReport(job.eval), [job.eval]);
+  useEffect(() => {
+    let cancelled = false;
+    void apiRequest<JobAssets>(`/videogen/jobs/${job.id}/assets`)
+      .then((payload) => { if (!cancelled) setAssets(payload); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [job.id, job.state]);
   const openModal = useUIStore((state) => state.openModal);
   const hasOpenProject = useProjectStore((state) => state.hasOpenProject);
   const setQuote = useServerChatStore((state) => state.setQuote);
@@ -108,6 +122,42 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                   <li key={suggestion} className="text-[10px] leading-relaxed text-fg-muted">· {suggestion}</li>
                 ))}
               </ul>
+            ) : null}
+          </div>
+        ) : null}
+        {assets && (assets.characters.some((character) => character.anchorUrl) || assets.stills.length > 0) ? (
+          <div className="mt-2 space-y-1.5" aria-label="角色锚点与分镜图">
+            {assets.characters.some((character) => character.anchorUrl) ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <span className="shrink-0 text-[9px] font-medium text-fg-muted">角色锚点</span>
+                {assets.characters.filter((character) => character.anchorUrl).map((character) => (
+                  <div key={character.id} className="shrink-0 text-center">
+                    <img
+                      src={resolveServerUrl(character.anchorUrl!)}
+                      alt={`角色锚点：${character.name}`}
+                      loading="lazy"
+                      className="h-12 w-12 rounded border border-accent/30 object-cover"
+                    />
+                    <div className="mt-0.5 max-w-12 truncate text-[9px] text-fg-muted">{character.name}</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {assets.stills.length ? (
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                <span className="shrink-0 text-[9px] font-medium text-fg-muted">分镜图</span>
+                {assets.stills.map((still) => (
+                  <div key={still.sceneIndex} className="shrink-0 text-center">
+                    <img
+                      src={resolveServerUrl(still.url)}
+                      alt={`第 ${still.sceneIndex + 1} 镜分镜图`}
+                      loading="lazy"
+                      className="h-12 w-20 rounded border border-border object-cover"
+                    />
+                    <div className="mt-0.5 text-[9px] text-fg-muted">{still.sceneIndex + 1}</div>
+                  </div>
+                ))}
+              </div>
             ) : null}
           </div>
         ) : null}

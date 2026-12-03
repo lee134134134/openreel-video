@@ -1,8 +1,14 @@
 import { Injectable, Logger } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { VideogenClip, VideogenScenePlan } from "@openreel/plugin-sdk";
-import { TtsRegistry, type LocalVideogenAdapter } from "../registry/registry.module";
+import type { VideogenCharacter, VideogenClip, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
+import { TtsRegistry } from "../registry/registry.module";
+import type {
+  AdapterSpec,
+  LocalVideogenAdapter,
+  PlanPreparation,
+  SceneGenerationOptions,
+} from "../registry/videogen.adapter-interface";
 import { SettingsService } from "../config/settings.module";
 import { run } from "../render/ffmpeg.utils";
 import { synthesizeDefault } from "../tts/adapter-context";
@@ -17,73 +23,20 @@ import {
   readVideoGenConfig,
   type VideoGenConfig,
 } from "./video-generation.client";
+import { ComfyUiService } from "./comfyui/service";
+import {
+  CINEMATIC_LAW,
+  CINEMATIC_NEGATIVE_PROMPT,
+  buildCinematicPrompt,
+} from "./prompting";
+import { isLocalOnly } from "./local-mode";
 
-/**
- * Cinematic live-action engine.
- *
- * Unlike the legacy slide composer this adapter never draws a presentation:
- * it asks an image model for a photographic film still (or lets a video model
- * animate it when VIDEO_* is configured), then turns it into a 24 fps shot
- * with camera movement, film grain, vignette and a restrained colour grade.
- * When no image provider is configured it fails loudly instead of silently
- * producing a slide deck.
- */
-
-export const CINEMATIC_NEGATIVE_PROMPT = [
-  "cartoon",
-  "anime",
-  "illustration",
-  "painting",
-  "3d render",
-  "cgi",
-  "video game",
-  "flat design",
-  "powerpoint",
-  "slide",
-  "presentation",
-  "poster",
-  "infographic",
-  "diagram",
-  "title card",
-  "text",
-  "letters",
-  "captions",
-  "watermark",
-  "logo",
-  "ui",
-  "low quality",
-  "blurry",
-  "plastic skin",
-  "oversaturated",
-].join(", ");
-
-/** Photographic law appended to every scene prompt. Short enough to survive
- * gateway prompt limits, strict enough to keep the deck out of the film. */
-export const CINEMATIC_LAW = [
-  "Photorealistic cinematic film still from a live-action movie.",
-  "Shot on ARRI Alexa 35, 35mm anamorphic lens, cinematic widescreen composition.",
-  "Natural motivated lighting, true-to-life skin texture with visible pores and fine hair.",
-  "Shallow depth of field, realistic bokeh, subtle 35mm film grain, halation.",
-  "Muted teal-and-amber cinematic colour grade, deep shadows, preserved highlights.",
-  "Real locations and real props, documentary-level physical detail.",
-  "No text, no captions, no titles, no logos, no watermark.",
-  "Not a cartoon, anime, illustration, 3D render, CGI, poster, infographic or presentation slide.",
-].join(" ");
-
-export function buildCinematicPrompt(
-  scene: VideogenScenePlan,
-  continuity?: string,
-  previousVisualPrompt?: string,
-): string {
-  const parts = [
-    String(scene.visualPrompt ?? "").trim(),
-    scene.motionDescription ? `Camera: ${String(scene.motionDescription).trim()}` : "",
-    continuity ? `Film continuity: ${continuity.trim()}` : "",
-    previousVisualPrompt ? `Match-cut from the previous shot: ${previousVisualPrompt.trim()}` : "",
-    CINEMATIC_LAW,
-  ].filter(Boolean);
-  return parts.join("\n").slice(0, 3_800);
-}
+export {
+  CINEMATIC_LAW,
+  CINEMATIC_NEGATIVE_PROMPT,
+  buildCinematicPrompt,
+} from "./prompting";
+export { isLocalOnly } from "./local-mode";
 
 export interface CinematicStillArgsInput {
   still: string;
@@ -131,14 +84,13 @@ export function buildCinematicStillVideoArgs(input: CinematicStillArgsInput): st
       break;
     case "pan-down":
       zoom = "1.06";
-      y = `(ih-ih/zoom)*on/${frames}`;
+      y = `(ih-ih/zoom)*(1-on/${frames})`;
       break;
     case "static":
       break;
     default:
-      // Slow push with a barely perceptible lateral drift: the "dynamic" shot.
       zoom = `1+0.07*on/${frames}`;
-      x = `(iw-iw/zoom)/2+8*sin(on/48)`;
+      x = "(iw-iw/zoom)/2+8*sin(on/48)";
       break;
   }
 
@@ -165,8 +117,6 @@ export function buildCinematicStillVideoArgs(input: CinematicStillArgsInput): st
     "-i", input.still,
     "-filter_complex",
     `[0:v]${filters}[graded]` +
-      // A blurred copy of the graded frame acts as an anamorphic bloom so the
-      // result does not read as a raw generation.
       `;[graded]split=2[base][bloom]` +
       `;[bloom]gblur=sigma=14[soft]` +
       `;[base][soft]blend=all_mode=screen:all_opacity=0.10[vout]`,
@@ -182,35 +132,101 @@ export function buildCinematicStillVideoArgs(input: CinematicStillArgsInput): st
   ];
 }
 
-interface SceneOptions {
-  outDir: string;
-  width: number;
-  height: number;
-  fps: number;
-  voiceId?: string;
-  continuity?: string;
-  previousVisualPrompt?: string;
+function anchorPrompt(character: VideogenCharacter, continuity?: string): string {
+  return [
+    `Character reference portrait of ${character.name}: ${character.appearance}.`,
+    "Front-facing three-quarter portrait, neutral studio background, even soft light, full costume visible, photorealistic skin texture, sharp focus, same face from every angle.",
+    continuity ? `Film continuity: ${continuity}` : "",
+    "No text, no logo, no watermark, no collage, no multiple people.",
+  ].filter(Boolean).join("\n").slice(0, 1_200);
 }
 
 @Injectable()
 export class CinematicAdapter implements LocalVideogenAdapter {
   readonly id = "cinematic";
   readonly label = "电影级写实（AI 摄影 + 电影运镜 + 胶片颗粒）";
+  readonly spec: AdapterSpec = {
+    id: "cinematic",
+    label: "电影级写实",
+    type: "video",
+    priority: 100,
+    tags: ["cinematic", "photoreal", "film", "local"],
+  };
   private readonly logger = new Logger(CinematicAdapter.name);
 
   constructor(
     private readonly tts: TtsRegistry,
     private readonly settings: SettingsService,
+    private readonly comfy: ComfyUiService = new ComfyUiService(),
   ) {}
 
-  async generateScene(scene: VideogenScenePlan, options: SceneOptions): Promise<VideogenClip> {
+  /** Preflight: lock character identities with reusable anchor portraits. */
+  async prepare(
+    plan: VideogenPlan,
+    options: { outDir: string; width: number; height: number; fps: number },
+  ): Promise<PlanPreparation> {
+    const characters = plan.characters ?? [];
+    if (!characters.length) return {};
+    fs.mkdirSync(options.outDir, { recursive: true });
+    const characterAnchors: Record<string, string> = {};
+    const warnings: string[] = [];
+    const useComfy = this.comfy.isEnabled();
+    const imageConfig = isLocalOnly() ? undefined : readImageGenConfig();
+
+    for (const character of characters) {
+      const file = path.join(options.outDir, `anchor-${character.id}.png`);
+      const cached = ["png", "jpg", "jpeg", "webp"]
+        .map((ext) => path.join(options.outDir, `anchor-${character.id}.${ext}`))
+        .find((candidate) => fs.existsSync(candidate));
+      if (cached) {
+        characterAnchors[character.id] = cached;
+        continue;
+      }
+      const prompt = character.anchorPrompt || anchorPrompt(character, plan.continuityBible);
+      try {
+        let saved = file;
+        if (useComfy) {
+          const generated = await this.comfy.generateImage({
+            prompt,
+            negativePrompt: CINEMATIC_NEGATIVE_PROMPT,
+            width: options.width,
+            height: options.height,
+            seed: character.seed,
+            output: file,
+          });
+          saved = generated.path;
+        } else if (imageConfig) {
+          await generateImage(imageConfig, {
+            prompt,
+            width: options.width,
+            height: options.height,
+            output: file,
+            negativePrompt: CINEMATIC_NEGATIVE_PROMPT,
+          });
+        } else {
+          warnings.push(`角色 ${character.name} 缺少锚点图：无本地 ComfyUI 或图像模型`);
+          continue;
+        }
+        characterAnchors[character.id] = saved;
+      } catch (error) {
+        warnings.push(
+          `角色 ${character.name} 锚点图生成失败: ${String((error as Error)?.message ?? error).slice(0, 160)}`,
+        );
+      }
+    }
+    return { characterAnchors, warnings };
+  }
+
+  async generateScene(scene: VideogenScenePlan, options: SceneGenerationOptions): Promise<VideogenClip> {
     fs.mkdirSync(options.outDir, { recursive: true });
     const index = Math.max(0, Math.round(scene.index));
-    const imageConfig = readImageGenConfig();
-    if (!imageConfig) {
+    const useComfy = this.comfy.isEnabled();
+    const imageConfig = isLocalOnly() ? undefined : readImageGenConfig();
+    if (!useComfy && !imageConfig) {
       throw new Error(
-        "电影级生成需要配置图像模型：请在 apps/server/.env 设置 IMAGE_BASE_URL / IMAGE_API_KEY " +
-        "（OpenAI 兼容 images/generations，或 IMAGE_BASE_URL=https://api.kie.ai + IMAGE_PAYLOAD_STYLE=kie + IMAGE_MODEL=nano-banana-2）。" +
+        "电影级生成需要本地 ComfyUI（推荐：设置 COMFYUI_BASE_URL=http://127.0.0.1:8188）" +
+        "或配置图像模型：请在 apps/server/.env 设置 IMAGE_BASE_URL / IMAGE_API_KEY " +
+        "（OpenAI 兼容 images/generations，或 IMAGE_BASE_URL=https://api.kie.ai + IMAGE_PAYLOAD_STYLE=kie）。" +
         "未配置时不会退回幻灯片，以免产出 PPT 质感。",
       );
     }
@@ -218,30 +234,109 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     const audio = await synthesizeDefault(
       this.tts,
       toSpokenNarration(scene.narration) || scene.narration,
-      { voiceId: options.voiceId || "mock", emotion: scene.emotion },
+      {
+        // Cloud voice ids would fail on local engines; let them pick defaults.
+        voiceId: isLocalOnly() ? "" : (options.voiceId || "mock"),
+        emotion: scene.emotion,
+      },
       { dir: options.outDir, basename: `scene-${index}-audio` },
     );
     const durationSec = Math.max(audio.durationSec + 0.35, scene.durationSec);
 
     const prompt = buildCinematicPrompt(scene, options.continuity, options.previousVisualPrompt);
-    const still = path.join(options.outDir, `scene-${index}-still.png`);
-    await generateImage(imageConfig, {
-      prompt,
-      width: options.width,
-      height: options.height,
-      output: still,
-      negativePrompt: CINEMATIC_NEGATIVE_PROMPT,
-    });
+    const negative = scene.promptPack?.negative || CINEMATIC_NEGATIVE_PROMPT;
+    const seed = scene.promptPack?.seed;
 
-    const videoConfig = readVideoGenConfig();
+    // Character anchors: every shot reuses the same reference portraits so the
+    // face and costume never drift between clips.
+    const references = (scene.characters ?? [])
+      .map((id) => options.characterAnchors?.[id])
+      .filter((file): file is string => typeof file === "string" && fs.existsSync(file));
+
+    let still = path.join(options.outDir, `scene-${index}-still.png`);
+    let imageEngine = "cloud";
+    if (useComfy) {
+      try {
+        const generated = await this.comfy.generateImage({
+          prompt,
+          negativePrompt: negative,
+          width: options.width,
+          height: options.height,
+          seed,
+          output: still,
+          referenceImages: references,
+        });
+        still = generated.path;
+        imageEngine = "comfyui";
+      } catch (error) {
+        this.logger.warn(
+          `ComfyUI 分镜图失败，改用备用图像服务: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
+        );
+        if (!imageConfig) throw error;
+        await generateImage(imageConfig, {
+          prompt,
+          width: options.width,
+          height: options.height,
+          output: still,
+          negativePrompt: negative,
+        });
+      }
+    } else {
+      await generateImage(imageConfig!, {
+        prompt,
+        width: options.width,
+        height: options.height,
+        output: still,
+        negativePrompt: negative,
+      });
+    }
+
     const shotPath = path.join(options.outDir, `scene-${index}.mp4`);
+    const videoPrompt = String(scene.promptPack?.video ?? "").trim()
+      || [scene.visualPrompt, scene.motionDescription].filter(Boolean).join("。");
+    const chained = options.chainedFirstFrame && fs.existsSync(options.chainedFirstFrame)
+      ? options.chainedFirstFrame
+      : undefined;
+    const firstFrame = chained ?? still;
+
+    if (useComfy) {
+      try {
+        const result = await this.comfy.generateVideo({
+          prompt: videoPrompt,
+          negativePrompt: negative,
+          firstFrame,
+          // Only shots that open on the previous shot's last frame use FLF2V:
+          // the model morphs the previous ending into this shot's keyframe.
+          // The opening shot has no predecessor, so it animates via I2V.
+          lastFrame: chained ? still : undefined,
+          width: options.width,
+          height: options.height,
+          fps: Math.min(30, options.fps),
+          durationSec,
+          seed,
+          output: shotPath,
+        });
+        return this.clip(scene, shotPath, audio.audioPath, durationSec, {
+          engine: result.engine,
+          still,
+          imageEngine,
+          chainFrom: firstFrame !== still ? firstFrame : undefined,
+        });
+      } catch (error) {
+        this.logger.warn(
+          `ComfyUI 视频失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
+        );
+      }
+    }
+
+    const videoConfig = isLocalOnly() ? undefined : readVideoGenConfig();
     if (videoConfig) {
       try {
         await generateVideoClip(
           videoConfig,
           {
             scene,
-            prompt,
+            prompt: videoPrompt,
             firstFramePath: still,
             width: options.width,
             height: options.height,
@@ -250,16 +345,9 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           },
           shotPath,
         );
-        return {
-          sceneIndex: scene.index,
-          mediaPath: shotPath,
-          kind: "video",
-          audioPath: audio.audioPath,
-          durationSec,
-          subtitle: scene.subtitle ?? scene.narration,
-          placeholder: false,
-          kind_meta: { engine: "i2v", still },
-        };
+        return this.clip(scene, shotPath, audio.audioPath, durationSec, {
+          engine: "i2v", still, imageEngine,
+        });
       } catch (error) {
         this.logger.warn(
           `I2V 失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
@@ -268,22 +356,34 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     }
 
     await this.animateStill(still, shotPath, options, durationSec, scene.motion);
+    return this.clip(scene, shotPath, audio.audioPath, durationSec, {
+      engine: "still-camera-move", still, imageEngine,
+    });
+  }
+
+  private clip(
+    scene: VideogenScenePlan,
+    mediaPath: string,
+    audioPath: string | undefined,
+    durationSec: number,
+    meta: Record<string, unknown>,
+  ): VideogenClip {
     return {
       sceneIndex: scene.index,
-      mediaPath: shotPath,
+      mediaPath,
       kind: "video",
-      audioPath: audio.audioPath,
+      audioPath,
       durationSec,
       subtitle: scene.subtitle ?? scene.narration,
       placeholder: false,
-      kind_meta: { engine: "still-camera-move", still },
+      kind_meta: meta,
     };
   }
 
   private async animateStill(
     still: string,
     output: string,
-    options: SceneOptions,
+    options: SceneGenerationOptions,
     durationSec: number,
     motion: VideogenScenePlan["motion"],
   ): Promise<void> {
@@ -313,6 +413,6 @@ export function cinematicProviderSummary(
   image: ImageGenConfig | undefined,
   video: VideoGenConfig | undefined,
 ): string {
-  if (!image) return "未配置图像模型（需要 IMAGE_BASE_URL / IMAGE_API_KEY）";
+  if (!image) return "未配置图像模型（需要 COMFYUI_BASE_URL 或 IMAGE_BASE_URL / IMAGE_API_KEY）";
   return `图像模型 ${image.model}（${image.style}）${video ? " + 视频模型 I2V" : " + 静帧电影运镜"}`;
 }
