@@ -1,13 +1,13 @@
 <div align="center">
 
-# OpenReel Video
+# Open Video
 
-### Your footage. Your timeline. Your final cut.
+### 一句话出成片
 
-An open source video editor for the browser and desktop.<br>
-Cut clips, add captions, mix audio, and finish your video without a watermark.
+一个开源的 AI 视频创作平台，支持浏览器与桌面端。<br>
+输入一句话，AI 帮你生成脚本、分镜、配音并合成完整视频；你也可以在时间线上精细打磨每一帧。
 
-**[Open the editor](https://openreel.video)** &nbsp;·&nbsp; **[Download desktop](https://github.com/Augani/openreel-video/releases/latest)** &nbsp;·&nbsp; **[Get help](https://github.com/Augani/openreel-video/issues)**
+**[打开编辑器](https://openreel.video)** &nbsp;·&nbsp; **[下载桌面版](https://github.com/Augani/openreel-video/releases/latest)** &nbsp;·&nbsp; **[获取帮助](https://github.com/Augani/openreel-video/issues)**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6366F1?style=flat-square)](LICENSE)
 [![Desktop releases](https://img.shields.io/github/v/release/Augani/openreel-video?include_prereleases&label=Desktop&style=flat-square&color=6366F1)](https://github.com/Augani/openreel-video/releases/latest)
@@ -20,13 +20,13 @@ Cut clips, add captions, mix audio, and finish your video without a watermark.
 
 ---
 
-> **本仓库的本地完整栈**：编辑器（apps/web）+ NestJS AI 服务端（apps/server：对话/分镜成片/
+> **本仓库的本地完整栈**：Open Video 编辑器（apps/web）+ NestJS AI 服务端（apps/server：对话/分镜成片/
 > 配音/渲染/发布）+ 本地 TTS 服务。启动方式、TTS 选择优先级、环境变量与故障排查见
 > **[docs/local-stack.md](docs/local-stack.md)**；接口契约见 **[docs/server-api.md](docs/server-api.md)**。
 
 ## Make something worth watching
 
-From a quick social clip to a longer edit, OpenReel gives you a timeline, a live preview, and control over the details.
+从快速短视频到长片剪辑，Open Video 提供时间线、实时预览和精细控制；更支持一句话描述，AI 自动生成成片。
 
 | What you want to do | What you can use |
 | :--- | :--- |
@@ -43,7 +43,7 @@ Connect your own OpenAI, Anthropic, or compatible endpoint to make reversible ti
 
 ## Start editing in minutes
 
-1. **[Open OpenReel](https://openreel.video)** and create a project.
+1. **[打开 Open Video](https://openreel.video)** 并创建项目。
 2. **Import your media** and drag clips onto the timeline.
 3. **Shape your edit** with cuts, captions, music, color, and transitions.
 4. **Export your video** using a preset or your own settings.
@@ -70,7 +70,7 @@ Browser storage can be cleared by your browser. Keep backups of your project fil
 | **High-resolution delivery** | Resolution presets up to 4K, plus custom frame rate and bitrate controls. |
 | **Further editing and compositing** | Use desktop for ProRes and exports that need transparency. |
 
-Browser codec support, available memory, and hardware affect which settings you can use and how fast exports finish. OpenReel adjusts unsupported browser settings where needed; use desktop when you need native export capabilities.
+浏览器编解码支持、可用内存和硬件会影响可用设置和导出速度。Open Video 会在需要时自动调整不支持的浏览器设置；需要原生导出能力时请使用桌面版。
 
 ## A little help from AI, if you want it
 
@@ -135,13 +135,13 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 
 </details>
 
-## Help shape OpenReel
+## Help shape Open Video
 
 **Found a bug?** [Open an issue](https://github.com/Augani/openreel-video/issues/new) with what you tried, what happened, your browser or desktop version, and steps to reproduce it.
 
 **Want to contribute?** Start with the [contributing guide](CONTRIBUTING.md). Fixes, documentation, accessibility improvements, and reproducible test cases all help.
 
-**Want to support development?** [Sponsor Augustus on GitHub](https://github.com/sponsors/Augani) to support continued work on OpenReel.
+**Want to support development?** [Sponsor Augustus on GitHub](https://github.com/sponsors/Augani) to support continued work on Open Video.
 
 ---
 

@@ -41,7 +41,7 @@ export function UpdateBanner(): JSX.Element | null {
             发现新版本 {status.version}
           </Text>
           <Text type="supporting" color="secondary" display="block" className="mt-1 text-xs">
-            OpenReel 新版本已准备好下载。
+            Open Video 新版本已准备好下载。
           </Text>
           <div className="mt-3 flex gap-2">
             <Button

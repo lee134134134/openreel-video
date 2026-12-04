@@ -39,7 +39,7 @@ export function PublishCenterDialog(): JSX.Element {
       selectGeneratedVideo({
         videoPath,
         videoUrl: typeof modalData?.videoUrl === "string" ? modalData.videoUrl : undefined,
-        title: typeof modalData?.title === "string" ? modalData.title : "OpenReel 成片",
+        title: typeof modalData?.title === "string" ? modalData.title : "Open Video 成片",
         videogenJobId: typeof modalData?.videogenJobId === "string" ? modalData.videogenJobId : undefined,
       });
     }

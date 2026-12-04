@@ -64,7 +64,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
   },
 ];
 
-const OpenReelLogo: React.FC<{ className?: string }> = ({ className = "" }) => (
+const OpenVideoLogo: React.FC<{ className?: string }> = ({ className = "" }) => (
   <svg
     viewBox="0 0 490 490"
     fill="none"
@@ -258,18 +258,18 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
           <div className="flex flex-col items-center text-center mb-12">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-12 h-12 text-primary">
-                <OpenReelLogo className="w-full h-full" />
+                <OpenVideoLogo className="w-full h-full" />
               </div>
               <Text type="body" color="primary" weight="semibold" className="text-xl text-text-primary tracking-tight">
-                OpenReel 视频
+                Open Video
               </Text>
             </div>
 
             <Text type="body" color="primary" weight="bold" className="text-4xl sm:text-5xl text-text-primary tracking-tight mb-3">
-              从想法到成片。
+              一句话出成片
             </Text>
             <Text type="supporting" color="secondary" className="text-xl text-text-secondary mb-8">
-              尽在浏览器之中。
+              描述你的想法，AI 即刻生成专业视频。
             </Text>
             <Text type="supporting" color="secondary" className="text-base text-text-muted max-w-md">
               选择一个画幅开始创作，随时可以更改。

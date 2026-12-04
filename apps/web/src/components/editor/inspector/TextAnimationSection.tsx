@@ -128,7 +128,7 @@ const TextAnimationPresetCard: React.FC<{
           className="text-[13px] font-black tracking-tight text-white"
           style={textAnimationPreviewStyle(preset.value, progress)}
         >
-          OpenReel
+          Open Video
         </span>
       </span>
       <span className="block truncate text-[9px] font-semibold text-fg">

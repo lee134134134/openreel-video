@@ -15,9 +15,9 @@ export function buildMenuTemplate(platform: string): MenuNode[] {
   const template: MenuNode[] = [];
   if (isMac) {
     template.push({
-      label: "OpenReel",
+      label: "Open Video",
       submenu: [
-        { label: "关于 OpenReel", role: "about" },
+        { label: "关于 Open Video", role: "about" },
         { label: "设置…", accelerator: "Cmd+,", actionId: "settings" },
         { label: "退出", role: "quit", accelerator: "Cmd+Q" },
       ],
@@ -67,7 +67,7 @@ export function buildMenuTemplate(platform: string): MenuNode[] {
   template.push({
     label: "帮助",
     submenu: [
-      { label: "OpenReel 帮助" },
+      { label: "Open Video 帮助" },
       { label: "开源许可证", actionId: "openLicenses" },
     ],
   });

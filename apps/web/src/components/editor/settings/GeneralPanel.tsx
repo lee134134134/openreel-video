@@ -318,7 +318,7 @@ export const GeneralPanel: React.FC = () => {
           AI 连接
         </Text>
         <Text type="supporting" color="secondary" className="text-xs">
-          连接你自己控制的兼容接口。OpenReel 不会替你指定服务商或模型。
+          连接你自己控制的兼容接口。Open Video 不会替你指定服务商或模型。
         </Text>
 
         <div className="space-y-3">

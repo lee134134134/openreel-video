@@ -131,7 +131,7 @@ export const TextToSpeechPanel: React.FC = () => {
       {!hasElevenLabsKey && (
         <Card variant="yellow" padding={2} className="border border-amber-500/30">
           <Text type="supporting" className="text-[10px] text-amber-400">
-            添加您的 ElevenLabs API 密钥以启用语音生成。OpenReel 不再托管语音服务器。
+            添加您的 ElevenLabs API 密钥以启用语音生成。Open Video 不再托管语音服务器。
           </Text>
         </Card>
       )}

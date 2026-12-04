@@ -25,7 +25,7 @@ export function EditorBootstrapGate({
             size={48}
             className="animate-spin text-accent"
           />
-          <span className="text-sm text-fg-muted">Loading editor…</span>
+          <span className="text-sm text-fg-muted">正在加载编辑器…</span>
         </div>
       </div>
     );

@@ -39,7 +39,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const setQuote = useServerChatStore((state) => state.setQuote);
   if (!job.videoUrl) return null;
   const url = resolveServerUrl(job.videoUrl);
-  const title = job.plan?.options?.title || `OpenReel ${job.id.slice(0, 8)}`;
+  const title = job.plan?.options?.title || `Open Video ${job.id.slice(0, 8)}`;
   const filename = `${safeName(title)}.mp4`;
 
   return (

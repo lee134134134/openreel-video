@@ -64,9 +64,9 @@ export async function createProjectPackage(project: Project, options: PackageOpt
 
 export async function readProjectPackage(file: Blob, options: Pick<PackageOptions, "signal" | "onProgress"> = {}): Promise<Project> {
   checkCancelled(options.signal);
-  if (file.size < HEADER_BYTES) throw new Error("这不是 OpenReel 项目备份。");
+  if (file.size < HEADER_BYTES) throw new Error("这不是 Open Video 项目备份。");
   const header = await file.slice(0, HEADER_BYTES).arrayBuffer();
-  if (new TextDecoder().decode(header.slice(0, 12)) !== MAGIC) throw new Error("这不是 OpenReel 项目备份。");
+  if (new TextDecoder().decode(header.slice(0, 12)) !== MAGIC) throw new Error("这不是 Open Video 项目备份。");
   const length = new DataView(header).getUint32(12, true);
   if (!length || length > MAX_MANIFEST_BYTES || HEADER_BYTES + length > file.size) throw new Error("备份元数据不完整或无效。");
   let manifest: PackageManifest;

@@ -11,7 +11,7 @@ export const TOUR_STEPS: TourStep[] = [
   {
     id: "welcome",
     target: null,
-    title: "欢迎使用 OpenReel",
+    title: "欢迎使用 Open Video",
     description:
       "当前编辑器布局速览：工具在左侧，播放居中，时间线在下方，属性在右侧。",
     position: "center",

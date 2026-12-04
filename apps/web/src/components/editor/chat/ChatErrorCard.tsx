@@ -78,7 +78,7 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
     return {
       title: "无法连接接口",
       message:
-        "请检查主机地址并确认接口在线。浏览器中还要求该主机允许来自 OpenReel 的 CORS 请求。",
+        "请检查主机地址并确认接口在线。浏览器中还要求该主机允许来自 Open Video 的 CORS 请求。",
       action: "ai-editor",
       actionLabel: "检查接口",
       details: raw,

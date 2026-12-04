@@ -507,8 +507,8 @@ const DEFAULT_SHORTCUTS: ShortcutDefinition[] = [
 const PRESETS: ShortcutPreset[] = [
   {
     id: "openreel",
-    name: "OpenReel 默认",
-    description: "OpenReel 默认快捷键",
+    name: "Open Video 默认",
+    description: "Open Video 默认快捷键",
     shortcuts: {},
   },
   {

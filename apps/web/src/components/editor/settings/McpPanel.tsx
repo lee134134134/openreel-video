@@ -108,9 +108,9 @@ export const McpPanel: React.FC = () => {
           仅桌面端可用
         </Text>
         <Text type="supporting" color="secondary" className="mt-1 max-w-sm text-xs">
-          MCP 服务器运行在 OpenReel 桌面应用内，可让外部 AI 客户端
+          MCP 服务器运行在 Open Video 桌面应用内，可让外部 AI 客户端
           （Claude Desktop、Cursor、Cline）编辑你的项目。请在桌面端打开
-          OpenReel 进行配置。
+          Open Video 进行配置。
         </Text>
       </div>
     );
