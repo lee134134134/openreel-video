@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useProjectStore } from "../../../../stores/project-store";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
+import { refillVoiceoverTrack } from "../../../../services/track-refill";
 import type { ElevenLabsVoice } from "../tts-types";
 
 interface UseTtsActionsOptions {
@@ -239,19 +240,23 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     setError(null);
 
     try {
-      const mediaId = await importToMediaAssets();
-      if (!mediaId) return;
-
-      const { addClipToNewTrack } = useProjectStore.getState();
-      await addClipToNewTrack(mediaId);
+      const result = await refillVoiceoverTrack({
+        blob: generatedAudio,
+        filename: `${getSelectedVoiceName()}_${Date.now()}.wav`,
+      });
+      if (!result.success) {
+        throw new Error(result.error || "添加到时间轴失败");
+      }
       storeClearAudio();
       setText("");
+      setSuccessMsg("已回填到配音轨");
+      setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加到时间轴失败");
     } finally {
       setIsGenerating(false);
     }
-  }, [generatedAudio, project, importToMediaAssets, setText, setError, storeClearAudio]);
+  }, [generatedAudio, project, getSelectedVoiceName, setText, setError, storeClearAudio]);
 
   const downloadAudio = useCallback(() => {
     if (!generatedAudio) return;

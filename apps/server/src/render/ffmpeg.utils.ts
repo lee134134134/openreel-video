@@ -87,6 +87,25 @@ export function probeVideoDuration(filePath: string): Promise<number> {
   return probeVideoDurationUse(process.env.FFPROBE_PATH || "ffprobe", filePath);
 }
 
+export async function hasAudioStreamUse(cmd: string, filePath: string): Promise<boolean> {
+  try {
+    const result = await run([
+      "-v", "error",
+      "-select_streams", "a",
+      "-show_entries", "stream=index",
+      "-of", "csv=p=0",
+      filePath,
+    ], { command: cmd, timeoutSec: 15 });
+    return result.code === 0 && result.stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function hasAudioStream(filePath: string): Promise<boolean> {
+  return hasAudioStreamUse(process.env.FFPROBE_PATH || "ffprobe", filePath);
+}
+
 export async function hasBinary(cmd: string): Promise<boolean> {
   try {
     const result = await run(["-version"], { command: cmd, timeoutSec: 8 });
@@ -94,4 +113,9 @@ export async function hasBinary(cmd: string): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/** Shared default font for drawtext/ASS subtitle rendering across render paths. */
+export function defaultDrawtextFont(): string {
+  return process.env.FFMPEG_DRAWTEXT_FONT || (process.platform === "darwin" ? "PingFang SC" : "sans");
 }

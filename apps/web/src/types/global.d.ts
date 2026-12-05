@@ -114,6 +114,34 @@ export type OpenReelAuroraSequenceSessionEvent =
       error: string;
     };
 
+export interface OpenReelMediaProbeResult {
+  path: string;
+  format: string | null;
+  durationSec: number | null;
+  sizeBytes: number | null;
+  bitrateKbps: number | null;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  videoStreams: Array<{
+    index: number;
+    codec: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+    bitrateKbps?: number;
+    pixelFormat?: string;
+    durationSec?: number;
+  }>;
+  audioStreams: Array<{
+    index: number;
+    codec: string;
+    channels: number;
+    sampleRate: number;
+    language?: string;
+  }>;
+  metadata: Record<string, string>;
+}
+
 export interface OpenReelMcpStatus {
   running: boolean;
   url: string;
@@ -176,6 +204,18 @@ declare global {
       platform: "desktop";
       publicOrigin: string;
       probeHardware(): Promise<OpenReelHardwareInfo>;
+      getPaths(): Promise<{
+        userData: string;
+        cache: string;
+        mediaCache: string;
+        proxyCache: string;
+        waveformCache: string;
+        thumbnailCache: string;
+        subtitleCache: string;
+        ttsCache: string;
+        logs: string;
+        logFile: string | null;
+      }>;
       onMenuAction(cb: (id: string) => void): () => void;
       fs: {
         showSaveDialog(opts: {
@@ -188,6 +228,7 @@ declare global {
         readFile(path: string): Promise<string>;
         readFileBytes(path: string): Promise<ArrayBuffer>;
         tempFilePath(ext: string): Promise<string>;
+        ensureDir(path: string): Promise<void>;
         writeFile(path: string, data: string): Promise<void>;
         openWrite(path: string): Promise<string>;
         writeChunk(handleId: string, data: ArrayBuffer | Uint8Array, position: number): Promise<void>;
@@ -294,6 +335,7 @@ declare global {
         probeAudioStreams(args: { srcPath: string }): Promise<{
           streams: { index: number; codec: string; channels: number; sampleRate: number; language?: string }[];
         }>;
+        probe(args: { srcPath: string }): Promise<OpenReelMediaProbeResult>;
         fetchUrl(args: { url: string; maxBytes?: number }): Promise<{
           ok: boolean;
           status: number;

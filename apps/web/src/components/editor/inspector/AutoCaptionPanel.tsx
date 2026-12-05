@@ -558,7 +558,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
             ))}
           </div>
           <Button
-            label={`将 ${segments.length} 条添加为可编辑文本`}
+            label={`一键回填 ${segments.length} 条字幕到字幕轨`}
             variant="primary"
             size="sm"
             onClick={handleAddToTimeline}

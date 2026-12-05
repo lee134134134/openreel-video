@@ -11,7 +11,7 @@ import type { VideogenScenePlan } from "@openreel/plugin-sdk";
  * with camera motion.
  */
 
-export type VideoPayloadStyle = "generic" | "kling" | "openai";
+export type VideoPayloadStyle = "generic" | "kling" | "openai" | "framepack" | "wan2gp" | "local";
 export type VideoSelectionStrategy = "i2v-first" | "still-camera-move-first" | "auto-fallback";
 
 export interface VideoGenConfig {
@@ -35,8 +35,12 @@ export function readVideoGenConfig(env: Record<string, string | undefined> = pro
   }
   const baseUrl = String(env.VIDEO_BASE_URL ?? "").trim().replace(/\/+$/, "");
   const apiKey = String(env.VIDEO_API_KEY ?? "").trim();
-  if (!baseUrl || !apiKey) return undefined;
+  if (!baseUrl) return undefined;
   const style = String(env.VIDEO_PAYLOAD_STYLE ?? "generic").toLowerCase();
+  const payloadStyle: VideoPayloadStyle =
+    style === "kling" || style === "openai" || style === "framepack" || style === "wan2gp" || style === "local"
+      ? (style as VideoPayloadStyle)
+      : "generic";
   return {
     baseUrl,
     apiKey,
@@ -44,7 +48,7 @@ export function readVideoGenConfig(env: Record<string, string | undefined> = pro
     createPath: String(env.VIDEO_CREATE_PATH ?? "/v1/videos/generations"),
     taskPath: String(env.VIDEO_TASK_PATH ?? "/v1/videos/generations/{id}"),
     mode: env.VIDEO_MODE === "i2v" || env.VIDEO_MODE === "t2v" ? env.VIDEO_MODE : "auto",
-    payloadStyle: style === "kling" || style === "openai" ? style : "generic",
+    payloadStyle,
     pollIntervalMs: clamp(Number(env.VIDEO_POLL_INTERVAL_MS) || 2000, 500, 30_000),
     pollTimeoutMs: clamp(Number(env.VIDEO_POLL_TIMEOUT_MS) || 180_000, 10_000, 900_000),
   };
@@ -163,8 +167,10 @@ async function parseJsonResponse(res: Response): Promise<Record<string, unknown>
 }
 
 async function download(config: VideoGenConfig, url: string, output: string): Promise<void> {
+  const headers: Record<string, string> = {};
+  if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
   const res = await fetch(absoluteUrl(config.baseUrl, url), {
-    headers: { Authorization: `Bearer ${config.apiKey}` },
+    headers,
     signal: AbortSignal.timeout(config.pollTimeoutMs),
   });
   if (!res.ok) throw new Error(`视频下载失败: ${res.status}`);
@@ -183,9 +189,11 @@ export async function generateVideoClip(config: VideoGenConfig, input: GenerateV
     dataUrl = `data:image/png;base64,${bytes.toString("base64")}`;
   }
 
+  const createHeaders: Record<string, string> = { "Content-Type": "application/json" };
+  if (config.apiKey) createHeaders.Authorization = `Bearer ${config.apiKey}`;
   const createRes = await fetch(`${config.baseUrl}/${config.createPath.replace(/^\/+/, "")}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${config.apiKey}` },
+    headers: createHeaders,
     body: JSON.stringify(buildBody(config, input, dataUrl)),
     signal: AbortSignal.timeout(config.pollTimeoutMs),
   });
@@ -212,8 +220,10 @@ export async function generateVideoClip(config: VideoGenConfig, input: GenerateV
   for (;;) {
     if (Date.now() > deadline) throw new Error("视频生成超时");
     await new Promise<void>((resolve) => setTimeout(resolve, config.pollIntervalMs));
+    const pollHeaders: Record<string, string> = {};
+    if (config.apiKey) pollHeaders.Authorization = `Bearer ${config.apiKey}`;
     const pollRes = await fetch(`${config.baseUrl}/${config.taskPath.replace(/^\/+/, "").replace("{id}", encodeURIComponent(taskId))}`, {
-      headers: { Authorization: `Bearer ${config.apiKey}` },
+      headers: pollHeaders,
       signal: AbortSignal.timeout(config.pollIntervalMs + 10_000),
     });
     if (!pollRes.ok) throw new Error(`视频任务查询失败: ${pollRes.status}`);

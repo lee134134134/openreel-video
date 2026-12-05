@@ -11,6 +11,7 @@ import { AzureTtsAdapter } from "./azure-tts.adapter";
 import { MacosSayTtsAdapter } from "./macos-say.adapter";
 import { EdgeTtsAdapter, edgeTtsAvailable } from "./edge-tts.adapter";
 import { CosyvoiceTtsAdapter, cosyvoiceAvailable } from "./cosyvoice.adapter";
+import { IndexTts2Adapter, indexTts2Available } from "./indextts2.adapter";
 import { builtinTtsContext, resolveTts } from "./adapter-context";
 
 interface SynthesizeBody {
@@ -91,6 +92,10 @@ export class TtsModule implements OnModuleInit {
     // 开源本地情绪语音（CosyVoice3/2）：setup.sh 完成后生效，优先于 edge-tts
     if (cosyvoiceAvailable()) {
       this.registry.register(new CosyvoiceTtsAdapter());
+    }
+    // indexTTS2 本地开源配音：服务就绪或显式配置 URL 时启用
+    if (indexTts2Available()) {
+      this.registry.register(new IndexTts2Adapter());
     }
     // macOS hosts get real offline speech for free; cloud adapters (configured
     // via env) still take priority through selectPreferredTts.

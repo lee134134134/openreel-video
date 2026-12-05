@@ -4,10 +4,59 @@ import type { Action, MediaItem } from "@openreel/core";
 import type { ProjectState } from "../project-store";
 import { getMediaBridge, initializeMediaBridge } from "../../bridges/media-bridge";
 import { saveMediaBlob, deleteMediaBlob } from "../../services/media-storage";
+import {
+  cacheMediaProbe,
+  readCachedMediaProbe,
+  cacheWaveform,
+  readCachedWaveform,
+  cacheThumbnails,
+  readCachedThumbnails,
+} from "../../services/desktop-media-cache";
 import { toast } from "../notification-store";
 
 type Get = StoreApi<ProjectState>["getState"];
 type Set = StoreApi<ProjectState>["setState"];
+
+async function probeDesktopMetadata(file: File): Promise<Partial<{
+  duration: number;
+  width: number;
+  height: number;
+  frameRate: number;
+  codec: string;
+  sampleRate: number;
+  channels: number;
+  hasVideo: boolean;
+  hasAudio: boolean;
+  fileSize: number;
+  format: string;
+}> | null> {
+  const filePath = (file as File & { path?: string }).path;
+  const probe = window.openreel?.media?.probe;
+  if (!filePath || !probe) return null;
+  try {
+    const cached = await readCachedMediaProbe(filePath);
+    const result = cached ?? await probe({ srcPath: filePath });
+    if (!cached) void cacheMediaProbe(filePath, result);
+    const video = result.videoStreams[0];
+    const audio = result.audioStreams[0];
+    return {
+      duration: result.durationSec ?? undefined,
+      width: video?.width,
+      height: video?.height,
+      frameRate: video?.fps,
+      codec: video?.codec || audio?.codec,
+      sampleRate: audio?.sampleRate,
+      channels: audio?.channels,
+      hasVideo: result.hasVideo,
+      hasAudio: result.hasAudio,
+      fileSize: result.sizeBytes ?? file.size,
+      format: result.format ?? undefined,
+    };
+  } catch (error) {
+    console.warn("[media-slice] Desktop ffprobe probe failed, falling back to browser metadata:", error);
+    return null;
+  }
+}
 
 export type MediaSlice = Pick<
   ProjectState,
@@ -45,9 +94,21 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
         }
 
         const processedMedia = importResult.media;
+        const desktopProbe = await probeDesktopMetadata(file);
+        const filePath = (file as File & { path?: string }).path;
 
         let thumbnailUrl: string | null = null;
-        const filmstripThumbnails: { timestamp: number; url: string }[] = [];
+        let filmstripThumbnails: { timestamp: number; url: string }[] = [];
+        let cachedWaveformPeaks: number[] | null = null;
+        if (filePath) {
+          const cachedThumbs = await readCachedThumbnails(filePath);
+          if (cachedThumbs?.length) {
+            filmstripThumbnails = cachedThumbs;
+            thumbnailUrl = cachedThumbs[0].url;
+          }
+          const cachedWaveform = await readCachedWaveform(filePath);
+          if (cachedWaveform?.peaks?.length) cachedWaveformPeaks = cachedWaveform.peaks;
+        }
 
         if (processedMedia.thumbnails && processedMedia.thumbnails.length > 0) {
           for (const thumb of processedMedia.thumbnails) {
@@ -81,12 +142,14 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
           }
         }
 
+        const hasVideo = processedMedia.metadata.hasVideo || desktopProbe?.hasVideo || false;
+        const hasAudio = processedMedia.metadata.hasAudio || desktopProbe?.hasAudio || false;
         let mediaType: "video" | "audio" | "image";
         if (file.type.startsWith("image/")) {
           mediaType = "image";
-        } else if (processedMedia.metadata.hasVideo) {
+        } else if (hasVideo) {
           mediaType = "video";
-        } else if (processedMedia.metadata.hasAudio) {
+        } else if (hasAudio) {
           mediaType = "audio";
         } else {
           mediaType = "image";
@@ -119,20 +182,20 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
           fileHandle: null,
           blob: file,
           metadata: {
-            duration: processedMedia.metadata.duration || 0,
-            width: processedMedia.metadata.width || 0,
-            height: processedMedia.metadata.height || 0,
-            frameRate: processedMedia.metadata.frameRate || 0,
-            codec: processedMedia.metadata.codec || "",
-            sampleRate: processedMedia.metadata.sampleRate || 0,
-            channels: processedMedia.metadata.channels || 0,
+            duration: processedMedia.metadata.duration || desktopProbe?.duration || 0,
+            width: processedMedia.metadata.width || desktopProbe?.width || 0,
+            height: processedMedia.metadata.height || desktopProbe?.height || 0,
+            frameRate: processedMedia.metadata.frameRate || desktopProbe?.frameRate || 0,
+            codec: processedMedia.metadata.codec || desktopProbe?.codec || "",
+            sampleRate: processedMedia.metadata.sampleRate || desktopProbe?.sampleRate || 0,
+            channels: processedMedia.metadata.channels || desktopProbe?.channels || 0,
             audioTrackCount: processedMedia.metadata.audioTrackCount,
-            fileSize: file.size,
+            fileSize: desktopProbe?.fileSize || file.size,
             hasVideo: processedMedia.metadata.hasVideo,
             hasAudio: processedMedia.metadata.hasAudio,
           },
           thumbnailUrl,
-          waveformData: processedMedia.waveformData?.peaks || null,
+          waveformData: processedMedia.waveformData?.peaks || (cachedWaveformPeaks ? new Float32Array(cachedWaveformPeaks) : null),
           filmstripThumbnails:
             filmstripThumbnails.length > 0 ? filmstripThumbnails : undefined,
           sourceFile: {
@@ -179,6 +242,12 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
           );
         }
 
+        if (filePath) {
+          const peaks = processedMedia.waveformData?.peaks;
+          if (peaks) void cacheWaveform(filePath, { peaks: Array.from(peaks as ArrayLike<number>), duration: newMediaItem.metadata.duration });
+          if (filmstripThumbnails.length > 0) void cacheThumbnails(filePath, filmstripThumbnails);
+        }
+
         if (mediaType === "video" && !thumbnailUrl) {
           setTimeout(async () => {
             try {
@@ -212,6 +281,9 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
                       modifiedAt: Date.now(),
                     },
                   });
+                  if (filePath) {
+                    void cacheThumbnails(filePath, thumbs.map((t) => ({ timestamp: t.timestamp, url: t.dataUrl })));
+                  }
                 }
               }
             } catch {
@@ -280,6 +352,7 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
         }
 
         const processedMedia = importResult.media;
+        const desktopProbe = await probeDesktopMetadata(file);
 
         let thumbnailUrl: string | null = null;
         const filmstripThumbnails: { timestamp: number; url: string }[] = [];
@@ -316,11 +389,9 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
           }
         }
 
-        const mediaType = processedMedia.metadata.hasVideo
-          ? "video"
-          : processedMedia.metadata.hasAudio
-            ? "audio"
-            : "image";
+        const hasVideo = processedMedia.metadata.hasVideo || desktopProbe?.hasVideo || false;
+        const hasAudio = processedMedia.metadata.hasAudio || desktopProbe?.hasAudio || false;
+        const mediaType = hasVideo ? "video" : hasAudio ? "audio" : "image";
 
         if (mediaType === "video" && !thumbnailUrl) {
           try {
@@ -349,17 +420,17 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
           fileHandle: null,
           blob: file,
           metadata: {
-            duration: processedMedia.metadata.duration || 0,
-            width: processedMedia.metadata.width || 0,
-            height: processedMedia.metadata.height || 0,
-            frameRate: processedMedia.metadata.frameRate || 0,
-            codec: processedMedia.metadata.codec || "",
-            sampleRate: processedMedia.metadata.sampleRate || 0,
-            channels: processedMedia.metadata.channels || 0,
+            duration: processedMedia.metadata.duration || desktopProbe?.duration || 0,
+            width: processedMedia.metadata.width || desktopProbe?.width || 0,
+            height: processedMedia.metadata.height || desktopProbe?.height || 0,
+            frameRate: processedMedia.metadata.frameRate || desktopProbe?.frameRate || 0,
+            codec: processedMedia.metadata.codec || desktopProbe?.codec || "",
+            sampleRate: processedMedia.metadata.sampleRate || desktopProbe?.sampleRate || 0,
+            channels: processedMedia.metadata.channels || desktopProbe?.channels || 0,
             audioTrackCount: processedMedia.metadata.audioTrackCount,
-            fileSize: file.size,
-            hasVideo: processedMedia.metadata.hasVideo,
-            hasAudio: processedMedia.metadata.hasAudio,
+            fileSize: desktopProbe?.fileSize || file.size,
+            hasVideo,
+            hasAudio,
           },
           thumbnailUrl,
           waveformData: processedMedia.waveformData?.peaks || null,

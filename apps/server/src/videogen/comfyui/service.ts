@@ -89,7 +89,7 @@ export class ComfyUiService {
     return this.healthValue;
   }
 
-  async generateImage(input: ComfyImageInput): Promise<{ path: string; engine: "comfyui" }> {
+  async generateImage(input: ComfyImageInput): Promise<{ path: string; engine: "comfyui"; warnings?: string[] }> {
     const client = this.currentClient();
     const config = this.config();
     if (!client || !config) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
@@ -101,6 +101,7 @@ export class ComfyUiService {
       seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
     });
 
+    const warnings: string[] = [];
     const refs = (input.referenceImages ?? []).filter((file) => Boolean(file) && fs.existsSync(file)).slice(0, 3);
     if (refs.length && config.refWorkflow) {
       try {
@@ -111,14 +112,14 @@ export class ComfyUiService {
         const result = await client.run(fillWorkflow(loadWorkflow(config.refWorkflow), values), input.output);
         return { path: result.path, engine: "comfyui" };
       } catch (error) {
-        this.logger.warn(
-          `ComfyUI 角色参考工作流失败，回退普通 T2I: ${String((error as Error)?.message ?? error).slice(0, 300)}`,
-        );
+        const msg = String((error as Error)?.message ?? error).slice(0, 300);
+        this.logger.warn(`ComfyUI 角色参考工作流失败，回退普通 T2I: ${msg}`);
+        warnings.push(`角色参考图工作流失败，已回退普通 T2I（可能换脸）：${msg}`);
       }
     }
 
     const result = await client.run(fillWorkflow(loadWorkflow(config.t2iWorkflow), baseValues), input.output);
-    return { path: result.path, engine: "comfyui" };
+    return { path: result.path, engine: "comfyui", ...(warnings.length ? { warnings } : {}) };
   }
 
   async generateVideo(input: ComfyVideoInput): Promise<{ path: string; engine: "comfyui-flf2v" | "comfyui-i2v" }> {

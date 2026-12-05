@@ -102,6 +102,9 @@ async function probeAccount(
 export interface ResolvedOpencodeAccounts {
   primary: OpencodeAccountConfig;
   fallback: OpencodeAccountConfig | undefined;
+  /** Additional configured OpenAI-compatible accounts, tried in order after
+   * both OpenCode accounts fail (e.g. NVIDIA NIM). */
+  fallbacks: OpencodeAccountConfig[];
   freeModels: string[];
 }
 
@@ -136,12 +139,14 @@ export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Pro
   const storedKey = storedOpencodeKey();
   const goUrl = config.baseUrl.includes("/inference/go/") ? config.baseUrl : OPENCODE_GO_URL;
   const personalUrl = OPENCODE_PERSONAL_URL;
+  const fallbackUrl = String(config.fallback?.baseUrl ?? "").replace(/\/$/, "");
+  const isOpenCodeFallback = /opencode\.ai/i.test(fallbackUrl);
 
   // The OpenCode Go key usually lives in the env; the personal key may come
   // from the CLI auth store or the fallback env slot. Try in that order,
   // falling back to whichever key actually authenticates each endpoint.
-  const goKeys = unique([config.apiKey, storedKey, config.fallback?.apiKey]);
-  const personalKeys = unique([storedKey, config.apiKey, config.fallback?.apiKey]);
+  const goKeys = unique([config.apiKey, storedKey, isOpenCodeFallback ? config.fallback?.apiKey : undefined]);
+  const personalKeys = unique([storedKey, config.apiKey, isOpenCodeFallback ? config.fallback?.apiKey : undefined]);
 
   const [go, personal] = await Promise.all([
     probeAccount(goUrl, goKeys, config.model),
@@ -178,13 +183,32 @@ export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Pro
     ...(fallback?.freeModels ?? []),
   ]);
 
+  // A configured non-OpenCode fallback (NVIDIA NIM, vLLM, etc.) is kept as an
+  // extra account. It is tried only after both OpenCode accounts are cooled,
+  // so free OpenCode models remain first choice but a dead Go subscription no
+  // longer stops the whole pipeline.
+  const fallbacks: OpencodeAccountConfig[] = [];
+  if (!isOpenCodeFallback && config.fallback?.apiKey && fallbackUrl) {
+    const probe = await probeAccount(fallbackUrl, [String(config.fallback.apiKey)], config.fallback.model);
+    const model = String(config.fallback.model ?? "").trim();
+    if (model) {
+      fallbacks.push({
+        baseUrl: probe?.baseUrl || fallbackUrl,
+        apiKey: String(config.fallback.apiKey),
+        model: probe?.model || model,
+        freeModels: probe?.freeModels,
+      });
+    }
+  }
+
   console.log(
     `[opencode] accounts: primary=${primary.model}` +
       (primary.freeModels ? ` (${primary.freeModels.length} free)` : "") +
       ` · ${primary.baseUrl.includes("/go/") ? "go" : "personal"}` +
       (fallback ? ` · fallback=${fallback.model} (${fallback.freeModels?.length ?? 0} free)` : " · fallback=none") +
+      (fallbacks.length ? ` · extra=${fallbacks.map((account) => `${account.model}@${account.baseUrl}`).join(",")}` : "") +
       ` · pool=${freeModels.length}`,
   );
 
-  return { primary, fallback, freeModels };
+  return { primary, fallback, fallbacks, freeModels };
 }

@@ -1,5 +1,6 @@
 import * as path from "node:path";
 import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-sdk";
+import { defaultDrawtextFont } from "./ffmpeg.utils";
 import { escapeFilterPath } from "./subtitles";
 
 export type SubtitleRenderMode = "drawtext" | "ass" | "none";
@@ -265,7 +266,7 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   const concatInputs = input.segments.map((_, index) => `[v${index}]`).join("");
   filters.push(`${concatInputs}concat=n=${input.segments.length}:v=1:a=0[vconcat]`);
 
-  const font = input.font || process.env.FFMPEG_DRAWTEXT_FONT || (process.platform === "darwin" ? "PingFang SC" : "sans");
+  const font = input.font || defaultDrawtextFont();
   const subtitleMode: SubtitleRenderMode = input.subtitleMode ?? "drawtext";
   let videoLabel = "vconcat";
   if (subtitleMode === "ass" && input.subtitleFile) {

@@ -19,7 +19,7 @@ import { toast } from "../../stores/notification-store";
 
 type FeatureId = "avatar" | "tts" | "captions" | null;
 
-interface FeatureCardProps {
+interface FeatureButtonProps {
   icon: React.ElementType;
   title: string;
   description: string;
@@ -27,9 +27,8 @@ interface FeatureCardProps {
   onClick: () => void;
 }
 
-// Apple design language: restrained neutral cards with a single Action Blue
-// accent for the active item, no rainbow icon tiles or gradients.
-const FeatureCard: React.FC<FeatureCardProps> = ({
+// Compact icon-button tile for the AI workbench grid.
+const FeatureIconButton: React.FC<FeatureButtonProps> = ({
   icon: Icon,
   title,
   description,
@@ -39,37 +38,31 @@ const FeatureCard: React.FC<FeatureCardProps> = ({
   <ClickableCard
     label={title}
     onClick={onClick}
-    padding={3}
+    padding={0}
     variant={isActive ? "blue" : "default"}
-    className={`w-full min-w-0 text-left group ${
+    className={`group aspect-square w-full min-w-0 ${
       isActive
         ? "border-accent/40 bg-accent-soft ring-1 ring-accent/30"
         : "border-border bg-bg-1 hover:border-border-strong hover:bg-bg-2"
     }`}
+    title={description}
   >
-    <div className="flex items-center gap-3 min-w-0">
+    <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-2 py-3 text-center">
       <div
-        className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl transition-colors ${
-          isActive ? "bg-accent text-white" : "bg-bg-2 text-fg-3 group-hover:text-fg-2"
+        className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors ${
+          isActive ? "bg-accent text-white" : "bg-bg-2 text-fg-3 group-hover:text-fg-2 group-hover:bg-bg-3"
         }`}
       >
-        <Icon size={19} aria-hidden />
+        <Icon size={20} aria-hidden />
       </div>
-      <div className="flex-1 min-w-0 overflow-hidden">
-        <div className="flex items-center justify-between gap-2">
-          <Text type="label" weight="bold" maxLines={1} className="text-[13px] text-fg">
-            {title}
-          </Text>
-          <ChevronRight
-            size={14}
-            className={`shrink-0 transition-transform ${isActive ? "rotate-90 text-accent" : "text-fg-muted group-hover:text-fg-3"}`}
-            aria-hidden
-          />
-        </div>
-        <Text type="supporting" color="secondary" display="block" maxLines={1} className="mt-0.5 text-[12px]">
-          {description}
-        </Text>
-      </div>
+      <Text
+        type="label"
+        weight="bold"
+        maxLines={2}
+        className="text-[11px] leading-4 text-fg"
+      >
+        {title}
+      </Text>
     </div>
   </ClickableCard>
 );
@@ -88,7 +81,7 @@ const FeatureSection: React.FC<FeatureSectionProps> = ({ title, icon: Icon, chil
         {title}
       </Text>
     </div>
-    <div className="space-y-1.5 min-w-0">{children}</div>
+    <div className="grid grid-cols-3 gap-2 min-w-0">{children}</div>
   </div>
 );
 
@@ -159,7 +152,7 @@ export const AIGenTab: React.FC = () => {
         </div>
 
         <FeatureSection title="生成" icon={Wand2}>
-          <FeatureCard
+          <FeatureIconButton
             icon={Clapperboard}
             title="AI 电影成片"
             description="电影级写实画面、电影运镜与旁白"
@@ -169,14 +162,14 @@ export const AIGenTab: React.FC = () => {
         </FeatureSection>
 
         <FeatureSection title="口播与声音" icon={UserRound}>
-          <FeatureCard
+          <FeatureIconButton
             icon={UserRound}
-            title="真人口播 · 卡通分身"
+            title="真人口播"
             description="本机读表情，成片替换成卡通主播"
             isActive={activeFeature === "avatar"}
             onClick={() => handleFeatureClick("avatar")}
           />
-          <FeatureCard
+          <FeatureIconButton
             icon={AudioLines}
             title="文字转语音"
             description="把文案直接变成电影旁白"
@@ -186,7 +179,7 @@ export const AIGenTab: React.FC = () => {
         </FeatureSection>
 
         <FeatureSection title="字幕" icon={Subtitles}>
-          <FeatureCard
+          <FeatureIconButton
             icon={Subtitles}
             title="自动字幕"
             description="按成片音频自动生成字幕轨"
@@ -196,8 +189,8 @@ export const AIGenTab: React.FC = () => {
         </FeatureSection>
 
         <div className="pt-2 border-t border-border">
-          <Text type="supporting" color="secondary" display="block" justify="center" className="text-[11px] leading-relaxed">
-            剪辑以 AI 对话为主：在右侧用一句话修改，时间线只用来核对结果。
+          <Text type="supporting" color="secondary" display="block" justify="center" className="text-[11px] whitespace-nowrap">
+            剪辑以 AI 对话为主，右侧一句话修改，时间线仅核对结果。
           </Text>
         </div>
       </div>

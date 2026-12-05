@@ -4,7 +4,7 @@ import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-
 import type { RenderJobRow } from "./render.service";
 import { buildAssembleArgs, buildTranscodeArgs, collectSubtitleSpans, type AssembleSegment } from "./args";
 import { buildSubtitleAss, detectSubtitleSupport } from "./subtitles";
-import { probeVideoDurationUse, run } from "./ffmpeg.utils";
+import { defaultDrawtextFont, hasAudioStreamUse, probeVideoDurationUse, run } from "./ffmpeg.utils";
 
 export interface RenderExecutionOptions {
   jobsDir: string;
@@ -114,11 +114,26 @@ export async function executeRenderJob(
     });
   } else if (job.kind === "assembly" || job.kind === "videogen-compose") {
     const segments = await normalizeSegments(job.kind === "videogen-compose" ? payload.clips : payload.segments, options.ffprobePath);
+    // Drop segment audio that is missing/no-audio to avoid ffmpeg "[N:a] matches no streams".
+    for (const segment of segments) {
+      if (!segment.audioPath) continue;
+      if (!fs.existsSync(segment.audioPath) || !(await hasAudioStreamUse(options.ffprobePath, segment.audioPath))) {
+        segment.audioPath = undefined;
+      }
+    }
+    const rawAudioTracks = (payload.audioTracks ?? []) as AssemblyAudioTrack[];
+    const audioTracks: AssemblyAudioTrack[] = [];
+    for (const track of rawAudioTracks) {
+      const fileRef = String((track as any)?.fileRef ?? "").trim();
+      if (!fileRef) continue;
+      if (!fs.existsSync(fileRef) || !(await hasAudioStreamUse(options.ffprobePath, fileRef))) continue;
+      audioTracks.push(track);
+    }
     totalDuration = segments.reduce((sum, segment) => sum + (segment.durationSec ?? (segment.endSec ?? 0) - (segment.startSec ?? 0)), 0);
     const assembleInput = {
       output,
       segments,
-      audioTracks: (payload.audioTracks ?? []) as AssemblyAudioTrack[],
+      audioTracks,
       subtitles: (payload.subtitles ?? []) as AssemblySubtitleSpan[],
       width: numberValue(payload.width) ?? 1280,
       height: numberValue(payload.height) ?? 720,
@@ -138,7 +153,7 @@ export async function executeRenderJob(
           collectSubtitleSpans(assembleInput).spans,
           assembleInput.width,
           assembleInput.height,
-          process.env.FFMPEG_DRAWTEXT_FONT || (process.platform === "darwin" ? "PingFang SC" : "sans"),
+          defaultDrawtextFont(),
         ),
       );
       args = buildAssembleArgs({ ...assembleInput, subtitleMode: "ass", subtitleFile: assFile });

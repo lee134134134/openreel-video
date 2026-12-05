@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("openreel", {
   platform: "desktop",
   publicOrigin: "https://app.openreel.video",
   probeHardware: () => ipcRenderer.invoke(CHANNELS.probeHardware, undefined),
+  getPaths: () => ipcRenderer.invoke(CHANNELS.appGetPaths, undefined),
   onMenuAction: (cb: (id: string) => void) => {
     const handler = (_event: unknown, id: string) => cb(id);
     ipcRenderer.on("openreel:menu:action", handler);
@@ -17,6 +18,7 @@ contextBridge.exposeInMainWorld("openreel", {
     readFile: (p: string) => ipcRenderer.invoke(CHANNELS.fsReadFile, { path: p }),
     readFileBytes: (p: string) => ipcRenderer.invoke(CHANNELS.fsReadFileBytes, { path: p }),
     tempFilePath: (ext: string) => ipcRenderer.invoke(CHANNELS.fsTempFilePath, { ext }),
+    ensureDir: (p: string) => ipcRenderer.invoke(CHANNELS.fsEnsureDir, { path: p }),
     writeFile: (p: string, data: string) => ipcRenderer.invoke(CHANNELS.fsWriteFile, { path: p, data }),
     openWrite: (p: string) => ipcRenderer.invoke(CHANNELS.fsOpenWrite, { path: p }),
     writeChunk: (handleId: string, data: ArrayBuffer | Uint8Array, position: number) =>
@@ -99,6 +101,7 @@ contextBridge.exposeInMainWorld("openreel", {
     transcode: (args: unknown) => ipcRenderer.invoke(CHANNELS.mediaTranscode, args),
     extractAudioWav: (args: unknown) => ipcRenderer.invoke(CHANNELS.mediaExtractAudioWav, args),
     probeAudioStreams: (args: unknown) => ipcRenderer.invoke(CHANNELS.mediaProbeAudioStreams, args),
+    probe: (args: unknown) => ipcRenderer.invoke(CHANNELS.mediaProbe, args),
     fetchUrl: (args: unknown) => ipcRenderer.invoke(CHANNELS.mediaFetchUrl, args),
   },
   rigging: {

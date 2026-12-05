@@ -247,3 +247,54 @@ curl -s http://localhost:4000/api/llm/models | jq '.[0:5]'
 | 发布报"凭据无法解密" | `OPENREEL_SECRET` 是否改过 | 在插件中心重新填写该平台凭据 |
 | `pnpm` 报 `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE` | pnpm 版本 | 用 corepack 切到 `pnpm@11.7.0`，或删除自定义 pnpm 包装器 |
 | 端口被占用 | `PORT`、Vite `--port` | 换端口时同步改 `OPENREEL_CORS` 与面板里的服务器地址 |
+
+## 关键帧 → 24fps 视频（I2V / 补帧）
+
+当你已经有关键帧图片（分镜首帧/角色锚点图），但还没有中间帧时，可通过本地链路补成 24fps 视频：
+
+**推荐（真实动态帧）**：启动本地 ComfyUI，并配置服务端：
+
+```ini
+COMFYUI_BASE_URL=http://127.0.0.1:8188
+# 或
+VIDEOGEN_PROVIDER=comfyui
+```
+
+项目内置了 ComfyUI API 工作流模板（`apps/server/comfy-workflows/`）：
+- `i2v-wan.json`：单关键帧 Image-to-Video（首帧 → 视频）
+- `flf2v-wan.json`：首尾帧约束（首帧+末帧 → 视频，镜头衔接更稳）
+- `t2i-*.json`：文生图/参考图生图
+
+调用方式（服务端运行时）：
+
+```bash
+# 单张关键帧 -> 24fps 视频
+bash scripts/animate-keyframes.sh \
+  --keyframe /abs/path/keyframe.png \
+  --prompt "cinematic slow push-in, natural motion" \
+  --duration 4 --fps 24 --width 1280 --height 720
+
+# 首帧+末帧（两张关键帧）-> 24fps 视频
+bash scripts/animate-keyframes.sh \
+  --keyframe /abs/path/start.png \
+  --keyframe /abs/path/end.png \
+  --prompt "character turns head and smiles naturally" \
+  --duration 4 --fps 24
+```
+
+也可直接调 API：
+
+```bash
+curl -X POST http://127.0.0.1:4000/api/videogen/animate \
+  -H 'Content-Type: application/json' \
+  -d '{"keyframes":["/abs/keyframe.png"],"prompt":"natural motion","fps":24,"durationSec":4,"width":1280,"height":720}'
+```
+
+生成策略（自动降级）：
+1. **ComfyUI I2V/FLF2V**（本地，真实动态帧，推荐）
+2. **VIDEO_BASE_URL I2V 网关**（可接本地/远程兼容接口；`framepack/wan2gp/local` 风格可用 generic 契约桥接）
+3. **本地帧序列补帧**（ffmpeg 从关键帧派生运动帧 + minterpolate 插值到 24fps）
+4. **静帧运镜兜底**（保证不会黑屏）
+
+FramePack / Wan2GP：适合低显存机器运行视频模型。若你用它们导出了关键帧序列/视频，可直接作为素材导入；若封装了 HTTP 网关，可通过 `VIDEO_BASE_URL` + `VIDEO_PAYLOAD_STYLE=local` 接入。
+

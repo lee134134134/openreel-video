@@ -1,5 +1,6 @@
 export const CHANNELS = {
   probeHardware: "openreel:probeHardware",
+  appGetPaths: "openreel:app:getPaths",
   fsShowSaveDialog: "openreel:fs:showSaveDialog",
   fsShowOpenDialog: "openreel:fs:showOpenDialog",
   fsReadFile: "openreel:fs:readFile",
@@ -11,6 +12,7 @@ export const CHANNELS = {
   fsRevealInFolder: "openreel:fs:revealInFolder",
   fsReadFileBytes: "openreel:fs:readFileBytes",
   fsTempFilePath: "openreel:fs:tempFilePath",
+  fsEnsureDir: "openreel:fs:ensureDir",
   keychainGet: "openreel:keychain:get",
   keychainSet: "openreel:keychain:set",
   keychainDelete: "openreel:keychain:delete",
@@ -32,6 +34,7 @@ export const CHANNELS = {
   mediaTranscode: "openreel:media:transcode",
   mediaExtractAudioWav: "openreel:media:extractAudioWav",
   mediaProbeAudioStreams: "openreel:media:probeAudioStreams",
+  mediaProbe: "openreel:media:probe",
   mediaFetchUrl: "openreel:media:fetchUrl",
   riggingProbeBackend: "openreel:rigging:probeBackend",
   riggingRigHumanoidModel: "openreel:rigging:rigHumanoidModel",

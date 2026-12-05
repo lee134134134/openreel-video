@@ -20,6 +20,8 @@ export interface OpencodeClientConfig extends OpencodeAccountConfig {
   /** Secondary account (e.g. the personal free OpenCode account) that takes
    * over when the primary (OpenCode Go) quota is exhausted. */
   fallback?: Partial<OpencodeAccountConfig>;
+  /** Additional fallback accounts tried after `fallback`. */
+  fallbacks?: Array<Partial<OpencodeAccountConfig>>;
 }
 
 export class LlmError extends Error {
@@ -93,9 +95,14 @@ function modelCooldownMs(): number {
 
 /** True when at least one OpenCode account (resolved or env) is configured. */
 export function hasOpencodeCredentials(
-  client?: { config?: { apiKey?: string }; fallback?: { apiKey?: string } },
+  client?: {
+    config?: { apiKey?: string };
+    fallback?: { apiKey?: string };
+    fallbacks?: Array<{ apiKey?: string }>;
+  },
 ): boolean {
   if (client?.config?.apiKey || client?.fallback?.apiKey) return true;
+  if (client?.fallbacks?.some((account) => Boolean(account.apiKey))) return true;
   return Boolean(process.env.OPENCODE_API_KEY || process.env.OPENCODE_FALLBACK_API_KEY);
 }
 
@@ -138,16 +145,17 @@ export class OpencodeClient {
       freeModel: config.freeModel,
       freeModels: config.freeModels,
     };
-    this.fallback = config.fallback?.apiKey
-      ? {
-          baseUrl: config.fallback.baseUrl || config.baseUrl,
-          apiKey: config.fallback.apiKey,
-          model: config.fallback.model || config.model,
-          freeModel: config.fallback.freeModel,
-          freeModels: config.fallback.freeModels,
-        }
-      : undefined;
-    this.accounts = [this.config, ...(this.fallback ? [this.fallback] : [])];
+    const extra = [config.fallback, ...(config.fallbacks ?? [])]
+      .filter((candidate): candidate is Partial<OpencodeAccountConfig> => Boolean(candidate?.apiKey))
+      .map((candidate) => ({
+        baseUrl: candidate.baseUrl || config.baseUrl,
+        apiKey: String(candidate.apiKey),
+        model: candidate.model || config.model,
+        freeModel: candidate.freeModel,
+        freeModels: candidate.freeModels,
+      }));
+    this.fallback = extra[0];
+    this.accounts = [this.config, ...extra];
     this.accountCooldownUntil = this.accounts.map(() => 0);
     this.routes = this.buildRoutes();
   }
@@ -375,7 +383,9 @@ export class OpencodeClient {
 
   /** Build one route per advertised free model. Accounts resolved before
    * discovery still contribute their single configured model so a transient
-   * `/models` failure does not disable the LLM. */
+   * `/models` failure does not disable the LLM. A configured paid fallback
+   * model (e.g. NVIDIA NIM) is also included when the account exposes no free
+   * models, so an explicit fallback never becomes invisible. */
   private buildRoutes(): ModelRoute[] {
     const routes: ModelRoute[] = [];
     this.accounts.forEach((account, accountIndex) => {
@@ -388,10 +398,16 @@ export class OpencodeClient {
         if (routes.some((route) => route.accountIndex === accountIndex && route.model === model)) continue;
         routes.push({ accountIndex, model });
       }
+      if (account.freeModels.length === 0 && account.model) {
+        if (!routes.some((route) => route.accountIndex === accountIndex && route.model === account.model)) {
+          routes.push({ accountIndex, model: account.model });
+        }
+      }
     });
     if (!routes.length) {
       const model = this.config.freeModel || (isFreeModel(this.config.model) ? this.config.model : "");
       if (model) routes.push({ accountIndex: 0, model });
+      else if (this.config.model) routes.push({ accountIndex: 0, model: this.config.model });
     }
     return routes;
   }

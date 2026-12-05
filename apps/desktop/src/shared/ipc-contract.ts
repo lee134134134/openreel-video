@@ -33,6 +33,7 @@ export const openDialogArgsSchema = z.object({
 });
 export const writeFileArgsSchema = z.object({ path: z.string(), data: z.string() });
 export const readFileArgsSchema = z.object({ path: z.string() });
+export const ensureDirArgsSchema = z.object({ path: z.string() });
 
 export const proxyArgsSchema = z.object({
   srcPath: z.string(),
@@ -49,6 +50,8 @@ export const extractAudioArgsSchema = z.object({
   streamIndex: z.number().int().nonnegative().optional(),
 });
 export const probeAudioArgsSchema = z.object({ srcPath: z.string() });
+
+export const probeMediaArgsSchema = z.object({ srcPath: z.string() });
 
 /** Segmented export: per-segment resume validation and concat merge. */
 export const segmentedResumeEntrySchema = z.object({
@@ -312,3 +315,28 @@ export const audioStreamInfoSchema = z.object({
   language: z.string().optional(),
 });
 export type AudioStreamInfo = z.infer<typeof audioStreamInfoSchema>;
+
+export const videoStreamInfoSchema = z.object({
+  index: z.number().int().nonnegative(),
+  codec: z.string(),
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  fps: z.number().positive().optional(),
+  bitrateKbps: z.number().int().nonnegative().optional(),
+  pixelFormat: z.string().optional(),
+  durationSec: z.number().nonnegative().optional(),
+});
+
+export const mediaProbeResultSchema = z.object({
+  path: z.string(),
+  format: z.string().nullable(),
+  durationSec: z.number().nonnegative().nullable(),
+  sizeBytes: z.number().int().nonnegative().nullable(),
+  bitrateKbps: z.number().int().nonnegative().nullable(),
+  hasVideo: z.boolean(),
+  hasAudio: z.boolean(),
+  videoStreams: z.array(videoStreamInfoSchema),
+  audioStreams: z.array(audioStreamInfoSchema),
+  metadata: z.record(z.string()),
+});
+export type MediaProbeResult = z.infer<typeof mediaProbeResultSchema>;

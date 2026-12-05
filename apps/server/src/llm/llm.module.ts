@@ -102,7 +102,7 @@ export class AgentSessionsController {
  * whole pool on quota/permission failures.
  */
 function buildOpencodeConfig(resolved: ResolvedOpencodeAccounts): OpencodeClientConfig {
-  const { primary, fallback } = resolved;
+  const { primary, fallback, fallbacks } = resolved;
   return {
     baseUrl: primary.baseUrl,
     apiKey: primary.apiKey,
@@ -118,6 +118,13 @@ function buildOpencodeConfig(resolved: ResolvedOpencodeAccounts): OpencodeClient
           freeModels: fallback.freeModels,
         }
       : undefined,
+    fallbacks: fallbacks.map((account) => ({
+      baseUrl: account.baseUrl,
+      apiKey: account.apiKey,
+      model: account.model,
+      freeModel: account.freeModel,
+      freeModels: account.freeModels,
+    })),
   };
 }
 

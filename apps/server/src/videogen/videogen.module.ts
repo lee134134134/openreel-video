@@ -11,6 +11,7 @@ import { VideoEvalService } from "./video-eval.service";
 import { ComfyUiService } from "./comfyui/service";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
+import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { VideogenRegistry } from "../registry/registry.module";
 import { LlmModule } from "../llm/llm.module";
 import { ToolRegistry } from "../llm/tool-registry.service";
@@ -27,6 +28,7 @@ export class VideogenController {
     private readonly evaluator: VideoEvalService,
     private readonly storage: StorageService,
     private readonly scripts: ScriptService,
+    private readonly keyframeAnimation: KeyframeAnimationService,
   ) {}
 
   @Post("plans")
@@ -160,6 +162,70 @@ export class VideogenController {
       .map((adapter) => ({ id: adapter.id, label: adapter.label }));
   }
 
+  /**
+   * Animate existing keyframe image(s) into a 24fps video clip.
+   * Priority: ComfyUI I2V/FLF2V (local) -> configured VIDEO_* I2V -> local frame interpolation.
+   * Accepts absolute paths or /api/files/... URLs/paths returned by this server.
+   */
+  @Post("animate")
+  async animate(@Body() body: {
+    keyframes: string[];
+    prompt?: string;
+    negativePrompt?: string;
+    width?: number;
+    height?: number;
+    fps?: number;
+    durationSec?: number;
+    seed?: number;
+    motion?: string;
+    outputName?: string;
+  }): Promise<unknown> {
+    const keyframes = Array.isArray(body?.keyframes) ? body.keyframes.map((v) => this.resolveMediaPath(String(v ?? ""))) : [];
+    if (keyframes.length === 0) throw new NotFoundException("keyframes 不能为空");
+    const outDir = path.join(this.storage.uploadDir(), "animations");
+    this.storage.ensureDir(outDir);
+    const name = String(body?.outputName ?? `animate-${Date.now()}`).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `animate-${Date.now()}`;
+    const output = path.join(outDir, name.endsWith(".mp4") ? name : `${name}.mp4`);
+    const result = await this.keyframeAnimation.animate({
+      keyframes,
+      prompt: String(body?.prompt ?? "cinematic motion, natural movement, stable camera, high quality"),
+      negativePrompt: body?.negativePrompt ? String(body.negativePrompt) : undefined,
+      width: body?.width ? Number(body.width) : undefined,
+      height: body?.height ? Number(body.height) : undefined,
+      fps: body?.fps ? Number(body.fps) : undefined,
+      durationSec: body?.durationSec ? Number(body.durationSec) : undefined,
+      seed: body?.seed !== undefined ? Number(body.seed) : undefined,
+      motion: body?.motion ? String(body.motion) : undefined,
+      output,
+    });
+    const dataDir = path.dirname(this.storage.uploadDir());
+    const rel = path.relative(dataDir, result.output).replace(/\\/g, "/");
+    return {
+      ...result,
+      videoUrl: `/api/files/${rel.replace(/^\/+/, "")}`,
+    };
+  }
+
+  private resolveMediaPath(value: string): string {
+    const raw = String(value ?? "").trim();
+    if (!raw) return raw;
+    // /api/files/uploads/foo.png -> <dataDir>/uploads/foo.png
+    const filesPrefix = "/api/files/";
+    if (raw.startsWith(filesPrefix)) {
+      const dataDir = path.dirname(this.storage.uploadDir());
+      return path.join(dataDir, raw.slice(filesPrefix.length));
+    }
+    if (raw.startsWith("uploads/") || raw.startsWith("jobs/")) {
+      const dataDir = path.dirname(this.storage.uploadDir());
+      return path.join(dataDir, raw);
+    }
+    if (raw.startsWith("http://") || raw.startsWith("https://")) {
+      // remote URL not supported as local keyframe path; caller should download first.
+      throw new Error(`不支持直接使用远程 URL 作为关键帧，请先下载到本地: ${raw}`);
+    }
+    return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+  }
+
   /** Re-run the quality self-check on an existing finished job. */
   @Post("jobs/:id/eval")
   async reevaluate(@Param("id") id: string): Promise<unknown> {
@@ -226,8 +292,9 @@ function fmtSrt(sec: number): string {
     ComfyUiService,
     PromptDirectorService,
     ScriptService,
+    KeyframeAnimationService,
   ],
-  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService],
+  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService, KeyframeAnimationService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(

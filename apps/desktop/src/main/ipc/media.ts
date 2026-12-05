@@ -10,6 +10,7 @@ import {
   type TranscodeContainer,
 } from "../sidecar/media-job";
 import { probeAudioStreams as probe, type AudioStreamInfo } from "../sidecar/probe-streams";
+import { probeMedia as probeMediaFile, type MediaProbeResult } from "../sidecar/probe-media";
 
 function tmpPath(ext: string): string {
   return path.join(os.tmpdir(), `openreel-${randomUUID()}.${ext}`);
@@ -54,4 +55,10 @@ export async function probeAudioStreams(args: {
   srcPath: string;
 }): Promise<{ streams: AudioStreamInfo[] }> {
   return { streams: await probe(args.srcPath) };
+}
+
+export async function probeMedia(args: {
+  srcPath: string;
+}): Promise<MediaProbeResult> {
+  return probeMediaFile(args.srcPath);
 }

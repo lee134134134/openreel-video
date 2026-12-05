@@ -13,6 +13,7 @@ export const TTS_ADAPTER_PRIORITY: readonly { id: string; envKeys: string[] }[] 
   { id: "openai-tts", envKeys: ["OPENAI_API_KEY"] },
   { id: "azure-tts", envKeys: ["AZURE_SPEECH_KEY", "AZURE_SPEECH_REGION"] },
   { id: "cosyvoice-tts", envKeys: [] },
+  { id: "indextts2", envKeys: [] },
   { id: "edge-tts", envKeys: [] },
   { id: "macos-say", envKeys: [] },
 ];

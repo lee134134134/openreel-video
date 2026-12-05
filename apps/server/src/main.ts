@@ -1,7 +1,9 @@
 import "dotenv/config";
 import "reflect-metadata";
+import { initServerFileLogger } from "./common/file-logger";
 
 async function bootstrap(): Promise<void> {
+  const logFile = initServerFileLogger();
   const { NestFactory } = await import("@nestjs/core");
   const { ValidationPipe, Logger } = await import("@nestjs/common");
   const { AppModule } = await import("./app.module");
@@ -18,6 +20,7 @@ async function bootstrap(): Promise<void> {
   const port = Number(process.env.PORT ?? 4000);
   await app.listen(port);
   Logger.log(`OpenReel server listening on http://localhost:${port}/api`, "Bootstrap");
+  Logger.log(`Server log file: ${logFile}`, "Bootstrap");
 }
 
 void bootstrap();

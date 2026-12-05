@@ -87,10 +87,14 @@ export function buildCinematicStillVideoArgs(input: CinematicStillArgsInput): st
       y = `(ih-ih/zoom)*(1-on/${frames})`;
       break;
     case "static":
+      zoom = `1+0.03*on/${frames}`;
+      x = "(iw-iw/zoom)/2+6*sin(on/60)";
+      y = "(ih-ih/zoom)/2+4*cos(on/72)";
       break;
     default:
-      zoom = `1+0.07*on/${frames}`;
-      x = "(iw-iw/zoom)/2+8*sin(on/48)";
+      zoom = `1+0.12*on/${frames}`;
+      x = "(iw-iw/zoom)/2+18*sin(on/36)";
+      y = "(ih-ih/zoom)/2+10*cos(on/48)";
       break;
   }
 
@@ -255,6 +259,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
 
     let still = path.join(options.outDir, `scene-${index}-still.png`);
     let imageEngine = "cloud";
+    let imageWarnings: string[] | undefined;
     if (useComfy) {
       try {
         const generated = await this.comfy.generateImage({
@@ -268,6 +273,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         });
         still = generated.path;
         imageEngine = "comfyui";
+        imageWarnings = generated.warnings;
       } catch (error) {
         this.logger.warn(
           `ComfyUI 分镜图失败，改用备用图像服务: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
@@ -320,6 +326,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           engine: result.engine,
           still,
           imageEngine,
+          ...(imageWarnings?.length ? { imageWarnings } : {}),
           chainFrom: firstFrame !== still ? firstFrame : undefined,
         });
       } catch (error) {
@@ -346,7 +353,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           shotPath,
         );
         return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-          engine: "i2v", still, imageEngine,
+          engine: "i2v", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
         });
       } catch (error) {
         this.logger.warn(
@@ -355,9 +362,28 @@ export class CinematicAdapter implements LocalVideogenAdapter {
       }
     }
 
+    try {
+      await this.animateWithFrameSequence({
+        still,
+        output: shotPath,
+        options,
+        durationSec,
+        scene,
+        prompt,
+        negative,
+        seed,
+        useComfy,
+        imageConfig,
+      });
+      return this.clip(scene, shotPath, audio.audioPath, durationSec, {
+        engine: "frame-sequence", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
+      });
+    } catch (error) {
+      this.logger.warn(`连贯帧序列失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`);
+    }
     await this.animateStill(still, shotPath, options, durationSec, scene.motion);
     return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-      engine: "still-camera-move", still, imageEngine,
+      engine: "still-camera-move", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
     });
   }
 
@@ -378,6 +404,137 @@ export class CinematicAdapter implements LocalVideogenAdapter {
       placeholder: false,
       kind_meta: meta,
     };
+  }
+
+  private async animateWithFrameSequence(input: {
+    still: string;
+    output: string;
+    options: SceneGenerationOptions;
+    durationSec: number;
+    scene: VideogenScenePlan;
+    prompt: string;
+    negative: string;
+    seed?: number;
+    useComfy: boolean;
+    imageConfig: ReturnType<typeof readImageGenConfig>;
+  }): Promise<void> {
+    const { still, output, options, durationSec, scene, prompt, negative, seed, useComfy } = input;
+    const fps = Math.min(24, options.fps > 0 ? options.fps : 24);
+    // One keyframe per second (minimum 4), then interpolate to 24fps coherent output.
+    const keyframeCount = Math.max(4, Math.round(durationSec) + 1);
+    const dir = path.join(path.dirname(output), `frames-${scene.index}`);
+    fs.mkdirSync(dir, { recursive: true });
+    const keyframes: string[] = [still];
+
+    for (let i = 1; i < keyframeCount; i++) {
+      const p = i / (keyframeCount - 1);
+      const framePath = path.join(dir, `kf-${String(i).padStart(2, "0")}.png`);
+      let generated = false;
+
+      // Prefer real AI image generation (ComfyUI with reference) for true coherence.
+      if (useComfy) {
+        const motionHint = p < 0.34 ? "opening motion, subtle change from first frame" : p < 0.67 ? "mid action, natural continuation of movement" : "closing moment, completing the action";
+        const framePrompt = `${prompt}\nCoherent cinematic sequence frame ${i + 1}/${keyframeCount}. ${motionHint}. Keep same subject, same environment, same lighting, same camera perspective, continuous motion from previous frame.`;
+        try {
+          const out = await this.comfy.generateImage({
+            prompt: framePrompt,
+            negativePrompt: negative,
+            width: options.width,
+            height: options.height,
+            seed: typeof seed === "number" ? seed + i : undefined,
+            output: framePath,
+            referenceImages: [still, keyframes[keyframes.length - 1]].filter(Boolean),
+          });
+          keyframes.push(out.path);
+          generated = true;
+        } catch (error) {
+          this.logger.warn(`关键帧 ${i + 1}/${keyframeCount} AI生成失败，改用本地连贯派生: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
+        }
+      }
+
+      // Local coherent derivation from keyframe: each frame is a real image derived
+      // from the keyframe with progressive motion (pan/zoom/drift), so 24fps output
+      // is continuous rather than a frozen still.
+      if (!generated) {
+        const w = Math.max(2, Math.round(options.width / 2) * 2);
+        const h = Math.max(2, Math.round(options.height / 2) * 2);
+        const zoom = 1 + 0.12 * p;
+        const dx = (p - 0.5) * 36;
+        const dy = Math.sin(p * Math.PI) * 18;
+        const vf = [
+          `scale=${Math.round(w * 1.2)}:${Math.round(h * 1.2)}:force_original_aspect_ratio=increase`,
+          `crop=${Math.round(w * 1.2)}:${Math.round(h * 1.2)}`,
+          `scale=iw*${zoom.toFixed(4)}:ih*${zoom.toFixed(4)}`,
+          `crop=${w}:${h}:(iw-ow)/2+${dx.toFixed(2)}:(ih-oh)/2+${dy.toFixed(2)}`,
+          `eq=brightness=${(-0.01 * p).toFixed(4)}:saturation=${(1 - 0.03 * p).toFixed(4)}`,
+          "format=rgb24",
+        ].join(",");
+        const r = await run([
+          "-y", "-i", still, "-vf", vf, "-frames:v", "1", framePath,
+        ], { command: this.settings.settings.ffmpegPath, timeoutSec: 60 });
+        if (r.code === 0 && fs.existsSync(framePath)) {
+          keyframes.push(framePath);
+        }
+      }
+    }
+
+    if (keyframes.length < 2) {
+      // Last resort: derive at least one frame so we can interpolate.
+      const end = path.join(dir, "kf-end.png");
+      const w = Math.max(2, Math.round(options.width / 2) * 2);
+      const h = Math.max(2, Math.round(options.height / 2) * 2);
+      await run(["-y", "-i", still, "-vf", `scale=${w}:${h},zoompan=z='1.08':x='(iw-iw/zoom)/2+12':y='(ih-ih/zoom)/2+8':d=1:s=${w}x${h},frames=1,format=rgb24`, end], { command: this.settings.settings.ffmpegPath, timeoutSec: 60 }).catch(() => undefined);
+      if (fs.existsSync(end)) keyframes.push(end);
+    }
+    if (keyframes.length < 2) throw new Error("insufficient keyframes for sequence");
+
+    // Smooth 24fps output by motion-interpolating between derived keyframes.
+    const segDur = durationSec / keyframes.length;
+    const concatList = path.join(dir, "frames.txt");
+    const concatBody = keyframes
+      .map((f, idx) => `file '${f.replace(/'/g, "'\\''")}'\nduration ${idx === keyframes.length - 1 ? Math.max(0.04, segDur) : segDur}`)
+      .join("\n") + `\nfile '${keyframes[keyframes.length - 1].replace(/'/g, "'\\''")}'\n`;
+    fs.writeFileSync(concatList, concatBody, "utf-8");
+
+    const filter = [
+      `fps=${fps}`,
+      `scale=${options.width}:${options.height}:flags=lanczos`,
+      `minterpolate=fps=${fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1`,
+      "format=yuv420p",
+    ].join(",");
+
+    const args = [
+      "-y",
+      "-f", "concat",
+      "-safe", "0",
+      "-i", concatList,
+      "-vf", filter,
+      "-t", String(durationSec),
+      "-c:v", "libx264",
+      "-preset", "medium",
+      "-crf", "20",
+      "-movflags", "+faststart",
+      output,
+    ];
+
+    const result = await run(args, {
+      command: this.settings.settings.ffmpegPath,
+      timeoutSec: Math.max(300, Math.round(durationSec * 60)),
+    });
+
+    if (result.code !== 0 || !fs.existsSync(output) || fs.statSync(output).size === 0) {
+      const simple = [
+        "-y", "-f", "concat", "-safe", "0", "-i", concatList,
+        "-vf", `fps=${fps},scale=${options.width}:${options.height}:flags=lanczos,format=yuv420p`,
+        "-t", String(durationSec), "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-movflags", "+faststart", output,
+      ];
+      const r2 = await run(simple, { command: this.settings.settings.ffmpegPath, timeoutSec: Math.max(180, Math.round(durationSec * 30)) });
+      if (r2.code !== 0 || !fs.existsSync(output) || fs.statSync(output).size === 0) {
+        throw new Error(`连贯帧序列渲染失败 (code ${r2.code}): ${r2.stderr.slice(-800)}`);
+      }
+    }
+
+    try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 
   private async animateStill(

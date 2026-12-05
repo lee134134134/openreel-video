@@ -68,7 +68,7 @@ export const AudioResult: React.FC<AudioResultProps> = ({
           className="flex-1"
         />
         <IconButton
-          label="添加到时间轴"
+          label="回填到配音轨"
           icon={<Plus size={12} aria-hidden />}
           variant="secondary"
           size="sm"

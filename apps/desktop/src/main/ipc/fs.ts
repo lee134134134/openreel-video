@@ -87,3 +87,7 @@ export async function tempFilePath(args: { ext: string }): Promise<string> {
   const safeExt = args.ext.replace(/[^a-zA-Z0-9]/g, "") || "bin";
   return path.join(os.tmpdir(), `openreel-mat-${randomUUID()}.${safeExt}`);
 }
+
+export async function ensureDir(args: { path: string }): Promise<void> {
+  await fs.mkdir(args.path, { recursive: true });
+}

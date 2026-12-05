@@ -35,6 +35,7 @@ import { attachUnsavedGuard, markQuitting } from "./lifecycle";
 import { initAutoUpdater } from "./updater";
 import { initCrashReporter, reportError } from "./crash-reporter";
 import { migrateGpuCacheOnUpgrade } from "./gpu-cache-migration";
+import { logger } from "./logger";
 import {
   startMcpServer,
   stopMcpServer,
@@ -51,12 +52,14 @@ import {
   writeTextFile,
   revealInFolder,
   tempFilePath,
+  ensureDir,
 } from "./ipc/fs";
 import {
   generateProxy,
   transcode,
   extractAudioWav,
   probeAudioStreams,
+  probeMedia,
 } from "./ipc/media";
 import { fetchUrl } from "./ipc/fetch-url";
 import { probeRiggingBackend, rigHumanoidModel } from "./sidecar/rigging-backend";
@@ -66,10 +69,12 @@ import {
   openDialogArgsSchema,
   readFileArgsSchema,
   writeFileArgsSchema,
+  ensureDirArgsSchema,
   proxyArgsSchema,
   transcodeArgsSchema,
   extractAudioArgsSchema,
   probeAudioArgsSchema,
+  probeMediaArgsSchema,
   fetchUrlArgsSchema,
   auroraPreviewSessionCancelArgsSchema,
   auroraPreviewSessionStartArgsSchema,
@@ -145,8 +150,28 @@ function createWindow(): void {
 
 app.whenReady().then(() => {
   if (!hasSingleInstanceLock) return;
+  logger.info("main", "OpenReel desktop starting", {
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+  });
   handleAppScheme(rendererRoot());
   handle(CHANNELS.probeHardware, z.undefined(), () => collectHardwareInfo());
+  handle(CHANNELS.appGetPaths, z.undefined(), () => {
+    const base = path.join(app.getPath("userData"), "cache");
+    return {
+      userData: app.getPath("userData"),
+      cache: base,
+      mediaCache: path.join(base, "media"),
+      proxyCache: path.join(base, "proxy"),
+      waveformCache: path.join(base, "waveform"),
+      thumbnailCache: path.join(base, "thumbnail"),
+      subtitleCache: path.join(base, "subtitle"),
+      ttsCache: path.join(base, "tts"),
+      logs: path.join(app.getPath("userData"), "logs"),
+      logFile: logger.getLogFilePath(),
+    };
+  });
   handle(CHANNELS.fsShowSaveDialog, saveDialogArgsSchema, showSaveDialog);
   handle(CHANNELS.fsShowOpenDialog, openDialogArgsSchema, showOpenDialog);
   handle(CHANNELS.fsReadFile, readFileArgsSchema, readTextFile);
@@ -170,10 +195,12 @@ app.whenReady().then(() => {
   handle(CHANNELS.fsRevealInFolder, readFileArgsSchema, revealInFolder);
   handle(CHANNELS.fsReadFileBytes, readFileArgsSchema, readFileBytes);
   handle(CHANNELS.fsTempFilePath, z.object({ ext: z.string() }), tempFilePath);
+  handle(CHANNELS.fsEnsureDir, ensureDirArgsSchema, ensureDir);
   handle(CHANNELS.mediaGenerateProxy, proxyArgsSchema, generateProxy);
   handle(CHANNELS.mediaTranscode, transcodeArgsSchema, transcode);
   handle(CHANNELS.mediaExtractAudioWav, extractAudioArgsSchema, extractAudioWav);
   handle(CHANNELS.mediaProbeAudioStreams, probeAudioArgsSchema, probeAudioStreams);
+  handle(CHANNELS.mediaProbe, probeMediaArgsSchema, probeMedia);
   handle(CHANNELS.mediaFetchUrl, fetchUrlArgsSchema, fetchUrl);
   handle(CHANNELS.auroraRenderPreview, auroraRenderPreviewArgsSchema, async (args) =>
     auroraRenderPreviewResultSchema.parse(

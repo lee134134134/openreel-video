@@ -121,3 +121,12 @@ xcuserdata/
 
 # CosyVoice service logs
 /services/cosyvoice/*.log
+
+# IndexTTS2 local service (venv, models, availability marker)
+/services/indextts2/.venv/
+/services/indextts2/checkpoints/
+/services/indextts2/*.pt
+/services/indextts2/*.pth
+/services/indextts2/*.wav
+/services/indextts2/.ready
+/services/indextts2/__pycache__/

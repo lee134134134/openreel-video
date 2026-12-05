@@ -10,6 +10,7 @@ import { TtsModule } from "./tts/tts.module";
 import { RenderModule } from "./render/render.module";
 import { PublishModule } from "./publish/publish.module";
 import { PluginsModule } from "./plugins/plugins.module";
+import { OrchestrationModule } from "./orchestration/orchestration.module";
 import { HealthController } from "./health/health.controller";
 import { TasksController } from "./tasks/tasks.controller";
 
@@ -28,6 +29,7 @@ import { TasksController } from "./tasks/tasks.controller";
     RenderModule,
     PublishModule,
     PluginsModule,
+    OrchestrationModule,
   ],
   controllers: [HealthController, TasksController],
 })

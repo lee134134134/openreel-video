@@ -1,5 +1,5 @@
 {
-  "name": "openreel",
+  "name": "openVideo",
   "version": "0.1.2",
   "private": true,
   "description": "Professional video, audio, and photo editing in your browser",
@@ -36,16 +36,16 @@
     "color-grading",
     "export"
   ],
-  "author": "Augustus Otu and Contributors",
+  "author": "Tiny",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Augani/openreel-video.git"
+    "url": ""
   },
   "bugs": {
-    "url": "https://github.com/Augani/openreel-video/issues"
+    "url": ""
   },
-  "homepage": "https://openreel.video",
+  "homepage": "",
   "engines": {
     "node": ">=18.0.0",
     "pnpm": ">=8.0.0"

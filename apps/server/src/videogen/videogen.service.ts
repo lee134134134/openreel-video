@@ -238,6 +238,14 @@ export class VideogenService {
           const outputPath = path.join(this.storage.jobsDir(), filename);
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
           const warnings: string[] = [...(preparation?.warnings ?? [])];
+          for (const clip of clips) {
+            const imageWarnings = clip.kind_meta?.imageWarnings;
+            if (Array.isArray(imageWarnings)) {
+              for (const item of imageWarnings) {
+                if (typeof item === "string" && item && !warnings.includes(item)) warnings.push(item);
+              }
+            }
+          }
           if (clips.some((clip) => clip.placeholder)) {
             warnings.push("部分场景未使用电影级画面（电影引擎未配置图像模型或生成失败）");
           }
