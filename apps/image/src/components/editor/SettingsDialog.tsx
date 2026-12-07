@@ -40,8 +40,8 @@ export function SettingsDialog({ isOpen, onClose }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className="relative bg-background border border-border rounded-xl shadow-2xl w-full max-w-lg overflow-hidden">
+      <div className="absolute inset-0 bg-black/35 backdrop-blur-md" onClick={onClose} />
+      <div className="lg-dialog relative w-full max-w-lg overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-border">
           <div className="flex items-center gap-3">
             <Settings size={20} className="text-primary" />
@@ -49,7 +49,7 @@ export function SettingsDialog({ isOpen, onClose }: Props) {
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-lg hover:bg-accent text-muted-foreground hover:text-foreground transition-colors"
+            className="lg-btn lg-btn--ghost lg-btn--icon-sm"
           >
             <X size={18} />
           </button>

@@ -53,11 +53,11 @@ export function PagesBar() {
   };
 
   return (
-    <div className="bg-card border-t border-border">
+    <div className="lg-glass border-t">
       <div className="flex items-center justify-between px-3 py-1.5">
         <button
           onClick={() => setIsExpanded(!isExpanded)}
-          className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+          className="lg-btn lg-btn--ghost lg-btn--xs"
         >
           {isExpanded ? <ChevronDown size={14} /> : <ChevronUp size={14} />}
           <span>Pages</span>
@@ -68,7 +68,7 @@ export function PagesBar() {
 
         <button
           onClick={handleAddPage}
-          className="flex items-center gap-1 px-2 py-1 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-accent rounded transition-colors"
+          className="lg-btn lg-btn--ghost lg-btn--xs"
         >
           <Plus size={14} />
           <span>Add Page</span>
@@ -124,7 +124,7 @@ export function PagesBar() {
                       <DropdownMenuTrigger asChild>
                         <button
                           onClick={(e) => e.stopPropagation()}
-                          className="w-5 h-5 flex items-center justify-center bg-background border border-border rounded shadow-sm hover:bg-accent transition-colors"
+                          className="lg-btn lg-btn--secondary lg-btn--icon-xs"
                         >
                           <MoreHorizontal size={12} />
                         </button>

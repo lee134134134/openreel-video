@@ -149,7 +149,6 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
   const { track } = useAnalytics();
 
   const [viewMode, setViewMode] = useState<ViewMode>(initialTab ?? "home");
-  const [hoveredFormat, setHoveredFormat] = useState<string | null>(null);
 
   useEditorPreload(true);
 
@@ -250,11 +249,11 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
   }
 
   return (
-    <div className="fixed inset-0 z-50 bg-background overflow-hidden">
-      <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(0,113,227,0.04),transparent_60%)]" />
+    <div className="lg-ambient fixed inset-0 z-50 overflow-y-auto bg-background">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(0,113,227,0.04),transparent_60%)]" />
 
-      <div className="relative h-full flex flex-col items-center justify-center px-6">
-        <div className="w-full max-w-3xl">
+      <div className="relative flex min-h-full flex-col items-center px-6 py-10">
+        <div className="my-auto w-full max-w-3xl">
           <div className="flex flex-col items-center text-center mb-12">
             <div className="flex items-center gap-3 mb-6">
               <div className="w-12 h-12 text-primary">
@@ -276,92 +275,90 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
             </Text>
           </div>
 
-          <div className="grid grid-cols-3 gap-4 mb-10">
+          <div className="mb-6 grid grid-cols-1 gap-4 sm:mb-8 sm:grid-cols-3">
             {FORMAT_OPTIONS.map((option) => {
               const Icon = option.icon;
-              const isHovered = hoveredFormat === option.id;
 
               return (
                 <ClickableCard
                   key={option.id}
                   label={`新建${option.label}项目`}
                   onClick={() => handleCreateProject(option)}
-                  onMouseEnter={() => setHoveredFormat(option.id)}
-                  onMouseLeave={() => setHoveredFormat(null)}
                   padding={6}
                   variant="muted"
-                  className={`
-                    group relative flex flex-col items-center p-6 rounded-2xl
-                    bg-background-secondary border border-border
-                    hover:border-primary/40 hover:bg-background-tertiary
+                  className="
+                    group relative flex flex-col items-center rounded-2xl
+                    border border-border bg-background-secondary p-6
                     transition-all duration-200
-                    ${isHovered ? "scale-[1.02]" : ""}
-                  `}
+                    hover:-translate-y-0.5 hover:border-primary/40 hover:bg-background-tertiary hover:shadow-sm
+                    active:translate-y-0 active:scale-[0.99] active:border-primary active:bg-selected
+                  "
                 >
                   <div className="relative z-10 flex flex-col items-center">
-                    <div
-                      className={`
-                      w-16 h-16 mb-4 rounded-xl flex items-center justify-center
-                      bg-background-tertiary group-hover:bg-primary/10
-                      transition-colors duration-200
-                    `}
-                    >
+                    <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-background-tertiary transition-colors duration-200 group-hover:bg-primary/10 group-active:bg-primary">
                       <Icon
                         size={28}
-                        className="text-text-muted group-hover:text-primary transition-colors"
+                        className="text-text-muted transition-colors group-hover:text-primary group-active:text-white"
                       />
                     </div>
 
-                    <Text type="body" color="primary" weight="semibold" className="text-lg text-text-primary mb-1">
+                    <Text
+                      type="body"
+                      color="primary"
+                      weight="semibold"
+                      className="mb-1 text-lg text-text-primary transition-colors group-hover:text-primary group-active:text-primary"
+                    >
                       {option.label}
                     </Text>
-                    <Text type="supporting" color="secondary" className="text-sm text-text-muted mb-3">
+                    <Text type="supporting" color="secondary" className="mb-3 text-sm text-text-muted">
                       {option.description}
                     </Text>
-                    <span className="text-xs font-mono text-text-muted/70 bg-background-tertiary px-2 py-1 rounded">
+                    <span className="rounded border border-border bg-background px-2 py-1 text-xs font-mono text-text-muted/70">
                       {option.dimensions}
                     </span>
-                  </div>
 
-                  <div
-                    className={`
-                    absolute bottom-4 left-1/2 -translate-x-1/2
-                    flex items-center gap-1 text-sm font-medium text-primary
-                    opacity-0 group-hover:opacity-100 translate-y-2 group-hover:translate-y-0
-                    transition-all duration-200
-                  `}
-                  >
-                    开始创作
-                    <ArrowRight size={14} />
+                    <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary">
+                      开始创作
+                      <ArrowRight
+                        size={14}
+                        className="transition-transform duration-200 group-hover:translate-x-1 group-active:translate-x-1.5"
+                      />
+                    </span>
                   </div>
                 </ClickableCard>
               );
             })}
           </div>
 
-          <div className="flex items-center justify-center gap-3">
+          <div className="mx-auto grid w-full max-w-2xl grid-cols-1 gap-3 sm:grid-cols-3">
             <Button
               label="浏览模板"
               variant="secondary"
+              size="lg"
               icon={<Layers size={16} aria-hidden />}
               onClick={() => setViewMode("templates")}
+              className="w-full"
             />
             <Button
               label="最近项目"
               variant="secondary"
+              size="lg"
               icon={<Clock size={16} aria-hidden />}
               onClick={() => setViewMode("recent")}
+              className="w-full"
             />
             <Button
               label="打开编辑器"
-              variant="secondary"
+              variant="primary"
+              size="lg"
               icon={<FolderOpen size={16} aria-hidden />}
               onClick={() => navigate("editor")}
+              className="w-full"
             />
           </div>
         </div>
 
-        <div className="absolute bottom-6 left-1/2 -translate-x-1/2 flex items-center gap-4">
+        <div className="mt-10 flex items-center gap-4 pb-2">
           <div className="flex items-center gap-2">
             <ToolcraftSwitchControl
               label="启动时不再显示"

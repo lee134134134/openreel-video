@@ -4,7 +4,7 @@ import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-
 import type { RenderJobRow } from "./render.service";
 import { buildAssembleArgs, buildTranscodeArgs, collectSubtitleSpans, type AssembleSegment } from "./args";
 import { buildSubtitleAss, detectSubtitleSupport } from "./subtitles";
-import { defaultDrawtextFont, hasAudioStreamUse, probeVideoDurationUse, run } from "./ffmpeg.utils";
+import { defaultDrawtextFont, hasAudioStreamUse, hasVideoStreamUse, probeVideoDurationUse, run } from "./ffmpeg.utils";
 
 export interface RenderExecutionOptions {
   jobsDir: string;
@@ -21,6 +21,10 @@ export interface RenderExecutionResult {
 
 export function generateOutputPath(jobsDir: string, id: string, format: string): string {
   return path.join(jobsDir, `${id}.${format === "webm" ? "webm" : "mp4"}`);
+}
+
+function isImagePath(filePath: string): boolean {
+  return /\.(png|jpe?g|webp|gif)$/i.test(filePath);
 }
 
 function numberValue(value: unknown): number | undefined {
@@ -75,6 +79,7 @@ async function normalizeSegments(raw: unknown, ffprobePath: string): Promise<Ass
         ? item.frames.map((frame) => String(frame ?? "")).filter(Boolean)
         : undefined,
       loop: item.loop === true,
+      still: item.still ? String(item.still) : undefined,
     };
     if (!segment.durationSec && segment.endSec === undefined) {
       if (/\.(png|jpe?g|webp|gif)$/i.test(filePath)) segment.durationSec = 5;
@@ -120,6 +125,29 @@ export async function executeRenderJob(
       if (!fs.existsSync(segment.audioPath) || !(await hasAudioStreamUse(options.ffprobePath, segment.audioPath))) {
         segment.audioPath = undefined;
       }
+    }
+    // A generated clip can be a streamless MP4 (ffmpeg may exit 0 after a failed
+    // keyframe concat). Reject it early with a readable message, or fall back to
+    // its poster/keyframe stills so one bad clip does not fail the whole film.
+    for (let index = 0; index < segments.length; index += 1) {
+      const segment = segments[index];
+      const mediaPath = segment.path ?? segment.fileRef;
+      if (!mediaPath || !fs.existsSync(mediaPath)) {
+        throw new Error(`片段 ${index + 1} 媒体文件不存在: ${mediaPath || "(空路径)"}`);
+      }
+      if (isImagePath(mediaPath) || await hasVideoStreamUse(options.ffprobePath, mediaPath)) continue;
+      const fallback = [segment.frames?.[0], segment.still].find(
+        (candidate): candidate is string =>
+          typeof candidate === "string" && fs.existsSync(candidate) && isImagePath(candidate),
+      );
+      if (!fallback) {
+        throw new Error(`片段 ${index + 1} 的视频没有可解码画面（文件可能是空壳）: ${mediaPath}`);
+      }
+      segment.path = fallback;
+      segment.fileRef = undefined;
+      segment.frames = (segment.frames ?? []).filter((frame) => fs.existsSync(frame) && isImagePath(frame));
+      segment.startSec = 0;
+      segment.loop = false;
     }
     const rawAudioTracks = (payload.audioTracks ?? []) as AssemblyAudioTrack[];
     const audioTracks: AssemblyAudioTrack[] = [];

@@ -26,7 +26,7 @@ describe("EditorBootstrapGate", () => {
         <Sentinel />
       </EditorBootstrapGate>,
     );
-    expect(screen.getByText("Loading editor…")).toBeTruthy();
+    expect(screen.getByText("正在加载编辑器…")).toBeTruthy();
     expect(container.querySelector("svg")).toBeTruthy();
     expect(screen.queryByTestId("editor-child")).toBeNull();
   });
@@ -39,7 +39,7 @@ describe("EditorBootstrapGate", () => {
       </EditorBootstrapGate>,
     );
     expect(screen.getByTestId("editor-child")).toBeTruthy();
-    expect(screen.queryByText("Loading editor…")).toBeNull();
+    expect(screen.queryByText("正在加载编辑器…")).toBeNull();
   });
 
   it("shows the error message when bootstrap fails", () => {

@@ -1,6 +1,6 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type { GenerateVideogenPlanArgs, VideogenAspectRatio, VideogenCharacter, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
-import { AZURE_TTS_PLAN_STYLES } from "../tts/azure-tts.adapter";
+const ALLOWED_EMOTIONS = ["neutral", "calm", "gentle", "serious", "friendly"] as const;
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveSkillPrompt } from "../llm/skills";
 import { PromptDirectorService } from "./prompt-director.service";
@@ -24,12 +24,12 @@ const clamp = (value: number, min: number, max: number): number => Math.max(min,
  * photoreal live-action film. Every scene must be a real, filmable shot with
  * motivated lighting and camera movement — never a presentation slide.
  */
-const CINEMATIC_VISUAL_REQUIREMENTS = `【画面硬要求 · 电影级写实】
+const CINEMATIC_VISUAL_REQUIREMENTS = `【画面硬要求 · 电影级写实 / 24fps 连贯动态】
 这是一部真人实拍质感的电影短片，不是演示文稿、不是 PPT、不是卡通或插画：
 - visualPrompt 必须是"摄影机拍到的真实场景"：写清地点、时间、天气、人物、服装、动作、道具、光源方向、景别与镜头焦段；所有细节必须符合物理真实。
 - 画面风格固定为电影摄影：自然光或动机明确的实用光，浅景深，真实皮肤纹理与毛孔，35mm 胶片颗粒，轻微光晕，冷暗部与温暖高光的电影调色；构图按成片画幅使用电影宽银幕语言，主体不要贴边。
 - 每个镜头都必须有摄影机运动：motion 从 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 中选择，motionDescription 用一句电影语言写清运镜（例如"镜头缓慢推近人物面部，呼吸感轻微手持"）。
-- requiresVideo 按镜头需要填写：有人物表演、行走、车辆、水流、风吹衣物等真实运动时为 true；只有静物或空镜时为 false。
+- requiresVideo 必须为 true；禁止静止图片式画面。输出按 24fps 设计，通过关键帧生成连贯帧序列，让动作与运镜连贯不呆板。
 - 禁止：文字、字幕、标题、logo、水印、图表、几何图示、卡片、UI、边框、浅色留白版式；禁止卡通、动漫、插画、3D 渲染、CGI 感、游戏画面、海报、信息图、PPT 模板。
 - 禁止把内容写成"要点列表"；信息只能由画面、人物动作与旁白承载。`;
 
@@ -42,26 +42,15 @@ const CINEMATIC_SYSTEM_REQUIREMENTS = `【电影连续性 · 同一部片子的�
 - 每个场景的 beats 写 2 到 4 条"镜头内的画面动作"，按时间顺序，不是信息出现顺序，也不是转场效果。
 - 全片保持同一套调色、同一批人物与场景；除非旁白明确要求，不出现文字、字幕、界面或演示元素。`;
 
-/** Spoken-style requirements prepended to every plan prompt. The delivery is
- * clear and composed, like a product share/demo narration: short sentences,
- * information first, restrained emotion. */
-const NARRATION_STYLE_GUIDE = `旁白 narration 是电影短片的解说声，语气必须清晰、从容、克制，像纪录片旁白，不要浮夸、不要咋呼：
-- 短句为主，每句一般不超过 20 个字，用标点制造自然停顿和呼吸感；
-- 以陈述信息为主，情绪克制；开头用一句有信息量的陈述引入，不喊口号；
-- 禁止网感口头禅和网络流行语（如「你知道吗」「更妙的是」「绝绝子」），不要刻意煽情；
-- 禁止书面语堆砌、排比长句、生硬总结句、镜头术语、Markdown、引号和括号注释；
-- 每句以中文标点（。！？，）结尾；subtitle 是同步字幕，与 narration 保持同一口吻、可稍精简；
-- ttsVoiceId 只能省略或从以下列表选择（根据产品调性挑最贴合的一个）：
-  zh-CN-XiaoxiaoNeural（女·温暖）、zh-CN-XiaoyiNeural（女·活泼）、zh-CN-YunxiNeural（男·阳光）、
-  zh-CN-YunjianNeural（男·激情）、zh-CN-YunxiaNeural（男·可爱）、zh-CN-YunyangNeural（男·专业播报）、
-  zh-CN-liaoning-XiaobeiNeural（女·东北幽默）、zh-CN-shaanxi-XiaoniNeural（女·陕西方言）。
-- 每个 scene 按旁白情绪指定 emotion（Azure 情绪风格），只能从以下选择：
-  cheerful 欢快、friendly 友好、gentle 温柔、calm 平静、serious 严肃、
-  sad 难过、angry 愤怒、fearful 紧张、lyrical 抒情、affectionate 深情、empathetic 共情、
-  documentary-narration 纪录片旁白、newscast 新闻播报、whispering 耳语。
-- 默认使用 calm（平静）或 documentary-narration（沉稳旁白）；产品、分享、说明类内容优先
-  documentary-narration / serious；只有主题确实轻快时才用 cheerful / friendly；
-  不要用 whispering、angry、fearful 等极端情绪。
+/** Spoken-style requirements: colloquial, relaxed, natural, everyday conversation feel, plain (not exaggerated). */
+const NARRATION_STYLE_GUIDE = `旁白 narration 要口语化、松弛自然、带轻微日常对话感，语气平实不夸张（像跟朋友聊天一样讲清楚）：
+- 短句为主，每句尽量不超过 18 个字；长句必须拆短，用逗号/句号制造自然停顿和呼吸感；
+- 用日常说法，不用书面腔、官话、套话；可以有轻微口语连接词，但不要油腻网络梗；
+- 情绪强度控制在 0.5–0.6（克制、平实）；不要喊口号、不要煽情、不要夸张表演；
+- 禁止“你知道吗/更妙的是/绝绝子”等网感口头禅；禁止排比长句、生硬总结、镜头术语、Markdown、引号和括号注释；
+- 每句以中文标点（。！？，）结尾；subtitle 与 narration 同步、可稍精简；
+- ttsVoiceId 默认留空（系统使用 indexTTS2 本地配音）；如需指定仅可用 "default"；
+- emotion 统一使用 neutral/calm（平实自然）；styleDegree 固定 0.5–0.6。
 `;
 
 export { extractPlanJson } from "./plan-json";
@@ -212,9 +201,9 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
       motionDescription: item.motionDescription ? String(item.motionDescription).trim() : undefined,
       beats: beats.length > 1 ? beats : undefined,
       requiresVideo: item.requiresVideo === true,
-      emotion: (AZURE_TTS_PLAN_STYLES as readonly string[]).includes(emotionRaw)
+      emotion: (ALLOWED_EMOTIONS as readonly string[]).includes(emotionRaw)
         ? emotionRaw
-        : undefined,
+        : "neutral",
       characters: sceneCharacters.length ? sceneCharacters : undefined,
       promptPack,
     });
@@ -283,9 +272,28 @@ const FALLBACK_SHOTS = [
   },
 ] as const;
 
+function cleanSubject(brief: string): string {
+  return brief
+    .replace(/^(请|帮我|麻烦|我要|我想|想要|需要)?\s*(生成|制作|做|拍|创作|产出)?\s*(一个|一段|条)?\s*/i, "")
+    .replace(/\b\d+\s*(秒|s|sec|seconds?)\b/gi, "")
+    .replace(/(的视频|短视频|视频|片子|镜头|画面)$/g, "")
+    .replace(/[。！？!?\s]+$/g, "")
+    .trim() || brief.replace(/[。！？!?\s]+$/g, "").trim();
+}
+
+function isVisualInstruction(brief: string): boolean {
+  const b = brief.trim();
+  if (b.length > 120) return false;
+  // Explicit generation instruction, or a short "<subject>视频/片子" request with duration.
+  return /(生成|制作|做一个|做一段|拍一个|拍一段|来一个|来一段|帮我做|帮我拍|帮我生成)/.test(b)
+    || (/\d+\s*(秒|s|sec|seconds?)\b/i.test(b) && /(视频|短片|片子|镜头|画面)/.test(b));
+}
+
 export function fallbackPlan(request: ProposePlanInput): VideogenPlan {
   const brief = request.brief.trim() || "未命名短视频";
   const clean = brief.replace(/[。！？!?\s]+$/g, "");
+  const instruction = isVisualInstruction(clean);
+  const subject = instruction ? cleanSubject(clean) : clean;
   const sentences = brief
     .split(/[。！？!?\n]+/)
     .map((sentence) => sentence.trim())
@@ -308,31 +316,44 @@ export function fallbackPlan(request: ProposePlanInput): VideogenPlan {
   const durationSec = clamp(totalSec / count, 2, 60);
   const scenes: VideogenScenePlan[] = Array.from({ length: count }, (_, index) => {
     const shot = FALLBACK_SHOTS[index % FALLBACK_SHOTS.length];
-    const narration = sentences[index % Math.max(1, sentences.length)] || clean;
+    const sourceSentence = sentences[index % Math.max(1, sentences.length)] || clean;
+    // For a short visual instruction ("生成一个5s橘猫生气的视频"), don't read the
+    // instruction aloud as narration; use a short subject caption so TTS sounds natural.
+    const narration = instruction ? (count === 1 ? subject : (sentences[index] || subject)) : sourceSentence;
+    const visualCore = instruction
+      ? `电影级实拍特写/中景：${subject}。主体清晰可见，占据画面主体，动作自然真实。`
+      : `电影级实拍画面：${subject}。${shot.frame}，真实地点与自然光，35mm 镜头，浅景深，人物/主体细节真实，轻微胶片颗粒，冷暗部与温暖高光的电影调色，无任何文字或图示。`;
+    const motionDescription = instruction
+      ? "镜头缓慢推近主体，轻微手持呼吸感，跟随主体动作，保持主体始终在画面中央。"
+      : shot.motionDescription;
     return {
       index,
       narration,
       subtitle: narration,
       durationSec,
-      visualPrompt: `电影级实拍画面：${clean}。${shot.frame}，真实地点与自然光，35mm 镜头，浅景深，人物皮肤纹理真实，轻微胶片颗粒，冷暗部与温暖高光的电影调色，无任何文字或图示。`,
-      motion: shot.motion,
-      motionDescription: shot.motionDescription,
-      beats: [...shot.beats],
+      visualPrompt: visualCore,
+      motion: instruction ? "dynamic" : shot.motion,
+      motionDescription,
+      beats: instruction
+        ? [`主体${subject}的关键动作清晰发生。`, "镜头稳定跟随，细节与情绪自然呈现。"]
+        : [...shot.beats],
       requiresVideo: true,
     };
   });
   return {
     options: {
-      title: clean.slice(0, 120),
+      title: (instruction ? subject : clean).slice(0, 120),
       aspectRatio: request.aspectRatio ?? "16:9",
       fps: 24,
       resolution: 1080,
       language: request.language ?? "zh-CN",
-      ttsVoiceId: "mock",
+      // Leave ttsVoiceId unset so runtime selects the best configured voice (or mock as last resort)
+      // instead of forcing mock in every offline fallback plan.
+      ttsVoiceId: undefined,
       accentColorHex: "#0071E3",
     },
     scenes,
-    continuityBible: `同一部写实电影：自然光源与动机光，35mm 镜头浅景深，真实皮肤与道具质感，低饱和电影调色，冷暗部与温暖高光，轻微 35mm 胶片颗粒；全片人物造型、地点与色调保持一致。`,
+    continuityBible: `同一部写实电影：自然光源与动机光，35mm 镜头浅景深，真实皮肤与材质质感，低饱和电影调色，冷暗部与温暖高光，轻微 35mm 胶片颗粒；全片主体造型、地点与色调保持一致。`,
     estimatedDurationSec: durationSec * scenes.length,
   };
 }
@@ -363,9 +384,15 @@ export class ProposalService {
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态），后续镜头必须逐字复用；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、人物、服装、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的主体（人物/动物/物体），为每个主体写固定外观描述，后续镜头必须逐字复用；没有明确主体时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、主体、外观、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。如果用户只给一句简短画面描述（不是文章），就按该描述直接拍 1-3 个镜头，不要擅自扩写成长故事；narration 写一句自然可读的短旁白（不要复述“生成一个视频/做一个视频”这类指令），如果画面本身已足够表达也可以用极短的氛围旁白；visualPrompt 要把主体、动作、情绪、环境写具体，让图像模型能直接画出画面。",
           },
-          { role: "user", content: JSON.stringify({ ...request, sceneCount: clamp(Math.round(request.sceneCount ?? 4), 1, 12) }) },
+          { role: "user", content: JSON.stringify({ ...request, sceneCount: (() => {
+            const explicit = Number(request.sceneCount);
+            if (Number.isFinite(explicit) && explicit > 0) return clamp(Math.round(explicit), 1, 12);
+            const sec = Number(String(request.brief ?? "").match(/(\d+)\s*(?:秒|s\b|seconds?)/i)?.[1] ?? 0);
+            if (sec > 0) return clamp(Math.round(sec / 5), 1, 12);
+            return clamp(Math.round(Math.max(2, Math.min(6, String(request.brief ?? "").length / 80))), 1, 12);
+          })() }) },
         ],
       });
       return this.direct(validatePlan(parsePlanResponse(result.content, request), request));

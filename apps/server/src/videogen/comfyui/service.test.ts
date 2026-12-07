@@ -28,6 +28,8 @@ interface FakeState {
   outputFile: string;
   outputKind: "images" | "gifs";
   uploads: number;
+  promptBody?: string;
+  checkpoints: string[];
 }
 
 function startFake(state: FakeState): Promise<{ server: http.Server; url: string }> {
@@ -36,6 +38,21 @@ function startFake(state: FakeState): Promise<{ server: http.Server; url: string
     if (url.pathname === "/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end("{}");
+      return;
+    }
+    if (url.pathname === "/object_info") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        SaveImage: {
+          input: { required: { filename_prefix: ["STRING", {}], images: ["IMAGE"] } },
+        },
+        SaveWEBM: {
+          input: { required: { filename_prefix: ["STRING", {}], blocks: ["LATENT"], fps: ["FLOAT", {}] } },
+        },
+        CheckpointLoaderSimple: {
+          input: { required: { ckpt_name: [state.checkpoints, { tooltip: "checkpoint" }] } },
+        },
+      }));
       return;
     }
     if (url.pathname === "/upload/image") {
@@ -48,8 +65,10 @@ function startFake(state: FakeState): Promise<{ server: http.Server; url: string
       return;
     }
     if (url.pathname === "/prompt") {
-      req.on("data", () => undefined);
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
       req.on("end", () => {
+        state.promptBody = Buffer.concat(chunks).toString("utf-8");
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ prompt_id: "pid-1" }));
       });
@@ -94,9 +113,13 @@ describe("ComfyUiService", () => {
   beforeEach(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "comfy-svc-"));
     fs.writeFileSync(path.join(tmp, "t2i.json"), WORKFLOW);
+    fs.writeFileSync(path.join(tmp, "t2i-ckpt.json"), JSON.stringify({
+      "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "sd_xl_base_1.0.safetensors" } },
+      "2": { class_type: "SaveImage", inputs: { filename_prefix: "__PREFIX__", images: ["1", 0] } },
+    }));
     fs.writeFileSync(path.join(tmp, "i2v.json"), VIDEO_WORKFLOW);
     fs.writeFileSync(path.join(tmp, "flf2v.json"), VIDEO_WORKFLOW);
-    state = { viewBody: PNG, viewType: "image/png", outputFile: "still.png", outputKind: "images", uploads: 0 };
+    state = { viewBody: PNG, viewType: "image/png", outputFile: "still.png", outputKind: "images", uploads: 0, checkpoints: ["v1-5-pruned-emaonly.safetensors"] };
     const fake = await startFake(state);
     server = fake.server;
     process.env.COMFYUI_BASE_URL = fake.url;
@@ -137,6 +160,32 @@ describe("ComfyUiService", () => {
     expect(result.engine).toBe("comfyui");
     expect(result.path).toBe(output);
     expect(fs.statSync(output).size).toBe(PNG.length);
+  });
+
+  it("substitutes an unavailable checkpoint with the one ComfyUI has installed", async () => {
+    process.env.COMFYUI_T2I_WORKFLOW = "t2i-ckpt.json";
+    const service = new ComfyUiService();
+    const result = await service.generateImage({
+      prompt: "an orange tabby cat",
+      width: 512,
+      height: 512,
+      output: path.join(tmp, "out", "still.png"),
+    });
+    expect(result.warnings?.[0]).toMatch(/sd_xl_base_1\.0\.safetensors.*v1-5-pruned-emaonly\.safetensors/);
+    const sent = JSON.parse(state.promptBody ?? "{}");
+    expect(sent.prompt["1"].inputs.ckpt_name).toBe("v1-5-pruned-emaonly.safetensors");
+  });
+
+  it("fails clearly when ComfyUI has no checkpoint installed", async () => {
+    state.checkpoints = [];
+    process.env.COMFYUI_T2I_WORKFLOW = "t2i-ckpt.json";
+    const service = new ComfyUiService();
+    await expect(service.generateImage({
+      prompt: "an orange tabby cat",
+      width: 512,
+      height: 512,
+      output: path.join(tmp, "out", "still.png"),
+    })).rejects.toThrow(/缺少模型.*models\/checkpoints.*COMFYUI_CHECKPOINT/);
   });
 
   it("fails clearly when no I2V workflow is available", async () => {

@@ -173,10 +173,8 @@ function ToolGroupButton({
     return (
       <button
         onClick={() => onSelectTool(group.tools[0].id)}
-        className={`p-2 rounded-md transition-all ${
-          isGroupActive
-            ? 'bg-primary text-primary-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground hover:bg-accent'
+        className={`lg-btn lg-btn--icon-sm ${
+          isGroupActive ? 'lg-btn--primary' : 'lg-btn--ghost'
         }`}
         title={`${currentTool.label}${currentTool.shortcut ? ` (${currentTool.shortcut})` : ''}`}
       >
@@ -193,10 +191,8 @@ function ToolGroupButton({
           e.preventDefault();
           setIsOpen(!isOpen);
         }}
-        className={`relative p-2 rounded-md transition-all group ${
-          isGroupActive
-            ? 'bg-primary text-primary-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground hover:bg-accent'
+        className={`lg-btn lg-btn--icon-sm relative group ${
+          isGroupActive ? 'lg-btn--primary' : 'lg-btn--ghost'
         }`}
         title={`${currentTool.label}${currentTool.shortcut ? ` (${currentTool.shortcut})` : ''} - Right-click for more`}
       >
@@ -209,17 +205,17 @@ function ToolGroupButton({
       </button>
 
       {isOpen && (
-        <div className="absolute left-full top-0 ml-1 z-50 py-1 bg-popover border border-border rounded-lg shadow-lg min-w-[180px]">
+        <div className="lg-menu absolute left-full top-0 ml-1 z-50 min-w-[180px] p-1.5">
           {group.tools.map((tool, index) => {
             const ToolIcon = tool.icon;
             return (
               <button
                 key={tool.id}
                 onClick={() => handleToolSelect(tool, index)}
-                className={`w-full flex items-center gap-3 px-3 py-2 text-sm transition-colors ${
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
                   activeTool === tool.id
-                    ? 'bg-accent text-foreground'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
+                    ? 'bg-[rgba(10,132,255,0.16)] text-foreground'
+                    : 'text-muted-foreground hover:bg-[rgba(255,255,255,0.08)] hover:text-foreground'
                 }`}
               >
                 <ToolIcon size={16} />
@@ -268,10 +264,10 @@ export function Toolbar() {
   };
 
   return (
-    <div className="h-12 bg-card border-b border-border flex items-center px-3 gap-2">
+    <div className="lg-glass h-12 border-b flex items-center px-3 gap-2">
       <button
         onClick={() => setCurrentView('welcome')}
-        className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        className="lg-btn lg-btn--ghost lg-btn--icon-sm"
         title="Home"
       >
         <Home size={18} />
@@ -281,7 +277,7 @@ export function Toolbar() {
 
       <button
         onClick={togglePanelCollapsed}
-        className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        className="lg-btn lg-btn--ghost lg-btn--icon-sm"
         title="Toggle left panel"
       >
         <PanelLeftClose size={18} />
@@ -294,14 +290,14 @@ export function Toolbar() {
           type="text"
           value={project?.name ?? 'Untitled'}
           onChange={(e) => setProjectName(e.target.value)}
-          className="w-48 px-3 py-1.5 text-sm font-medium bg-transparent border border-transparent hover:border-border focus:border-primary focus:outline-none rounded-lg text-foreground"
+          className="w-48 rounded-full border border-transparent bg-transparent px-3 py-1.5 text-sm font-medium text-foreground transition-colors hover:border-border focus:border-primary focus:outline-none"
         />
         <ChevronDown size={14} className="text-muted-foreground -ml-6" />
       </div>
 
       <div className="flex-1" />
 
-      <div className="flex items-center gap-0.5 bg-secondary/50 rounded-lg p-1">
+      <div className="lg-segmented flex items-center gap-0.5">
         {toolGroups.map((group, idx) => (
           <div key={group.id} className="flex items-center">
             <ToolGroupButton group={group} activeTool={activeTool} onSelectTool={setActiveTool} />
@@ -318,7 +314,7 @@ export function Toolbar() {
         <button
           onClick={handleUndo}
           disabled={!canUndo()}
-          className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="lg-btn lg-btn--ghost lg-btn--icon-sm"
           title="Undo (Ctrl+Z)"
         >
           <Undo2 size={18} />
@@ -326,7 +322,7 @@ export function Toolbar() {
         <button
           onClick={handleRedo}
           disabled={!canRedo()}
-          className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+          className="lg-btn lg-btn--ghost lg-btn--icon-sm"
           title="Redo (Ctrl+Shift+Z)"
         >
           <Redo2 size={18} />
@@ -341,7 +337,7 @@ export function Toolbar() {
 
       <button
         onClick={handleSaveProject}
-        className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        className="lg-btn lg-btn--ghost lg-btn--icon-sm"
         title="Save Project (Ctrl+S)"
       >
         <Save size={18} />
@@ -349,7 +345,7 @@ export function Toolbar() {
 
       <button
         onClick={openExportDialog}
-        className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 active:scale-[0.98] transition-all"
+        className="lg-btn lg-btn--primary lg-btn--sm"
       >
         <Download size={16} />
         Export
@@ -357,7 +353,7 @@ export function Toolbar() {
 
       <button
         onClick={toggleInspectorCollapsed}
-        className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+        className="lg-btn lg-btn--ghost lg-btn--icon-sm"
         title="Toggle right panel"
       >
         <PanelRightClose size={18} />

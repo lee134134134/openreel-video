@@ -7,6 +7,8 @@ import {
   listVideogenJobs,
   runVideogenJob,
   subscribeVideogenEvents,
+  updateVideogenScene,
+  regenerateVideogenScene,
   type VideogenJobEvent,
 } from "../services/server-ai/agents";
 import { useProjectStore } from "./project-store";
@@ -21,6 +23,8 @@ interface VideogenJobsState {
   loadJobs: (projectId?: string) => Promise<void>;
   startJob: (plan: VideogenPlan, planArtifactId?: string) => Promise<VideogenJobDTO>;
   retryJob: (jobId: string) => Promise<void>;
+  updateScene: (jobId: string, sceneIndex: number, patch: Record<string, unknown>) => Promise<void>;
+  regenerateScene: (jobId: string, sceneIndex: number, patch?: Record<string, unknown>) => Promise<void>;
   dismissJob: (jobId: string) => void;
   subscribe: (jobId: string) => void;
   upsertJob: (job: VideogenJobDTO) => void;
@@ -86,6 +90,23 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
       retryJob: async (jobId) => {
         try {
           const job = await runVideogenJob(jobId);
+          get().upsertJob(job);
+          get().subscribe(jobId);
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+        }
+      },
+      updateScene: async (jobId, sceneIndex, patch) => {
+        try {
+          const job = await updateVideogenScene(jobId, sceneIndex, patch);
+          get().upsertJob(job);
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+        }
+      },
+      regenerateScene: async (jobId, sceneIndex, patch) => {
+        try {
+          const job = await regenerateVideogenScene(jobId, sceneIndex, patch);
           get().upsertJob(job);
           get().subscribe(jobId);
         } catch (error) {

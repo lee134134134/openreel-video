@@ -1,5 +1,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import type { ComfyObjectInfo } from "./models";
 
 /**
  * Minimal ComfyUI HTTP client (localhost by default).
@@ -124,6 +125,53 @@ function outputFiles(outputs: unknown): ComfyOutputFile[] {
   return files;
 }
 
+/**
+ * Turn ComfyUI's validation payload into one readable line. The raw 400 body is
+ * a nested `node_errors` blob; the actionable part is which node/input failed,
+ * what value was sent and which values are installed.
+ */
+export function promptErrorText(text: string): string {
+  let payload: Record<string, unknown>;
+  try {
+    payload = obj(JSON.parse(text));
+  } catch {
+    return text.slice(0, 800);
+  }
+  const error = obj(payload.error);
+  const lines: string[] = [];
+  for (const [nodeId, value] of Object.entries(obj(payload.node_errors))) {
+    const node = obj(value);
+    const classType = String(node.class_type ?? "").trim();
+    const errors = Array.isArray(node.errors) ? node.errors : [];
+    for (const entry of errors) {
+      const err = obj(entry);
+      const extra = obj(err.extra_info);
+      const inputName = String(extra.input_name ?? "").trim();
+      const received = extra.received_value;
+      const config = extra.input_config;
+      const options = Array.isArray(config) && Array.isArray(config[0])
+        ? (config[0] as unknown[]).map(String)
+        : Array.isArray(config)
+          ? config.map(String)
+          : [];
+      const bits = [
+        `节点 ${nodeId}${classType ? ` (${classType})` : ""}${inputName ? `.${inputName}` : ""}`,
+        String(err.message ?? err.type ?? "校验失败"),
+        received !== undefined ? `当前值 "${String(received)}"` : "",
+        options.length
+          ? `可选: ${options.slice(0, 12).join(", ")}${options.length > 12 ? " …" : ""}`
+          : "",
+      ].filter(Boolean);
+      lines.push(bits.join("，"));
+    }
+  }
+  if (lines.length) return lines.join("；").slice(0, 1_200);
+  const head = [error.type, error.message, error.details]
+    .filter((part) => typeof part === "string" && part)
+    .join(": ");
+  return (head || text).slice(0, 1_200);
+}
+
 function historyEntry(payload: Record<string, unknown>, promptId: string): Record<string, unknown> | undefined {
   const direct = obj(payload[promptId]);
   if (Object.keys(direct).length) return direct;
@@ -134,8 +182,29 @@ function historyEntry(payload: Record<string, unknown>, promptId: string): Recor
 export class ComfyUiClient {
   constructor(readonly config: ComfyUiConfig) {}
 
+  private objectInfoCache?: { at: number; value: ComfyObjectInfo };
+
   private url(pathname: string): string {
     return `${this.config.baseUrl}/${pathname.replace(/^\/+/, "")}`;
+  }
+
+  /**
+   * Cached `/object_info`: installed node classes and the model files each
+   * loader accepts. Workflows are validated against it before submission so a
+   * missing model produces a readable error (or an automatic substitution)
+   * instead of ComfyUI's opaque `value_not_in_list` rejection.
+   */
+  async objectInfo(ttlMs = 60_000): Promise<ComfyObjectInfo> {
+    if (this.objectInfoCache && Date.now() - this.objectInfoCache.at < ttlMs) {
+      return this.objectInfoCache.value;
+    }
+    const res = await fetch(this.url("object_info"), {
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) throw new Error(`ComfyUI object_info 查询失败 ${res.status}`);
+    const value = obj(await res.json()) as ComfyObjectInfo;
+    this.objectInfoCache = { at: Date.now(), value };
+    return value;
   }
 
   async health(): Promise<boolean> {
@@ -188,7 +257,7 @@ export class ComfyUiClient {
     });
     const createText = await create.text();
     if (!create.ok) {
-      throw new Error(`ComfyUI 工作流被拒绝 ${create.status}: ${createText.slice(0, 1_200)}`);
+      throw new Error(`ComfyUI 工作流被拒绝 ${create.status}: ${promptErrorText(createText)}`);
     }
     let created: Record<string, unknown>;
     try {

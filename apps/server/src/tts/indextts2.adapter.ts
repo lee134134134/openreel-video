@@ -25,9 +25,46 @@ export function indexTts2Available(): boolean {
  * This keeps the integration local-first and low-risk; when service is unavailable,
  * adapter selection falls back to other configured local/cloud adapters.
  */
+function splitLongSentences(input: string): string {
+  const normalized = input.replace(/\r\n?/g, "\n").trim();
+  if (!normalized) return "";
+  const parts = normalized
+    .split(/([。！？!?；;])/)
+    .reduce<string[]>((acc, cur) => {
+      if (!cur) return acc;
+      if (/^[。！？!?；;]$/.test(cur)) {
+        acc[acc.length - 1] = (acc[acc.length - 1] ?? "") + cur;
+      } else {
+        acc.push(cur.trim());
+      }
+      return acc;
+    }, [])
+    .flatMap((s) => {
+      const t = s.trim();
+      if (t.length <= 26) return [t];
+      // split long clauses for spoken rhythm
+      return t.split(/([，,、])/).reduce<string[]>((acc, cur) => {
+        if (!cur) return acc;
+        if (/^[，,、]$/.test(cur)) {
+          acc[acc.length - 1] = (acc[acc.length - 1] ?? "") + cur;
+        } else {
+          acc.push(cur.trim());
+        }
+        return acc;
+      }, []).filter(Boolean);
+    })
+    .filter(Boolean);
+  return parts.join("\n");
+}
+
+function clampStyleDegree(value: number | undefined): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return 0.55;
+  return Math.max(0.5, Math.min(0.6, value));
+}
+
 export class IndexTts2Adapter implements TtsAdapter {
   readonly id = "indextts2";
-  readonly label = "indexTTS2 本地开源配音";
+  readonly label = "indexTTS2 本地配音";
 
   async voices(_ctx: PluginContext): Promise<TtsVoice[]> {
     const configured = (process.env.INDEXTTS2_VOICES || "")
@@ -37,7 +74,7 @@ export class IndexTts2Adapter implements TtsAdapter {
     if (configured.length > 0) {
       return configured.map((id) => ({ id, label: id }));
     }
-    return [{ id: "default", label: "默认音色" }];
+    return [{ id: "default", label: "默认音色（口语化自然）" }];
   }
 
   async synthesize(
@@ -49,13 +86,16 @@ export class IndexTts2Adapter implements TtsAdapter {
     fs.mkdirSync(out.dir, { recursive: true });
     const rawPath = path.join(out.dir, `${out.basename}.raw.wav`);
     const wavPath = path.join(out.dir, `${out.basename}.wav`);
+    const spoken = splitLongSentences(text);
     const payload = {
-      text,
+      text: spoken,
       voiceId: options.voiceId || "default",
-      speed: options.speed ?? 1,
-      emotion: options.emotion,
-      styleDegree: options.styleDegree,
+      speed: options.speed ?? 0.95,
+      // 口语化、松弛自然、轻微日常对话感、语气平实不夸张
+      emotion: options.emotion ?? "neutral",
+      styleDegree: clampStyleDegree(options.styleDegree),
       promptWav: process.env.INDEXTTS2_PROMPT_WAV,
+      style: "口语化、松弛自然、带轻微日常对话感、语气平实不夸张",
     };
 
     let res: Response;

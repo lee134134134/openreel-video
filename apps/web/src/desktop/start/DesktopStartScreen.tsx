@@ -1,11 +1,10 @@
 import type { JSX } from "react";
 import { useState, useEffect, useCallback } from "react";
-import { ToolcraftBadge } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
 import { ToolcraftClickableCard as ClickableCard } from "@openreel/ui";
 import { ToolcraftHeading as Heading } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
-import { Smartphone, Monitor, Square, Film } from "@/icons/lucide-compat";
+import { ArrowRight, Smartphone, Monitor, Square, Film } from "@/icons/lucide-compat";
 
 import { OpenReelMark } from "../brand/OpenReelMark";
 import { Icon } from "@/icons/Icon";
@@ -98,15 +97,16 @@ export function DesktopStartScreen(): JSX.Element {
                   label={`${format.label} ${formatModeLabel}`}
                   onClick={() => handleStartProject(format)}
                   padding={5}
+                  className="group h-full border-border bg-bg-1 transition-all duration-200 hover:border-accent/50 hover:bg-bg-2 active:border-accent active:bg-selected active:scale-[0.99]"
                 >
-                  <div className="relative flex flex-col items-start gap-3">
+                  <div className="relative flex h-full min-h-[172px] flex-col items-start gap-3">
                     <Icon
                       name="plus.square"
                       size={16}
                       ariaHidden
-                      className="absolute right-0 top-0 text-fg-muted"
+                      className="absolute right-0 top-0 text-fg-muted transition-colors group-hover:text-accent group-active:text-accent"
                     />
-                    <span className="flex h-11 w-11 items-center justify-center rounded-md bg-accent-soft text-accent">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-md bg-accent-soft text-accent transition-transform duration-200 group-hover:scale-105 group-active:scale-95">
                       <FormatIcon size={22} aria-hidden />
                     </span>
                     <Text type="large" weight="bold" display="block">
@@ -115,7 +115,14 @@ export function DesktopStartScreen(): JSX.Element {
                     <Text type="code" color="secondary" display="block">
                       {formatDimensions(format)}
                     </Text>
-                    <ToolcraftBadge variant="success" label={formatModeLabel} />
+                    <span className="mt-auto inline-flex items-center gap-1 pt-1 text-xs font-semibold text-accent">
+                      开始创作
+                      <ArrowRight
+                        size={13}
+                        aria-hidden
+                        className="transition-transform duration-200 group-hover:translate-x-1 group-active:translate-x-1.5"
+                      />
+                    </span>
                   </div>
                 </ClickableCard>
               );

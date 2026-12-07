@@ -51,6 +51,17 @@ function pngFixture(dir: string): string {
   return file;
 }
 
+function jpegFixture(dir: string): string {
+  const file = path.join(dir, "still.jpg");
+  const result = spawnSync(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    ["-y", "-f", "lavfi", "-i", "color=c=0x334455:s=160x90", "-frames:v", "1", file],
+    { stdio: "ignore" },
+  );
+  if (result.status !== 0) throw new Error("could not create JPEG fixture");
+  return file;
+}
+
 async function withImageServer(
   png: string,
   handler: (url: string, body: Record<string, unknown>) => unknown,
@@ -150,19 +161,40 @@ describe("image generation client", () => {
       await server.close();
     }
   });
+
+  it.skipIf(!ffmpegReady)("normalizes JPEG provider bytes into a real PNG", async () => {
+    const dir = tempDir();
+    const jpeg = jpegFixture(dir);
+    const b64 = fs.readFileSync(jpeg).toString("base64");
+    const server = await withImageServer(jpeg, () => ({ data: [{ b64_json: b64 }] }));
+    try {
+      const output = path.join(dir, "out.png");
+      await generateImage(
+        { baseUrl: server.baseUrl, apiKey: "test", model: "test-image", style: "openai", pollTimeoutMs: 10_000, pollIntervalMs: 100 },
+        { prompt: "a film still", width: 1280, height: 720, output },
+      );
+      expect(fs.readFileSync(output).subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+    } finally {
+      await server.close();
+    }
+  });
 });
 
 describe("cinematic adapter", () => {
-  it("refuses to render slides when no image provider is configured", async () => {
+  it.skipIf(!ffmpegReady)("falls back to a local still when no image provider is configured (one-sentence 5s video still works)", async () => {
     const dir = tempDir();
     const tts = new TtsRegistry();
     tts.register(new MockTtsAdapter());
     const adapter = new CinematicAdapter(tts, new SettingsService());
-    await expect(
-      adapter.generateScene({ index: 0, narration: "测试", durationSec: 2, visualPrompt: "街道" }, {
-        outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test",
-      }),
-    ).rejects.toThrow(/IMAGE_BASE_URL/);
+    const clip = await adapter.generateScene({ index: 0, narration: "橘猫生气了", durationSec: 2, visualPrompt: "一只橘猫生气" }, {
+      outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test",
+    });
+    expect(clip.kind).toBe("video");
+    expect(fs.existsSync(clip.mediaPath)).toBe(true);
+    expect(fs.existsSync(clip.audioPath!)).toBe(true);
+    expect(clip.kind_meta?.imageEngine).toBe("local-fallback");
   });
 
   it.skipIf(!ffmpegReady)("turns a generated still into a real 24 fps shot with narration", async () => {
@@ -188,6 +220,34 @@ describe("cinematic adapter", () => {
       expect(clip.audioPath && fs.existsSync(clip.audioPath)).toBe(true);
       const fps = spawnSync(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", clip.mediaPath], { encoding: "utf8" });
       expect(fps.stdout.trim()).toBe("24/1");
+    } finally {
+      await server.close();
+    }
+  });
+
+  it.skipIf(!ffmpegReady)("renders the frame-sequence path from JPEG provider stills", async () => {
+    const dir = tempDir();
+    const jpeg = jpegFixture(dir);
+    const b64 = fs.readFileSync(jpeg).toString("base64");
+    const server = await withImageServer(jpeg, () => ({ data: [{ b64_json: b64 }] }));
+    process.env.IMAGE_BASE_URL = server.baseUrl;
+    process.env.IMAGE_API_KEY = "test";
+    delete process.env.VIDEO_BASE_URL;
+    try {
+      const tts = new TtsRegistry();
+      tts.register(new MockTtsAdapter());
+      const adapter = new CinematicAdapter(tts, new SettingsService());
+      const clip = await adapter.generateScene(
+        { index: 0, narration: "窗台上的猫", durationSec: 1.2, visualPrompt: "阳光下的窗台", motion: "zoom-in" },
+        { outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test" },
+      );
+      const still = path.join(dir, "scene-0-still.png");
+      expect(fs.readFileSync(still).subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      expect(clip.kind_meta?.engine).toBe("frame-sequence");
+      const stream = spawnSync(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=index", "-of", "csv=p=0", clip.mediaPath], { encoding: "utf8" });
+      expect(stream.stdout.trim()).not.toBe("");
     } finally {
       await server.close();
     }

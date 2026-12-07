@@ -67,13 +67,15 @@ export class ScriptService {
           {
             role: "system",
             content: [
-              "你是电影编剧兼导演。用户会给一篇文章，你要把它改写成一部可直接拍摄的写实短片剧本与分镜计划。",
-              "改编原则：不照抄原文，不逐句复述；提炼核心事实与观点，重构成『钩子 → 展开 → 收束』的短片叙事；旁白是纪录片式短句（每句一般不超过 20 字），克制、具体、有信息量；不喊口号、不堆形容词、不写空泛总结。",
+              "你是短视频编剧兼导演。用户会给一篇文章，你要把它改写成可直接拍摄的口语化短片剧本与分镜计划。",
+              "改编原则：不照抄原文，不逐句复述；提炼核心事实，重构成『钩子 → 展开 → 收束』的短视频叙事。旁白要口语化、松弛自然、带轻微日常对话感，语气平实不夸张；短句为主（每句尽量不超过 18 字），长句拆短；情绪强度 0.5–0.6。",
+              "对应原则：每个镜头的 narration（台词）必须和 visualPrompt（画面动作）一一对应，观众听到的话能在画面里看到。",
               "角色原则：识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态）与锚点肖像提示词；同一人物在所有镜头中的描述必须逐字一致。",
-              "分镜原则：每个镜头必须是可实拍的写实电影画面（地点、时间、天气、人物、动作、道具、光源方向、景别、焦段）；镜头之间有景别递进、动作匹配或视线匹配；全片复用同一 continuityBible。",
-              "禁止：幻灯片、PPT、卡片、信息图、图表、画面内文字、字幕、logo、水印、卡通、动漫、插画、3D 渲染。",
+              "分镜原则：每个镜头必须是可实拍的写实动态画面（地点、时间、天气、人物、动作、道具、光源方向、景别、焦段）；镜头之间有景别递进、动作匹配或视线匹配；全片复用同一 continuityBible。requiresVideo 必须为 true。",
+              "24fps 原则：默认 fps=24；按 24 帧连贯运动设计，通过关键帧/帧序列生成连贯画面，禁止静止图片感、禁止呆板 PPT 感。",
+              "禁止：幻灯片、PPT、卡片、信息图、图表、画面内文字、字幕、logo、水印、卡通、动漫、插画、3D 渲染、静止图展示。",
               CINEMATIC_LAW,
-              `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。共 ${count} 个镜头；fps 只能是 24/30/60；resolution 只能是 720/1080/2160；aspectRatio 只能是 16:9/9:16/1:1/4:5。`,
+              `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。共 ${count} 个镜头；fps 默认 24（只能 24/30/60）；resolution 只能 720/1080/2160；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`,
             ].join("\n"),
           },
           {

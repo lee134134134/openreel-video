@@ -109,21 +109,13 @@ xcuserdata/
 .codex/
 **/local.properties
 
-# Edge TTS local service (venv + runtime logs)
-/services/edge-tts/venv/
-
-# CosyVoice local service (venv, checkout, models, availability marker)
-/services/cosyvoice/venv/
-/services/cosyvoice/CosyVoice/
-/services/cosyvoice/pretrained_models/
-/services/cosyvoice/.ready
-/services/cosyvoice/__pycache__/
-
-# CosyVoice service logs
-/services/cosyvoice/*.log
 
 # IndexTTS2 local service (venv, models, availability marker)
 /services/indextts2/.venv/
+
+# 2.5D parallax motion service (venv, downloaded depth models)
+/services/motion/.venv/
+/services/motion/models/
 /services/indextts2/checkpoints/
 /services/indextts2/*.pt
 /services/indextts2/*.pth

@@ -160,7 +160,7 @@ const LayerItem = memo(function LayerItem({
         {isGroup && (
           <button
             onClick={toggleExpanded}
-            className="p-0.5 rounded hover:bg-accent/50 transition-colors"
+            className="lg-btn lg-btn--ghost lg-btn--icon-xs"
           >
             {isExpanded ? (
               <ChevronDown size={12} />
@@ -198,21 +198,21 @@ const LayerItem = memo(function LayerItem({
         <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity">
           <button
             onClick={toggleVisibility}
-            className="p-1 rounded hover:bg-accent/50 transition-colors"
+            className="lg-btn lg-btn--ghost lg-btn--icon-xs"
             title={layer.visible ? 'Hide' : 'Show'}
           >
             {layer.visible ? <Eye size={12} /> : <EyeOff size={12} />}
           </button>
           <button
             onClick={toggleLock}
-            className="p-1 rounded hover:bg-accent/50 transition-colors"
+            className="lg-btn lg-btn--ghost lg-btn--icon-xs"
             title={layer.locked ? 'Unlock' : 'Lock'}
           >
             {layer.locked ? <Lock size={12} /> : <Unlock size={12} />}
           </button>
           <button
             onClick={handleDelete}
-            className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors"
+            className="lg-btn lg-btn--ghost lg-btn--icon-xs text-muted-foreground hover:text-destructive"
             title="Delete"
           >
             <Trash2 size={12} />

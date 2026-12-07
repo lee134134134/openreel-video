@@ -2,8 +2,7 @@
 
 本仓库在 OpenReel 编辑器之上加了一整套本地 AI 生产能力（AI Studio 对话、分镜成片、配音、
 发布）。这份文档讲清楚**怎样把这一整套在本机跑起来**、每个能力依赖什么配置、以及出问题时
-先看哪里。接口契约见 [server-api.md](./server-api.md)，配音服务的细节见
-`services/cosyvoice/README.md` 与 `services/edge-tts/README.md`。
+先看哪里。接口契约见 [server-api.md](./server-api.md)，配音服务的细节见 `services/indextts2/README.md`，2.5D 运镜见 `services/motion/README.md`。
 
 ## 组成与端口
 
@@ -11,8 +10,8 @@
 |---|---|---|---|
 | Web 编辑器 | `apps/web`（Vite） | http://localhost:5173（`start.sh` 用 5174） | 时间线编辑器 + 右侧 AI Studio 面板 |
 | API 服务端 | `apps/server`（NestJS） | http://localhost:4000/api | LLM 对话/工具、分镜与成片、TTS 调度、FFmpeg 渲染队列、发布连接器、插件运行时、SQLite |
-| CosyVoice 本地配音 | `services/cosyvoice`（Python/FastAPI） | http://127.0.0.1:8766 | 开源情绪配音，可 zero-shot 克隆音色（可选） |
-| Edge TTS 客户端 | `services/edge-tts` | 无端口 | 调用微软在线神经语音的纯 Python 客户端（可选，联网） |
+| indexTTS2 本地配音 | `services/indextts2`（Python/FastAPI） | http://127.0.0.1:8787 | 唯一配音适配器，支持情绪指令与参考音频克隆（可选） |
+| 2.5D 运镜（视差） | `services/motion`（Python/OpenCV） | 无端口 | 静态图生成立体视差运镜，无 ComfyUI 时也能出动态镜头（可选） |
 | FFmpeg / ffprobe | 系统或 `FFMPEG_PATH` | — | 合成、转码、字幕、探时长（**必需**） |
 
 数据默认落在 `~/.openreel/server`：`openreel-server.db`（SQLite）、`uploads/`（上传与单独合成的音频）、
@@ -25,7 +24,7 @@
   `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE`，用 `corepack enable && corepack prepare pnpm@11.7.0 --activate` 对齐）
 - FFmpeg（含 `ffprobe`）。想要字幕烧录效果，构建需带 libfreetype（drawtext）或 libass；
   两者都没有时渲染仍会成功，只是跳过字幕。
-- 可选：Python 3.10+（Edge TTS / CosyVoice）；CosyVoice 首次安装会下载模型，需数 GB 磁盘。
+- 可选：Python 3.10+（indexTTS2 / 2.5D 运镜）；indexTTS2 首次安装会下载模型，需数 GB 磁盘。
 
 ## 快速开始
 
@@ -38,7 +37,7 @@ pnpm build:wasm
 cp apps/server/.env.example apps/server/.env
 $EDITOR apps/server/.env
 
-# 3) 一键启动：CosyVoice（若已安装）→ API 服务端 → Web
+# 3) 一键启动：indexTTS2（若已安装）→ API 服务端 → Web
 bash start.sh
 ```
 
@@ -56,8 +55,8 @@ pnpm --filter @openreel/server dev
 # 终端 2：Web 编辑器
 pnpm dev            # 或 pnpm --filter @openreel/web dev --port 5173
 
-# 终端 3（可选）：CosyVoice
-cd services/cosyvoice && ./venv/bin/python serve.py
+# 终端 3（可选）：indexTTS2
+cd services/indextts2 && .venv/bin/python serve.py --host 127.0.0.1 --port 8787
 ```
 
 注意：`apps/server/.env` 只在工作目录为 `apps/server` 时被 `dotenv` 读取。用
@@ -87,34 +86,26 @@ FFMPEG_PATH=ffmpeg
 | 限额自动切换 | `OPENCODE_FALLBACK_API_KEY` 等 | 主账户 401/402/429 时直接报错 |
 | 本地画面生成（推荐） | `COMFYUI_BASE_URL`（或 `VIDEOGEN_PROVIDER=comfyui`） | 未启用时回退云端图像服务；都没有则任务失败并提示配置 |
 | 云端图像生成 | `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL` | `LOCAL_ONLY=1` 时禁用；未配置时不会退回幻灯片 |
+| 成片分辨率 | `VIDEOGEN_RESOLUTION=720\|1080\|2160` | 用分镜计划里的分辨率（缺省 720）；CPU 版 ComfyUI 建议固定 720 |
 | 纯本地模式 | `LOCAL_ONLY=1` / `VIDEOGEN_LOCAL_ONLY=1` | 默认关闭；开启后禁止所有云端画面/BGM 出网 |
-| Azure 配音 | `AZURE_SPEECH_KEY` / `AZURE_SPEECH_REGION` | 回退到 CosyVoice / Edge / macOS 语音 |
+| 本地配音 | `INDEXTTS2_URL`（默认 `http://127.0.0.1:8787`） | 服务不可用时回退到 `mock` 提示音 |
 | 发布 | 插件中心填凭据，或 `OPENREEL_PLUGIN_<ID>_<KEY>` | 连接器显示"未配置" |
 
 ## 配音（TTS）如何选择
 
-优先级从高到低，**第一个满足条件的适配器**成为默认：
+项目统一使用本地 **indexTTS2**，`mock` 仅作为离线兜底：
 
-| 顺序 | 适配器 | 启用条件 | 说明 |
-|---|---|---|---|
-| 1 | `elevenlabs` | `ELEVENLABS_API_KEY` | 云端，音色多，按量计费 |
-| 2 | `openai-tts` | `OPENAI_API_KEY`（可配合 `OPENAI_TTS_BASE_URL`） | 云端，OpenAI 兼容 `/audio/speech` |
-| 3 | `azure-tts` | `AZURE_SPEECH_KEY` + `AZURE_SPEECH_REGION` | 官方神经音色 + 情绪风格，F0 免费层每月 50 万字符 |
-| 4 | `cosyvoice-tts` | 启动时 `COSYVOICE_URL`（默认 8766）可访问 | 本地开源、免费、支持情绪指令与音色克隆 |
-| 5 | `edge-tts` | `services/edge-tts` 的 venv 存在（缺失时会自动安装） | 免费、联网、无需 Key |
-| 6 | `macos-say` | macOS 且存在 `/usr/bin/say` | 完全离线兜底，音质一般 |
-| 7 | `mock` | 始终注册 | 合成提示音，用于纯离线冒烟 |
+| 适配器 | 启用条件 | 说明 |
+|---|---|---|
+| `indextts2` | `services/indextts2` 在 `INDEXTTS2_URL`（默认 8787）可访问 | 本地、免费，支持情绪指令与参考音频克隆 |
+| `mock` | 始终注册 | 合成提示音，用于纯离线冒烟 |
 
 要点：
 
-- **CosyVoice 是否注册在服务端启动时决定**。先启动 CosyVoice，再启动/重启 API 服务端，
-  否则它会一直用 Edge TTS。`curl http://127.0.0.1:8766/health` 可确认服务在线。
-- CosyVoice 默认走"沉稳旁白"路线（`COSYVOICE_SPEED=0.95`，未给情绪时使用沉稳指令），
-  `COSYVOICE_LOCK_STEADY=1` 可忽略分镜情绪、固定同一把声音。合成后默认做
-  `loudnorm=I=-16` 响度归一化（`COSYVOICE_LOUDNORM=` 置空可关闭）。
-- 分镜里的 `emotion` 会映射为 Azure express-as 风格或 CosyVoice 中文指令；
-  显式传 `adapterId` 可绕过优先级（见 `POST /api/tts/synthesize`）。
-- `GET /api/tts/adapters` 列出的是**已注册**的适配器，不代表凭据已配置。
+- 先启动 indexTTS2，再启动/重启 API 服务端。`curl http://127.0.0.1:8787/health` 可确认服务在线。
+- 可选配置：`INDEXTTS2_VOICES`（音色列表）、`INDEXTTS2_PROMPT_WAV`（参考音频）。
+- 显式传 `adapterId` 可指定适配器（见 `POST /api/tts/synthesize`）。
+- `GET /api/tts/adapters` 列出的是**已注册**的适配器，不代表服务已就绪。
 
 ## LLM 与限额自动切换
 
@@ -170,7 +161,7 @@ LLM 先重写为"钩子 → 展开 → 收束"的短片剧本并识别角色，�
 Agent 也可调用 `adapt_article_to_video` 工具。
 
 **纯本地模式**：设置 `LOCAL_ONLY=1`（或 `VIDEOGEN_LOCAL_ONLY=1`）后，云端图像/视频/BGM
-全部禁用，只允许 ComfyUI、CosyVoice/macOS 语音与本地文件。LLM 仍走 `OPENCODE_*`；
+全部禁用，只允许 ComfyUI、indexTTS2 与本地文件。LLM 仍走 `OPENCODE_*`；
 要完全离线，把 `OPENCODE_BASE_URL` 指向本机 OpenAI 兼容端点即可。
 
 **ComfyUI 工作流**：位于 `apps/server/comfy-workflows/`，API 格式 JSON，使用
@@ -178,8 +169,10 @@ Agent 也可调用 `adapt_article_to_video` 工具。
 `__CFG__` / `__FRAMES__` / `__FPS__` / `__FIRST_FRAME__` / `__LAST_FRAME__` /
 `__REF_IMAGE_1..3__` / `__CHECKPOINT__` / `__UNET__` / `__CLIP__` / `__VAE__` 等占位符。
 内置 SDXL T2I、Flux T2I、SDXL+IPAdapter 参考图 T2I、Wan I2V、Wan FLF2V 五套模板；
-模板缺失的可选工作流会自动降级。ComfyUI 只使用公开 HTTP API
-（`/system_stats`、`/prompt`、`/history/{id}`、`/view`、`/upload/image`），不依赖自定义节点
+模板缺失的可选工作流会自动降级。提交前会用 ComfyUI 的 `/object_info` 校对：模型文件
+缺失时自动改用已安装的同类模型（日志会说明替换），整个模型目录为空或缺少节点插件时
+直接给出可操作的错误，而不是 ComfyUI 的 400 `value_not_in_list`。ComfyUI 只使用公开 HTTP API
+（`/system_stats`、`/object_info`、`/prompt`、`/history/{id}`、`/view`、`/upload/image`），不依赖自定义节点
 （IPAdapter 模板除外，需要 `ComfyUI_IPAdapter_plus`，失败会自动回退普通 T2I）。
 
 > 旧的 Apple 幻灯片引擎（`local-compose`）仍保留为显式逃生舱，但不再出现在适配器列表，
@@ -226,7 +219,7 @@ curl -s http://localhost:4000/api/health | jq
 curl -s http://localhost:4000/api/tts/adapters | jq
 # 至少应有 mock；配好 Key / 服务后会出现对应适配器
 
-curl -s http://127.0.0.1:8766/health        # CosyVoice 是否在线（可选）
+curl -s http://127.0.0.1:8787/health        # indexTTS2 是否在线（可选）
 
 curl -s http://localhost:4000/api/llm/models | jq '.[0:5]'
 # 网关连通性与可用模型
@@ -239,12 +232,13 @@ curl -s http://localhost:4000/api/llm/models | jq '.[0:5]'
 | AI Studio 显示"无法连接服务器" | `curl /api/health`、`PORT`、`OPENREEL_CORS` | 改服务器地址（面板齿轮）或把编辑器地址加入 CORS |
 | 成片卡片黑屏/"成片无法加载" | `curl -I /api/files/jobs/<id>.mp4` | 确认文件仍在 `~/.openreel/server/jobs`；服务重启后再点"重新加载" |
 | 浏览器控制台报 COEP/CORP 拦截 | `/api/files/*` 响应头 | 服务端已设置 `Cross-Origin-Resource-Policy: cross-origin`，不要用反向代理把它覆盖掉 |
-| 配音是"滴滴"提示音 | `GET /api/tts/adapters` | 说明只有 `mock`：装 Edge TTS（`bash services/edge-tts/setup.sh`）或配 Azure/CosyVoice，然后重启服务端 |
-| CosyVoice 已启动但没被使用 | 服务端启动日志、`/api/tts/adapters` | 适配器在启动时注册：先起 CosyVoice，再重启服务端 |
+| 配音是"滴滴"提示音 | `GET /api/tts/adapters` | 说明只有 `mock`：检查 indexTTS2 服务（`/health`）并确认 `INDEXTTS2_URL`，然后重启服务端 |
+| indexTTS2 已启动但没被使用 | 服务端启动日志、`/api/tts/adapters` | 适配器在启动时注册：先起 indexTTS2，再重启服务端 |
 | 日志出现 `429`/`402`/`401` | `OPENCODE_FALLBACK_*` | 配置备用账户，或等额度恢复；超长 `Retry-After` 会被快速失败 |
 | 字幕没烧进成片 | `ffmpeg -filters \| grep -E 'drawtext\|subtitles'` | 换带 libfreetype/libass 的 FFmpeg，或设置 `FFMPEG_PATH` |
 | 中文字幕显示方块 | `FFMPEG_DRAWTEXT_FONT` | 设成系统已装中文字体（如 `PingFang SC`、`Noto Sans CJK SC`） |
 | 发布报"凭据无法解密" | `OPENREEL_SECRET` 是否改过 | 在插件中心重新填写该平台凭据 |
+| ComfyUI 报 `value_not_in_list` / 工作流被拒绝 400 | ComfyUI 的 `models/` 目录、服务端日志 | 服务会自动改用已安装的同名模型；同类模型为空时按错误提示放入模型（如 `models/checkpoints`）或用 `COMFYUI_*` 指定，亦可换 `COMFYUI_T2I_WORKFLOW` 模板 |
 | `pnpm` 报 `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE` | pnpm 版本 | 用 corepack 切到 `pnpm@11.7.0`，或删除自定义 pnpm 包装器 |
 | 端口被占用 | `PORT`、Vite `--port` | 换端口时同步改 `OPENREEL_CORS` 与面板里的服务器地址 |
 
@@ -297,4 +291,38 @@ curl -X POST http://127.0.0.1:4000/api/videogen/animate \
 4. **静帧运镜兜底**（保证不会黑屏）
 
 FramePack / Wan2GP：适合低显存机器运行视频模型。若你用它们导出了关键帧序列/视频，可直接作为素材导入；若封装了 HTTP 网关，可通过 `VIDEO_BASE_URL` + `VIDEO_PAYLOAD_STYLE=local` 接入。
+
+### 独立批处理：相邻关键帧 → 多段视频 → 一条成片
+
+不启动 OpenReel 服务端、直接对本地 ComfyUI 批量渲染时，用 `scripts/keyframes-to-video.py`
+（仅依赖 Python 标准库与 ffmpeg）：
+
+```bash
+# 预览配对与每段提示词，不调用 ComfyUI
+python3 scripts/keyframes-to-video.py --frames-dir frames --dry-run
+
+# 正式渲染：01+02、02+03…每对渲染一段，最后 FFmpeg 拼接成一条 MP4
+python3 scripts/keyframes-to-video.py --frames-dir frames --prompts prompts.json \
+  --width 832 --height 480 --length 81 --fps 16 --out out/keyframes.mp4
+```
+
+- 关键帧按自然顺序命名（`01.png`、`02.png`…），相邻两张必须分辨率一致。
+- `prompts.json` 是文本模型阶段产出的《相邻关键帧过渡清单》，支持数组（按配对顺序）、
+  对象（键为 `01-02` / `01.png` / 序号）或 `{"prompt","negative","seed"}` 对象。
+- 默认使用 `apps/server/comfy-workflows/flf2v-wan.json`，也可用 `--workflow` 指向自己从
+  ComfyUI 导出的 `workflow_api.json`。
+- 工作流里的模型占位符（`__UNET__` / `__CLIP__` / `__VAE__` / `__CHECKPOINT__`）在未指定时
+  会自动改用 ComfyUI 已安装的同类模型；也可用 `--unet/--clip/--vae/--checkpoint` 显式指定。
+- `--resume` 跳过已渲染的分段，`--limit N` 只跑前 N 对，中间文件默认在
+  `<成片目录>/.keyframes-work/`。
+- 没有视频模型或只想先看效果时，加 `--engine ffmpeg`：不调用 ComfyUI，直接用
+  `minterpolate` 在相邻关键帧之间插值并拼接（例如
+  `python3 scripts/keyframes-to-video.py --frames-dir out/demo-frames --engine ffmpeg --fps 24 --duration 4`）。
+- **无 GPU 的 Intel Mac**：用 LTX-Video 2B（CPU 可行的首尾帧模型），工作流模板为
+  `apps/server/comfy-workflows/flf2v-ltx.json`。需要：
+  `models/checkpoints/ltx-video-2b-v0.9.5.safetensors`（含 VAE）、
+  `models/text_encoders/t5xxl_fp16.safetensors`，并以 `--force-fp16` 启动 ComfyUI
+  （32GB 内存下 fp32 会爆内存）。示例：
+  `python3 scripts/keyframes-to-video.py --frames-dir frames --workflow apps/server/comfy-workflows/flf2v-ltx.json --width 512 --height 320 --length 25 --fps 25 --steps 20 --cfg 3`
+  在 Intel i5（无 GPU）上实测：512×320、25 帧、12 步约 7–30 分钟/段（受机器负载影响）。
 

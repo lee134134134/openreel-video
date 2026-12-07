@@ -48,8 +48,22 @@ describe("videogen proposal", () => {
     delete process.env.OPENCODE_API_KEY;
     const client = { complete: async () => { throw new Error("must not be called"); } } as unknown as OpencodeClient;
     const plan = await new ProposalService(client).proposePlan({ brief: "无密钥", sceneCount: 2 });
-    expect(plan.options.ttsVoiceId).toBe("mock");
+    // Don't force mock voice in the plan; runtime picks the best configured TTS.
+    expect(plan.options.ttsVoiceId).toBeUndefined();
     expect(plan.scenes).toHaveLength(1);
+  });
+
+  it("builds a visual-first fallback for short creative video instructions", () => {
+    const plan = fallbackPlan({ brief: "生成一个5s的橘猫生气的视频" });
+    expect(plan.scenes).toHaveLength(1);
+    expect(plan.scenes[0].durationSec).toBe(5);
+    expect(plan.options.title).toContain("橘猫生气");
+    expect(plan.scenes[0].narration).toContain("橘猫生气");
+    expect(plan.scenes[0].narration).not.toContain("生成一个");
+    expect(plan.scenes[0].visualPrompt).toContain("橘猫生气");
+    expect(plan.scenes[0].visualPrompt).toContain("主体清晰可见");
+    expect(plan.scenes[0].motion).toBe("dynamic");
+    expect(plan.options.ttsVoiceId).toBeUndefined();
   });
 
   it("defaults to cinematic motion and never forces static slides", () => {
@@ -76,14 +90,14 @@ describe("videogen proposal", () => {
     const plan = {
       options: {},
       scenes: [
-        { index: 0, narration: "a", durationSec: 6, visualPrompt: "v", emotion: " Cheerful " },
+        { index: 0, narration: "a", durationSec: 6, visualPrompt: "v", emotion: " Gentle " },
         { index: 1, narration: "b", durationSec: 6, visualPrompt: "v", emotion: "not-a-style" },
         { index: 2, narration: "c", durationSec: 6, visualPrompt: "v", emotion: "newscast" },
       ],
     };
     const result = validatePlan(plan, { brief: "测试" });
-    expect(result.scenes[0].emotion).toBe("cheerful");
-    expect(result.scenes[1].emotion).toBeUndefined();
-    expect(result.scenes[2].emotion).toBe("newscast");
+    expect(result.scenes[0].emotion).toBe("gentle");
+    expect(result.scenes[1].emotion).toBe("neutral");
+    expect(result.scenes[2].emotion).toBe("neutral");
   });
 });

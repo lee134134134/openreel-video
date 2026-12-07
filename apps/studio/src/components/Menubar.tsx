@@ -12,12 +12,12 @@ interface Item {
 }
 
 function MenuItem({ item, close }: { item: Item; close: () => void }) {
-  if (item.sep) return <div className="my-1 h-px bg-zinc-800" />;
+  if (item.sep) return <div className="my-1 h-px bg-[rgb(var(--b-default))]" />;
   return (
     <button
       disabled={item.disabled}
       onClick={() => { item.onClick?.(); close(); }}
-      className="flex w-full items-center justify-between gap-6 rounded px-2 py-1 text-left text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 disabled:opacity-35 disabled:hover:bg-transparent"
+      className="flex w-full items-center justify-between gap-6 rounded-lg px-2.5 py-1.5 text-left text-[11px] text-[rgb(var(--t-secondary))] transition-colors hover:bg-[rgba(255,255,255,0.08)] hover:text-[rgb(var(--t-primary))] disabled:opacity-35 disabled:hover:bg-transparent"
     >
       <span>{item.label}</span>
       {item.shortcut && <span className="font-mono text-[9px] text-zinc-500">{item.shortcut}</span>}
@@ -57,12 +57,12 @@ export function Menubar({ view }: { view: View }) {
           <button
             onClick={() => setOpen((o) => (o === name ? null : name))}
             onMouseEnter={() => setOpen((o) => (o ? name : o))}
-            className={cn("rounded px-2 py-1 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100", open === name && "bg-zinc-800 text-zinc-100")}
+            className={cn("rounded-full px-2.5 py-1 text-[11px] text-[rgb(var(--t-secondary))] transition-colors hover:bg-[rgba(255,255,255,0.08)] hover:text-[rgb(var(--t-primary))]", open === name && "bg-[rgba(255,255,255,0.12)] text-[rgb(var(--t-primary))]")}
           >
             {name}
           </button>
           {open === name && (
-            <div className="absolute left-0 top-[26px] z-50 min-w-[200px] rounded-md border border-zinc-700 bg-zinc-900 p-1 shadow-lg">
+            <div className="lg-menu absolute left-0 top-[26px] z-50 min-w-[200px] p-1.5">
               {menus[name].map((item, i) => <MenuItem key={i} item={item} close={close} />)}
             </div>
           )}

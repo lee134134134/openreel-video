@@ -59,10 +59,10 @@ export function Dialog({ open, onClose, children, title, description, maxWidth =
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-black/35 backdrop-blur-md" />
       <div
         ref={dialogRef}
-        className={`relative w-full ${MAX_WIDTH_CLASSES[maxWidth]} mx-4 bg-background border border-border rounded-xl shadow-2xl animate-in fade-in zoom-in-95 duration-200`}
+        className={`lg-dialog relative mx-4 w-full ${MAX_WIDTH_CLASSES[maxWidth]} animate-in fade-in zoom-in-95 duration-200`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={title ? 'dialog-title' : undefined}
@@ -81,7 +81,7 @@ export function Dialog({ open, onClose, children, title, description, maxWidth =
             </div>
             <button
               onClick={onClose}
-              className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors"
+              className="lg-btn lg-btn--ghost lg-btn--icon-xs"
             >
               <X size={18} />
             </button>

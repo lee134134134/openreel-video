@@ -106,6 +106,31 @@ export function hasAudioStream(filePath: string): Promise<boolean> {
   return hasAudioStreamUse(process.env.FFPROBE_PATH || "ffprobe", filePath);
 }
 
+/**
+ * True when the file contains at least one decodable video stream. Generated
+ * clips can be 0-byte/streamless (e.g. a JPEG still mislabeled as .png breaks a
+ * concat demuxer and ffmpeg still exits 0), so callers must not trust the exit
+ * code or file size alone before feeding a clip into a filtergraph.
+ */
+export async function hasVideoStreamUse(cmd: string, filePath: string): Promise<boolean> {
+  try {
+    const result = await run([
+      "-v", "error",
+      "-select_streams", "v",
+      "-show_entries", "stream=index",
+      "-of", "csv=p=0",
+      filePath,
+    ], { command: cmd, timeoutSec: 15 });
+    return result.code === 0 && result.stdout.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function hasVideoStream(filePath: string): Promise<boolean> {
+  return hasVideoStreamUse(process.env.FFPROBE_PATH || "ffprobe", filePath);
+}
+
 export async function hasBinary(cmd: string): Promise<boolean> {
   try {
     const result = await run(["-version"], { command: cmd, timeoutSec: 8 });

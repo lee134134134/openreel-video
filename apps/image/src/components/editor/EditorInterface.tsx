@@ -29,12 +29,12 @@ export function EditorInterface() {
   }
 
   return (
-    <div className="h-full w-full flex flex-col bg-background overflow-hidden">
+    <div className="lg-ambient h-full w-full flex flex-col bg-background overflow-hidden">
       <Toolbar />
 
       <div className="flex-1 flex overflow-hidden">
         {!isPanelCollapsed && (
-          <div className="w-72 border-r border-border flex flex-col bg-card">
+          <div className="lg-glass-thin w-72 border-r border-border flex flex-col">
             <LeftPanel />
           </div>
         )}
@@ -47,41 +47,32 @@ export function EditorInterface() {
         </div>
 
         {!isInspectorCollapsed && (
-          <div className="w-72 border-l border-border flex flex-col bg-card">
+          <div className="lg-glass-thin w-72 border-l border-border flex flex-col">
             <div className="flex-1 overflow-y-auto">
               <Inspector />
             </div>
             <div className="h-64 border-t border-border flex flex-col">
-              <div className="flex border-b border-border">
+              <div className="lg-segmented m-2">
                 <button
                   onClick={() => setBottomTab('layers')}
-                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors ${
-                    bottomTab === 'layers'
-                      ? 'text-foreground bg-background border-b-2 border-primary -mb-px'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                  }`}
+                  data-state={bottomTab === 'layers' ? 'on' : 'off'}
+                  className="flex items-center justify-center gap-1.5"
                 >
                   <Layers size={14} />
                   Layers
                 </button>
                 <button
                   onClick={() => setBottomTab('guides')}
-                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors ${
-                    bottomTab === 'guides'
-                      ? 'text-foreground bg-background border-b-2 border-primary -mb-px'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                  }`}
+                  data-state={bottomTab === 'guides' ? 'on' : 'off'}
+                  className="flex items-center justify-center gap-1.5"
                 >
                   <Ruler size={14} />
                   Guides
                 </button>
                 <button
                   onClick={() => setBottomTab('history')}
-                  className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors ${
-                    bottomTab === 'history'
-                      ? 'text-foreground bg-background border-b-2 border-primary -mb-px'
-                      : 'text-muted-foreground hover:text-foreground hover:bg-accent'
-                  }`}
+                  data-state={bottomTab === 'history' ? 'on' : 'off'}
+                  className="flex items-center justify-center gap-1.5"
                 >
                   <History size={14} />
                   History

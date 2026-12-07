@@ -62,7 +62,7 @@ const tts = await get("/api/tts/adapters");
 if (tts.ok) {
   const ids = (Array.isArray(tts.body) ? tts.body : []).map((a) => a?.id).filter(Boolean);
   console.log(`      TTS 适配器: ${ids.join(", ") || "（无）"}`);
-  if (ids.length <= 1) warnings.push("只有 mock 配音：安装 Edge TTS（bash services/edge-tts/setup.sh）或配置 Azure/CosyVoice 后重启服务端");
+  if (ids.length <= 1) warnings.push("只有 mock 配音：请确认 indexTTS2 服务已启动（/health 可达）后重启服务端");
 }
 
 const videogen = await get("/api/videogen/adapters");

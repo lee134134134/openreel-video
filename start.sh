@@ -1,9 +1,9 @@
 #!/bin/bash
-# OpenReel Video - Local Development Start Script
+# OpenVideo - Local Development Start Script
 
 set -e
 
-echo "=== OpenReel Video - Dev Setup ==="
+echo "=== OpenVideo - Dev Setup ==="
 
 # Install dependencies if needed
 if [ ! -d "node_modules" ]; then
@@ -19,34 +19,31 @@ if [ ! -f "packages/core/src/wasm/fft/build/fft.wasm" ] || \
   pnpm build:wasm
 fi
 
-# Start the local CosyVoice TTS service if it is not already up.
-# A launchd agent (video.openreel.cosyvoice) normally keeps it running at
-# login; this fallback covers machines where that agent is not installed.
-if ! curl -sf -m 2 http://127.0.0.1:8766/health >/dev/null 2>&1; then
-  if [ -x "services/cosyvoice/venv/bin/python" ]; then
-    echo "Starting CosyVoice TTS service on 127.0.0.1:8766..."
-    ( cd services/cosyvoice && nohup ./venv/bin/python serve.py >/tmp/cosyvoice.log 2>&1 & )
+# Start indexTTS2 (only TTS) if not already up.
+INDEXTTS_PORT="${INDEXTTS2_PORT:-8787}"
+if ! curl -sf -m 2 "http://127.0.0.1:${INDEXTTS_PORT}/health" >/dev/null 2>&1; then
+  if [ -x "services/indextts2/.venv/bin/python" ]; then
+    echo "Starting indexTTS2 on 127.0.0.1:${INDEXTTS_PORT}..."
+    ( cd services/indextts2 && nohup ./.venv/bin/python serve.py --host 127.0.0.1 --port "${INDEXTTS_PORT}" >/tmp/openvideo-indextts2.log 2>&1 & )
   else
-    echo "CosyVoice venv missing; run services/cosyvoice/setup.sh first."
+    echo "indexTTS2 venv missing; run services/indextts2/setup.sh first (python3)."
   fi
 fi
 
 # Start the API server (AI Studio, videogen, TTS, render, publish) unless it is
-# already answering. It is started after CosyVoice on purpose: TTS adapters are
-# registered at boot, so a CosyVoice service that comes up later is not seen
-# until the server restarts.
+# already answering.
 SERVER_PORT="$(sed -n 's/^PORT=//p' apps/server/.env 2>/dev/null | head -1)"
 SERVER_PORT="${SERVER_PORT:-4000}"
 if ! curl -sf -m 2 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1; then
   if [ -f "apps/server/.env" ]; then
     echo "Starting API server on http://localhost:${SERVER_PORT}/api ..."
-    ( cd apps/server && nohup pnpm dev >/tmp/openreel-server.log 2>&1 & )
+    ( cd apps/server && nohup pnpm dev >/tmp/openvideo-server.log 2>&1 & )
     for _ in $(seq 1 20); do
       curl -sf -m 1 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1 && break
       sleep 1
     done
     if ! curl -sf -m 1 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1; then
-      echo "API server did not answer yet; see /tmp/openreel-server.log"
+      echo "API server did not answer yet; see /tmp/openvideo-server.log"
     fi
   else
     echo "apps/server/.env missing: cp apps/server/.env.example apps/server/.env (skipping API server)."

@@ -59,6 +59,16 @@ export interface VideogenPromptPack {
 }
 
 
+export interface VideogenShotSpec {
+  shotSize?: "extreme-wide" | "wide" | "medium" | "close-up" | "extreme-close-up";
+  cameraMove?: string;
+  lighting?: string;
+  mood?: string;
+  pacing?: "slow" | "normal" | "fast";
+  /** Optional reference image URL/path for identity/style locking. */
+  referenceImage?: string;
+}
+
 export interface VideogenScenePlan {
   index: number;
   /** Narration / spoken lines for this scene. */
@@ -108,6 +118,14 @@ export interface VideogenScenePlan {
   characters?: string[];
   /** Normalized/expanded prompts produced by the prompt director. */
   promptPack?: VideogenPromptPack;
+  /** Structured shot spec for controllability (all optional, backward compatible). */
+  shotSpec?: VideogenShotSpec;
+  /** Lock this scene to skip regeneration when re-running a job. */
+  locked?: boolean;
+  /** Per-scene seed override for reproducible regeneration. */
+  seed?: number;
+  /** Optional reference image for identity/style lock. */
+  referenceImage?: string;
 }
 
 export interface VideogenPlanOptions {
@@ -123,6 +141,10 @@ export interface VideogenPlanOptions {
   /** BGM track asset ref, optional. */
   bgmRef?: string;
   bgmVolume?: number; // 0..1
+  /** Global seed for reproducible runs (scene seed overrides). */
+  seed?: number;
+  /** preview = faster/cheaper draft; final = full quality. */
+  qualityMode?: "preview" | "final";
 }
 
 export interface VideogenPlan {
@@ -228,6 +250,8 @@ export interface VideoEvalReport {
     overall: number;
     notes: string;
   };
+  /** Per-scene or pipeline checks (duration/audio sync/consistency hints). */
+  checks?: Array<{ name: string; passed: boolean; detail?: string }>;
   createdAt: string;
 }
 
@@ -250,6 +274,8 @@ export interface VideogenJobDTO {
   warnings?: string[];
   /** Automatic post-generation quality self-check (video eval). */
   eval?: VideoEvalReport;
+  /** Per-scene runtime status for controllability/regeneration. */
+  sceneStatus?: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }>;
   createdAt: string;
   updatedAt: string;
 }

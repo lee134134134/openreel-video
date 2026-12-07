@@ -6,6 +6,7 @@ import { SettingsService } from "../config/settings.module";
 import { ComfyUiService } from "./comfyui/service";
 import { generateVideoClip, readVideoGenConfig } from "./video-generation.client";
 import { isLocalOnly } from "./local-mode";
+import { ParallaxMotionService } from "./parallax-motion.service";
 
 export interface AnimateKeyframesInput {
   /** One or more keyframe images in order (first is required). */
@@ -58,6 +59,7 @@ export class KeyframeAnimationService {
   constructor(
     private readonly comfy: ComfyUiService,
     private readonly settings: SettingsService,
+    private readonly parallax: ParallaxMotionService,
   ) {}
 
   async animate(input: AnimateKeyframesInput): Promise<AnimateKeyframesResult> {
@@ -124,7 +126,19 @@ export class KeyframeAnimationService {
       }
     }
 
-    // 3) Local frame-sequence fallback: produce 24fps by interpolating between
+    // 3) Local 2.5D parallax (real depth/layer motion, no frozen frames).
+    try {
+      if (await this.parallax.available()) {
+        await this.parallax.animate({ input: first, output, width, height, fps, durationSec, motion: input.motion });
+        return { output, engine: "frame-sequence", framesUsed: 1, fps, durationSec, warnings };
+      }
+    } catch (error) {
+      const msg = String((error as Error)?.message ?? error).slice(0, 400);
+      this.logger.warn(`2.5D 视差失败，回退补帧: ${msg}`);
+      warnings.push(`parallax 失败: ${msg}`);
+    }
+
+    // 4) Local frame-sequence fallback: produce 24fps by interpolating between
     //    provided keyframes (or deriving motion frames from a single keyframe).
     try {
       await this.animateByFrameSequence({ keyframes, output, width, height, fps, durationSec, motion: input.motion });
@@ -135,7 +149,7 @@ export class KeyframeAnimationService {
       warnings.push(`frame-sequence 失败: ${msg}`);
     }
 
-    // 4) Final fallback: camera motion on still.
+    // 5) Final fallback: camera motion on still.
     await this.animateStill(first, output, width, height, fps, durationSec, input.motion);
     return { output, engine: "still-camera-move", framesUsed: 1, fps, durationSec, warnings };
   }
@@ -224,15 +238,17 @@ export class KeyframeAnimationService {
   /** Derive one coherent frame from a still using a gentle camera move. */
   private async deriveFrame(still: string, out: string, width: number, height: number, p: number, motion?: string): Promise<boolean> {
     const m = String(motion ?? "").toLowerCase();
-    // basic motion presets; default is slow push-in with slight drift.
-    let zoom = 1 + 0.10 * p;
-    let dx = (p - 0.5) * 36;
-    let dy = Math.sin(p * Math.PI) * 16;
-    if (m.includes("pull") || m.includes("out")) { zoom = 1.10 - 0.10 * p; }
-    if (m.includes("left")) { dx = 24 - 48 * p; dy = 0; }
-    if (m.includes("right")) { dx = -24 + 48 * p; dy = 0; }
-    if (m.includes("up")) { dy = 18 - 36 * p; dx = 0; }
-    if (m.includes("down")) { dy = -18 + 36 * p; dx = 0; }
+    // basic motion presets; default is a stronger push-in with visible drift.
+    let zoom = 1 + 0.14 * p;
+    let dx = (p - 0.5) * 40;
+    let dy = Math.sin(p * Math.PI) * 20;
+    if (m.includes("pull") || m.includes("out") || m === "zoom-out") { zoom = 1.14 - 0.14 * p; dx = 0; dy = 0; }
+    if (m === "zoom-in") { zoom = 1 + 0.16 * p; dx = 0; dy = 0; }
+    if (m.includes("left")) { zoom = 1.08; dx = 28 - 56 * p; dy = 0; }
+    if (m.includes("right")) { zoom = 1.08; dx = -28 + 56 * p; dy = 0; }
+    if (m.includes("up")) { zoom = 1.08; dy = 20 - 40 * p; dx = 0; }
+    if (m.includes("down")) { zoom = 1.08; dy = -20 + 40 * p; dx = 0; }
+    if (m === "static") { zoom = 1 + 0.03 * p; dx = Math.sin(p * Math.PI * 2) * 6; dy = Math.cos(p * Math.PI * 2) * 4; }
     const vf = [
       `scale=${Math.round(width * 1.2)}:${Math.round(height * 1.2)}:force_original_aspect_ratio=increase`,
       `crop=${Math.round(width * 1.2)}:${Math.round(height * 1.2)}`,

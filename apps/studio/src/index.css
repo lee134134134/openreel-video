@@ -1,3 +1,5 @@
+@import "@openreel/ui/styles/liquid-glass.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -25,8 +27,8 @@
     --t-disabled: 74 74 82;
 
     /* accents — OpenReel brand green (matches the main app) */
-    --accent: 34 197 94;
-    --accent-2: 74 222 128;
+    --accent: 0 113 227;
+    --accent-2: 10 132 255;
 
     /* semantic */
     --ok: 34 197 94;
@@ -35,8 +37,8 @@
     --info: 56 189 248;
 
     /* direct color vars for inline / JS-driven styles */
-    --accent-soft: rgba(34, 197, 94, 0.16);
-    --accent-2-soft: rgba(74, 222, 128, 0.16);
+    --accent-soft: rgba(0, 113, 227, 0.16);
+    --accent-2-soft: rgba(10, 132, 255, 0.16);
 
     --cat-input: #38bdf8;
     --cat-math: #94a3b8;
@@ -72,7 +74,7 @@
     margin: 0;
     background: rgb(var(--bg-base));
     color: rgb(var(--t-primary));
-    font-family: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-family: var(--lg-font);
     font-size: 12px;
     line-height: 1.4;
     font-feature-settings: "ss01", "cv11";

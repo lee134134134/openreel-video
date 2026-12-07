@@ -11,6 +11,7 @@ import { RenderModule } from "./render/render.module";
 import { PublishModule } from "./publish/publish.module";
 import { PluginsModule } from "./plugins/plugins.module";
 import { OrchestrationModule } from "./orchestration/orchestration.module";
+import { MaterialsModule } from "./materials/materials.module";
 import { HealthController } from "./health/health.controller";
 import { TasksController } from "./tasks/tasks.controller";
 
@@ -30,6 +31,7 @@ import { TasksController } from "./tasks/tasks.controller";
     PublishModule,
     PluginsModule,
     OrchestrationModule,
+    MaterialsModule,
   ],
   controllers: [HealthController, TasksController],
 })

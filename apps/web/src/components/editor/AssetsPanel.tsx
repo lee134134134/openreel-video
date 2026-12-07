@@ -1559,10 +1559,10 @@ export const AssetsPanel: React.FC = () => {
               aria-pressed={isActive}
               title={tab.label}
               onClick={() => setActiveTab(tab.value)}
-              className={`group flex h-16 w-[68px] shrink-0 flex-col items-center justify-center gap-1 rounded-[10px] px-1 py-2 text-[10px] leading-tight tracking-tight transition-colors ${
+              className={`lg-btn group h-16 w-[68px] shrink-0 flex-col gap-1 rounded-[14px] px-1 py-2 text-[10px] leading-tight tracking-tight ${
                 isActive
-                  ? "bg-selected text-accent font-semibold"
-                  : "text-fg-muted font-medium"
+                  ? "lg-btn--secondary text-accent font-semibold"
+                  : "lg-btn--ghost text-fg-muted font-medium"
               }`}
             >
               <Icon size={20} strokeWidth={isActive ? 1.8 : 1.7} />

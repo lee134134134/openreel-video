@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ComfyUiClient, readComfyUiConfig, type ComfyUiConfig } from "./client";
+import { ComfyUiClient, promptErrorText, readComfyUiConfig, type ComfyUiConfig } from "./client";
 
 // 1x1 transparent PNG.
 const PNG = Buffer.from(
@@ -17,6 +17,7 @@ interface FakeState {
   uploadBody?: string;
   viewed?: string;
   entry: Record<string, unknown>;
+  objectInfoHits: number;
 }
 
 function startFake(state: FakeState): Promise<{ server: http.Server; url: string }> {
@@ -25,6 +26,16 @@ function startFake(state: FakeState): Promise<{ server: http.Server; url: string
     if (url.pathname === "/system_stats") {
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify({ system: { comfyui_version: "fake" } }));
+      return;
+    }
+    if (url.pathname === "/object_info") {
+      state.objectInfoHits += 1;
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({
+        CheckpointLoaderSimple: {
+          input: { required: { ckpt_name: [["v1-5-pruned-emaonly.safetensors"], {}] } },
+        },
+      }));
       return;
     }
     if (url.pathname === "/upload/image") {
@@ -125,6 +136,7 @@ describe("ComfyUiClient", () => {
   beforeEach(async () => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), "comfy-"));
     state = {
+      objectInfoHits: 0,
       entry: {
         status: { status_str: "success", completed: true },
         outputs: {
@@ -144,6 +156,36 @@ describe("ComfyUiClient", () => {
 
   it("health checks without throwing", async () => {
     expect(await client.health()).toBe(true);
+  });
+
+  it("caches /object_info between calls", async () => {
+    const first = await client.objectInfo();
+    await client.objectInfo();
+    expect(state.objectInfoHits).toBe(1);
+    expect(first.CheckpointLoaderSimple).toBeDefined();
+  });
+
+  it("formats ComfyUI validation errors with node, value and allowed options", () => {
+    const text = promptErrorText(JSON.stringify({
+      error: { type: "prompt_outputs_failed_validation", message: "Prompt outputs failed validation" },
+      node_errors: {
+        "1": {
+          class_type: "CheckpointLoaderSimple",
+          errors: [{
+            type: "value_not_in_list",
+            message: "Value not in list",
+            extra_info: {
+              input_name: "ckpt_name",
+              input_config: [["v1-5-pruned-emaonly.safetensors"], { tooltip: "" }],
+              received_value: "sd_xl_base_1.0.safetensors",
+            },
+          }],
+        },
+      },
+    }));
+    expect(text).toContain("节点 1 (CheckpointLoaderSimple).ckpt_name");
+    expect(text).toContain('当前值 "sd_xl_base_1.0.safetensors"');
+    expect(text).toContain("可选: v1-5-pruned-emaonly.safetensors");
   });
 
   it("runs a workflow, downloads the output PNG and reports image kind", async () => {

@@ -23,8 +23,10 @@
 - [~] P3-2 (deferred) 剪映草稿导出插件（可选）
 
 ## 验证
-- [ ] 每项完成后：相关 typecheck/vitest；必要时重启服务端并 smoke test
-- [ ] 最终：记录变更、风险、未完成项
+- [x] 每项完成后：相关 typecheck/vitest；必要时重启服务端并 smoke test
+- [x] 最终：记录变更、风险、未完成项
+  - 2026-12-07：server/web/studio/image/desktop typecheck 全过；core 181 files/1409 passed，server 28 files/144 passed，web 213 files/1206 passed（均含跳过项的说明）。
+  - 未完成项：P3-2 剪映草稿导出（deferred，见实施说明）；C1/C2/D2 的真机 E2E 验收属于人工步骤。
 
 ## 实施说明
 - P3-2 剪映草稿导出为生态强绑定能力，已预留导出包接口（publish-pack）；完整剪映草稿插件建议后续独立插件化。

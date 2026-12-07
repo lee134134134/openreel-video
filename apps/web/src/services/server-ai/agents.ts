@@ -84,6 +84,22 @@ export function runVideogenJob(jobId: string): Promise<VideogenJobDTO> {
   return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/run`, jsonPost({}));
 }
 
+export function updateVideogenScene(
+  jobId: string,
+  sceneIndex: number,
+  patch: Record<string, unknown>,
+): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/scenes/${sceneIndex}`, jsonPost(patch));
+}
+
+export function regenerateVideogenScene(
+  jobId: string,
+  sceneIndex: number,
+  patch?: Record<string, unknown>,
+): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/scenes/${sceneIndex}/regenerate`, jsonPost(patch ?? {}));
+}
+
 export function getVideogenJob(jobId: string): Promise<VideogenJobDTO> {
   return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}`);
 }

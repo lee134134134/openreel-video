@@ -123,6 +123,7 @@ export class SqliteService implements OnModuleDestroy {
       this.ensureColumn("videogen_jobs", "warnings", "warnings TEXT");
       this.ensureColumn("videogen_jobs", "project_id", "project_id TEXT");
       this.ensureColumn("videogen_jobs", "eval_json", "eval_json TEXT");
+      this.ensureColumn("videogen_jobs", "scene_status_json", "scene_status_json TEXT");
       this.ensureColumn("publish_records", "scheduled_at", "scheduled_at TEXT");
       this.ensureColumn("publish_records", "idempotency_key", "idempotency_key TEXT");
       this.ensureColumn("publish_records", "requested_via", "requested_via TEXT");

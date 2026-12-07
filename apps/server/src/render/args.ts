@@ -33,6 +33,8 @@ export interface AssembleSegment {
   frames?: string[];
   /** Loop short generated clips so the scene still fills its narration length. */
   loop?: boolean;
+  /** Poster still used when a generated clip has no decodable video stream. */
+  still?: string;
 }
 
 /** Camera moves the composition can animate on still images. */

@@ -49,7 +49,7 @@ export const ToolcraftClickableCard = React.forwardRef<
         aria-label={label}
         disabled={disabled || isDisabled}
         className={cn(
-          "group/toolcraft-clickable-card min-w-0 rounded-[7px] border text-left transition-[background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
+          "group/toolcraft-clickable-card min-w-0 rounded-[7px] border text-left transition-[background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 active:border-accent/60 active:bg-selected active:scale-[0.995]",
           variant === "default" && "border-border bg-bg-1 hover:bg-bg-2",
           variant === "muted" && "border-transparent bg-bg-2 hover:bg-bg-3",
           variant === "transparent" && "border-transparent bg-transparent hover:bg-bg-2",

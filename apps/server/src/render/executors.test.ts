@@ -32,3 +32,42 @@ describe("transcode executor", () => {
     expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
   }, 20000);
 });
+
+describe("assembly executor clip validation", () => {
+  it.skipIf(!ffmpegReady)("rejects a streamless clip with a readable error", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-test-"));
+    temporary.push(dir);
+    const broken = path.join(dir, "broken.mp4");
+    const made = await run(["-y", "-f", "lavfi", "-i", "color=c=black:s=320x240", "-frames:v", "0", broken]);
+    expect(made.code).toBe(0);
+    expect(fs.statSync(broken).size).toBeLessThan(1024);
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "assembly", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    await expect(executeRenderJob(row, {
+      segments: [{ path: broken, durationSec: 1 }],
+      width: 320, height: 240, fps: 24,
+    }, { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" })).rejects.toThrow(/没有可解码画面/);
+  }, 20000);
+
+  it.skipIf(!ffmpegReady)("falls back to the poster still when a clip has no video stream", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-test-"));
+    temporary.push(dir);
+    const broken = path.join(dir, "broken.mp4");
+    await run(["-y", "-f", "lavfi", "-i", "color=c=black:s=320x240", "-frames:v", "0", broken]);
+    const still = path.join(dir, "still.png");
+    const stillMade = await run(["-y", "-f", "lavfi", "-i", "color=c=0x334455:s=320x240", "-frames:v", "1", still]);
+    expect(stillMade.code).toBe(0);
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "assembly", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const result = await executeRenderJob(row, {
+      segments: [{ path: broken, still, durationSec: 1 }],
+      width: 320, height: 240, fps: 24,
+    }, { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" });
+    expect(fs.existsSync(result.outputPath)).toBe(true);
+    expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
+  }, 30000);
+});

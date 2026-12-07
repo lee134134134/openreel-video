@@ -8,6 +8,7 @@ import {
   type ComfyUiConfig,
 } from "./client";
 import { fillWorkflow, loadWorkflow } from "./workflows";
+import { resolveWorkflowModels, type ComfyObjectInfo, type PreparedWorkflow } from "./models";
 
 export interface ComfyImageInput {
   prompt: string;
@@ -89,6 +90,30 @@ export class ComfyUiService {
     return this.healthValue;
   }
 
+  /**
+   * Validate a filled workflow against the models this ComfyUI actually has
+   * installed: substitute a missing model with an installed one when possible,
+   * and fail with an actionable message when a whole category is empty.
+   * If `/object_info` is unreachable we submit as-is and let ComfyUI validate.
+   */
+  private async prepare(
+    client: ComfyUiClient,
+    workflow: Record<string, unknown>,
+  ): Promise<PreparedWorkflow> {
+    let info: ComfyObjectInfo;
+    try {
+      info = await client.objectInfo();
+    } catch (error) {
+      this.logger.warn(
+        `ComfyUI 模型列表不可用，跳过工作流校验: ${String((error as Error)?.message ?? error).slice(0, 200)}`,
+      );
+      return { workflow, warnings: [] };
+    }
+    const prepared = resolveWorkflowModels(workflow, info);
+    for (const warning of prepared.warnings) this.logger.warn(warning);
+    return prepared;
+  }
+
   async generateImage(input: ComfyImageInput): Promise<{ path: string; engine: "comfyui"; warnings?: string[] }> {
     const client = this.currentClient();
     const config = this.config();
@@ -109,8 +134,13 @@ export class ComfyUiService {
         for (const [index, file] of refs.entries()) {
           values[`REF_IMAGE_${index + 1}`] = await client.uploadImage(file);
         }
-        const result = await client.run(fillWorkflow(loadWorkflow(config.refWorkflow), values), input.output);
-        return { path: result.path, engine: "comfyui" };
+        const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.refWorkflow), values));
+        const result = await client.run(prepared.workflow, input.output);
+        return {
+          path: result.path,
+          engine: "comfyui",
+          ...(prepared.warnings.length ? { warnings: prepared.warnings } : {}),
+        };
       } catch (error) {
         const msg = String((error as Error)?.message ?? error).slice(0, 300);
         this.logger.warn(`ComfyUI 角色参考工作流失败，回退普通 T2I: ${msg}`);
@@ -118,8 +148,10 @@ export class ComfyUiService {
       }
     }
 
-    const result = await client.run(fillWorkflow(loadWorkflow(config.t2iWorkflow), baseValues), input.output);
-    return { path: result.path, engine: "comfyui", ...(warnings.length ? { warnings } : {}) };
+    const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.t2iWorkflow), baseValues));
+    const result = await client.run(prepared.workflow, input.output);
+    const allWarnings = [...warnings, ...prepared.warnings];
+    return { path: result.path, engine: "comfyui", ...(allWarnings.length ? { warnings: allWarnings } : {}) };
   }
 
   async generateVideo(input: ComfyVideoInput): Promise<{ path: string; engine: "comfyui-flf2v" | "comfyui-i2v" }> {
@@ -149,7 +181,8 @@ export class ComfyUiService {
     let result: Awaited<ReturnType<ComfyUiClient["run"]>> | undefined;
     if (last && config.flf2vWorkflow) {
       try {
-        result = await client.run(fillWorkflow(loadWorkflow(config.flf2vWorkflow), values), input.output);
+        const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.flf2vWorkflow), values));
+        result = await client.run(prepared.workflow, input.output);
         engine = "comfyui-flf2v";
       } catch (error) {
         this.logger.warn(
@@ -161,7 +194,8 @@ export class ComfyUiService {
       if (!config.i2vWorkflow) {
         throw new Error("首尾帧工作流失败且未配置 I2V 工作流，无法生成视频");
       }
-      result = await client.run(fillWorkflow(loadWorkflow(config.i2vWorkflow), values), input.output);
+      const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.i2vWorkflow), values));
+      result = await client.run(prepared.workflow, input.output);
       engine = "comfyui-i2v";
     }
 

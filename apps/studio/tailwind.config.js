@@ -7,6 +7,20 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Apple system grays replace Tailwind's zinc so every existing
+        // zinc-* surface inherits the Apple neutral scale.
+        zinc: {
+          950: "#0a0a0c",
+          900: "#1c1c1e",
+          800: "#2c2c2e",
+          700: "#3a3a3c",
+          600: "#48484a",
+          500: "#636366",
+          400: "#8e8e93",
+          300: "#aeaeb2",
+          200: "#d1d1d6",
+          100: "#e5e5ea",
+        },
         base: rgb("--bg-base"),
         panel: rgb("--bg-panel"),
         elev1: rgb("--bg-elev-1"),

@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes } from "react";
 import { cn } from "../lib/cn";
 
-type Variant = "default" | "primary" | "ghost";
+type Variant = "default" | "primary" | "glass" | "ghost";
 type Size = "default" | "sm";
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -11,19 +11,25 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const VARIANT: Record<Variant, string> = {
-  default: "border-border bg-elev1 text-text-primary hover:bg-hover",
-  primary: "border-accent bg-accent text-white hover:brightness-110",
-  ghost: "border-transparent bg-transparent text-text-secondary hover:bg-hover hover:text-text-primary",
+  default: "lg-btn--secondary",
+  primary: "lg-btn--primary",
+  glass: "lg-btn--glass",
+  ghost: "lg-btn--ghost",
 };
 
+/**
+ * Studio button. Anatomy (pill radius, Apple motion, focus ring,
+ * liquid-glass material) comes from the shared `lg-btn` layer so it
+ * matches web and image exactly.
+ */
 export function Button({ variant = "default", size = "default", icon = false, className, children, ...rest }: ButtonProps) {
   return (
     <button
       className={cn(
-        "inline-flex h-6 flex-shrink-0 items-center gap-1.5 whitespace-nowrap rounded border px-2.5 text-[11px]",
+        "lg-btn",
+        size === "default" ? "lg-btn--sm" : "lg-btn--xs",
         VARIANT[variant],
-        size === "sm" && "h-[22px] px-2 py-0.5 text-[10px]",
-        icon && "grid w-6 place-items-center px-0",
+        icon && "lg-btn--icon-xs",
         className,
       )}
       {...rest}

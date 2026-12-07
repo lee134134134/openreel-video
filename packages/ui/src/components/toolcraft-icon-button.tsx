@@ -43,7 +43,7 @@ export const ToolcraftIconButton = React.forwardRef<
         title={title ?? label}
         disabled={resolvedDisabled}
         className={cn(
-          "inline-flex shrink-0 items-center justify-center rounded-[7px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+          "lg-btn",
           iconButtonSizeClassName[size] ?? iconButtonSizeClassName.sm,
           iconButtonVariantClassName[variant] ?? iconButtonVariantClassName.ghost,
           className,
@@ -59,16 +59,17 @@ export const ToolcraftIconButton = React.forwardRef<
 ToolcraftIconButton.displayName = "ToolcraftIconButton"
 
 const iconButtonSizeClassName: Record<string, string> = {
-  lg: "h-9 w-9",
-  md: "h-8 w-8",
-  sm: "h-7 w-7",
+  lg: "lg-btn--icon",
+  md: "lg-btn--icon-sm",
+  sm: "lg-btn--icon-xs",
 }
 
 const iconButtonVariantClassName: Record<string, string> = {
-  destructive: "bg-status-error/12 text-status-error hover:bg-status-error/20",
-  ghost: "bg-transparent text-fg-muted hover:bg-bg-2 hover:text-fg",
-  primary: "bg-accent text-accent-fg hover:bg-accent/90",
-  secondary: "border border-border bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg",
+  destructive: "lg-btn--destructive",
+  ghost: "lg-btn--ghost",
+  primary: "lg-btn--primary",
+  secondary: "lg-btn--secondary",
+  glass: "lg-btn--glass",
 }
 
 function renderIcon(

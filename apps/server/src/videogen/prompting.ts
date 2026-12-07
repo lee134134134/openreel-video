@@ -38,6 +38,18 @@ export const CINEMATIC_NEGATIVE_PROMPT = [
   "blurry",
   "plastic skin",
   "oversaturated",
+  "flicker",
+  "frame flicker",
+  "temporal artifacts",
+  "jitter",
+  "warped hands",
+  "extra fingers",
+  "deformed limbs",
+  "bad anatomy",
+  "face distortion",
+  "object morphing",
+  "floating objects",
+  "physically impossible motion",
 ].join(", ");
 
 /** Identity drift is the most common failure of multi-shot AI films. */

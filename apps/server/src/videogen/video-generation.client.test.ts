@@ -11,14 +11,15 @@ afterEach(() => {
 });
 
 describe("video generation config", () => {
-  it("stays disabled unless both URL and key are present", () => {
+  it("stays disabled without a base URL and allows keyless local endpoints", () => {
     delete process.env.VIDEO_BASE_URL;
     delete process.env.VIDEO_API_KEY;
     expect(readVideoGenConfig()).toBeUndefined();
     process.env.VIDEO_BASE_URL = "https://video.example.com/";
-    expect(readVideoGenConfig()).toBeUndefined();
-    process.env.VIDEO_API_KEY = "k";
     expect(readVideoGenConfig()?.baseUrl).toBe("https://video.example.com");
+    expect(readVideoGenConfig()?.apiKey).toBe("");
+    process.env.VIDEO_API_KEY = "k";
+    expect(readVideoGenConfig()?.apiKey).toBe("k");
   });
 
   it("normalizes mode, style and polling defaults", () => {

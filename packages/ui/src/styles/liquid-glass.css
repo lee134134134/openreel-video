@@ -1,0 +1,464 @@
+/* ============================================================
+   Apple Liquid Glass — shared design layer for every OpenReel app
+   ------------------------------------------------------------
+   Plain CSS on purpose: no Tailwind directives, no @apply. Every
+   app imports this from its own index.css and gets the same
+   tokens, materials and button anatomy regardless of its local
+   Tailwind theme.
+   ============================================================ */
+
+@layer base, components, lg, utilities;
+
+:root {
+  /* ── Apple system palette ─────────────────────────────────── */
+  --lg-blue: #0071e3;
+  --lg-blue-hover: #0077ed;
+  --lg-blue-active: #0066cc;
+  --lg-blue-soft: rgba(0, 113, 227, 0.12);
+  --lg-red: #ff3b30;
+  --lg-red-soft: rgba(255, 59, 48, 0.12);
+  --lg-green: #34c759;
+  --lg-orange: #ff9500;
+  --lg-yellow: #ffcc00;
+  --lg-purple: #af52de;
+  --lg-pink: #ff2d55;
+  --lg-teal: #30b0c7;
+  --lg-indigo: #5856d6;
+
+  /* ── ink & surfaces (light) ──────────────────────────────── */
+  --lg-ink: #1d1d1f;
+  --lg-ink-2: #3a3a3c;
+  --lg-ink-3: #6e6e73;
+  --lg-ink-muted: #86868b;
+  --lg-canvas: #ffffff;
+  --lg-surface: #f5f5f7;
+  --lg-surface-2: #ececf0;
+  --lg-hairline: rgba(0, 0, 0, 0.09);
+  --lg-hairline-strong: rgba(0, 0, 0, 0.16);
+
+  /* ── typography ─────────────────────────────────────────── */
+  --lg-font:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Segoe UI", system-ui, sans-serif;
+  --lg-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* ── geometry ───────────────────────────────────────────── */
+  --lg-radius-xs: 8px;
+  --lg-radius-sm: 12px;
+  --lg-radius-md: 16px;
+  --lg-radius-lg: 22px;
+  --lg-radius-xl: 28px;
+  --lg-radius-pill: 999px;
+
+  /* ── liquid glass material (light) ──────────────────────── */
+  --lg-glass-bg: rgba(255, 255, 255, 0.58);
+  --lg-glass-bg-strong: rgba(255, 255, 255, 0.74);
+  --lg-glass-bg-thin: rgba(255, 255, 255, 0.42);
+  --lg-glass-border: rgba(255, 255, 255, 0.65);
+  --lg-glass-edge: rgba(0, 0, 0, 0.08);
+  --lg-glass-highlight: rgba(255, 255, 255, 0.95);
+  --lg-glass-shadow: 0 10px 40px rgba(0, 0, 0, 0.10);
+  --lg-glass-blur: 28px;
+  --lg-glass-saturate: 190%;
+  --lg-glass-tint: rgba(255, 255, 255, 0.06);
+
+  /* ambient aurora that the glass refracts */
+  --lg-ambient:
+    radial-gradient(1200px 800px at 10% -10%, rgba(0, 113, 227, 0.16), transparent 60%),
+    radial-gradient(1000px 700px at 100% 0%, rgba(175, 82, 222, 0.12), transparent 55%),
+    radial-gradient(900px 700px at 50% 115%, rgba(48, 176, 199, 0.12), transparent 60%);
+
+  color-scheme: light;
+}
+
+[data-theme="dark"],
+.dark {
+  --lg-ink: #f5f5f7;
+  --lg-ink-2: #d1d1d6;
+  --lg-ink-3: #a1a1a6;
+  --lg-ink-muted: #8e8e93;
+  --lg-canvas: #000000;
+  --lg-surface: #1c1c1e;
+  --lg-surface-2: #2c2c2e;
+  --lg-hairline: rgba(255, 255, 255, 0.10);
+  --lg-hairline-strong: rgba(255, 255, 255, 0.18);
+
+  --lg-glass-bg: rgba(30, 30, 32, 0.55);
+  --lg-glass-bg-strong: rgba(30, 30, 32, 0.72);
+  --lg-glass-bg-thin: rgba(30, 30, 32, 0.38);
+  --lg-glass-border: rgba(255, 255, 255, 0.14);
+  --lg-glass-edge: rgba(0, 0, 0, 0.45);
+  --lg-glass-highlight: rgba(255, 255, 255, 0.22);
+  --lg-glass-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  --lg-glass-tint: rgba(255, 255, 255, 0.04);
+
+  --lg-ambient:
+    radial-gradient(1200px 800px at 10% -10%, rgba(10, 132, 255, 0.20), transparent 60%),
+    radial-gradient(1000px 700px at 100% 0%, rgba(175, 82, 222, 0.16), transparent 55%),
+    radial-gradient(900px 700px at 50% 115%, rgba(48, 176, 199, 0.14), transparent 60%);
+
+  color-scheme: dark;
+}
+
+/* ── ambient backdrop ──────────────────────────────────────
+   Put on the app shell (or body) so glass layers have colour
+   to refract. Restrained on purpose: Apple, not vaporwave. */
+.lg-ambient {
+  background-image: var(--lg-ambient);
+  background-attachment: fixed;
+}
+
+/* ── liquid glass materials ─────────────────────────────── */
+.lg-glass,
+.lg-glass-strong,
+.lg-glass-thin {
+  position: relative;
+  isolation: isolate;
+  background: var(--lg-glass-bg);
+  -webkit-backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+  backdrop-filter: blur(var(--lg-glass-blur)) saturate(var(--lg-glass-saturate));
+  border: 1px solid var(--lg-glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-glass-highlight),
+    inset 0 -1px 0 0 rgba(0, 0, 0, 0.05),
+    0 1px 2px rgba(0, 0, 0, 0.06),
+    var(--lg-glass-shadow);
+}
+
+.lg-glass-strong {
+  background: var(--lg-glass-bg-strong);
+}
+
+.lg-glass-thin {
+  background: var(--lg-glass-bg-thin);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(18px) saturate(160%);
+}
+
+/* specular sheen + inner refraction rim */
+.lg-glass::before,
+.lg-glass-strong::before,
+.lg-glass-thin::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28), transparent 32%),
+    radial-gradient(130% 55% at 18% 0%, rgba(255, 255, 255, 0.30), transparent 55%);
+  opacity: 0.75;
+}
+
+[data-theme="dark"] .lg-glass::before,
+[data-theme="dark"] .lg-glass-strong::before,
+[data-theme="dark"] .lg-glass-thin::before,
+.dark .lg-glass::before,
+.dark .lg-glass-strong::before,
+.dark .lg-glass-thin::before {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), transparent 34%),
+    radial-gradient(130% 55% at 18% 0%, rgba(255, 255, 255, 0.12), transparent 55%);
+}
+
+.lg-glass-pill {
+  border-radius: var(--lg-radius-pill);
+}
+
+@layer lg {
+/* ── unified button anatomy ─────────────────────────────────
+   One button system for every app. Apps can still lay out
+   buttons however they like, but the anatomy, radii, motion,
+   focus ring and colours come from here. */
+.lg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--lg-radius-pill);
+  font-family: var(--lg-font);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 0.18s ease,
+    color 0.18s ease,
+    border-color 0.18s ease,
+    box-shadow 0.18s ease,
+    transform 0.12s cubic-bezier(0.2, 0.8, 0.2, 1),
+    opacity 0.18s ease;
+}
+
+.lg-btn:active {
+  transform: scale(0.96);
+}
+
+.lg-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.35);
+}
+
+.lg-btn:disabled,
+.lg-btn[aria-disabled="true"] {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* primary CTA — Apple Action Blue pill */
+.lg-btn--primary {
+  background: var(--lg-blue);
+  color: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), 0 6px 18px rgba(0, 113, 227, 0.22);
+}
+
+.lg-btn--primary:hover {
+  background: var(--lg-blue-hover);
+}
+
+.lg-btn--primary:active {
+  background: var(--lg-blue-active);
+}
+
+/* secondary / glass pill */
+.lg-btn--secondary,
+.lg-btn--glass {
+  background: var(--lg-glass-bg-strong);
+  color: var(--lg-ink);
+  border-color: var(--lg-glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-glass-highlight),
+    0 1px 2px rgba(0, 0, 0, 0.06);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+}
+
+.lg-btn--secondary:hover,
+.lg-btn--glass:hover {
+  background: var(--lg-glass-bg);
+  color: var(--lg-ink);
+}
+
+.lg-btn--secondary:active,
+.lg-btn--glass:active {
+  background: var(--lg-glass-bg-thin);
+}
+
+/* outline */
+.lg-btn--outline {
+  background: transparent;
+  color: var(--lg-ink);
+  border-color: var(--lg-hairline-strong);
+}
+
+.lg-btn--outline:hover {
+  background: var(--lg-blue-soft);
+  border-color: var(--lg-blue);
+  color: var(--lg-blue);
+}
+
+/* ghost */
+.lg-btn--ghost {
+  background: transparent;
+  color: var(--lg-ink-2);
+}
+
+.lg-btn--ghost:hover {
+  background: var(--lg-glass-bg-strong);
+  color: var(--lg-ink);
+}
+
+/* destructive */
+.lg-btn--destructive {
+  background: var(--lg-red);
+  color: #fff;
+}
+
+.lg-btn--destructive:hover {
+  filter: brightness(1.06);
+}
+
+/* link */
+.lg-btn--link {
+  background: transparent;
+  color: var(--lg-blue);
+  padding: 0;
+  height: auto;
+}
+
+.lg-btn--link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* sizes */
+.lg-btn--xs {
+  height: 24px;
+  padding: 0 10px;
+  font-size: 11px;
+  gap: 4px;
+}
+
+.lg-btn--sm {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.lg-btn--lg {
+  height: 44px;
+  padding: 0 24px;
+  font-size: 15px;
+}
+
+.lg-btn--icon {
+  width: 34px;
+  padding: 0;
+}
+
+.lg-btn--icon-sm {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+}
+
+.lg-btn--icon-xs {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+}
+
+.lg-btn svg {
+  flex-shrink: 0;
+}
+
+/* ── unified segmented control ─────────────────────────── */
+.lg-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--lg-radius-pill);
+  background: var(--lg-glass-bg-thin);
+  border: 1px solid var(--lg-glass-border);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+
+.lg-segmented > button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--lg-radius-pill);
+  background: transparent;
+  color: var(--lg-ink-3);
+  font-family: var(--lg-font);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.lg-segmented > button:hover {
+  color: var(--lg-ink);
+}
+
+.lg-segmented > button[aria-checked="true"],
+.lg-segmented > button[data-state="on"],
+.lg-segmented > button[data-state="active"] {
+  background: var(--lg-canvas);
+  color: var(--lg-ink);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.dark .lg-segmented > button[aria-checked="true"],
+[data-theme="dark"] .lg-segmented > button[aria-checked="true"] {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+
+}
+
+/* ── glass dialog / popover surface ─────────────────────── */
+.lg-dialog {
+  border-radius: var(--lg-radius-xl);
+  background: var(--lg-glass-bg-strong);
+  -webkit-backdrop-filter: blur(36px) saturate(200%);
+  backdrop-filter: blur(36px) saturate(200%);
+  border: 1px solid var(--lg-glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-glass-highlight),
+    0 32px 80px rgba(0, 0, 0, 0.22);
+  color: var(--lg-ink);
+  font-family: var(--lg-font);
+}
+
+.lg-menu {
+  border-radius: var(--lg-radius-md);
+  background: var(--lg-glass-bg-strong);
+  -webkit-backdrop-filter: blur(30px) saturate(190%);
+  backdrop-filter: blur(30px) saturate(190%);
+  border: 1px solid var(--lg-glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-glass-highlight),
+    0 18px 50px rgba(0, 0, 0, 0.18);
+  color: var(--lg-ink);
+  font-family: var(--lg-font);
+}
+
+@layer lg {
+/* ── typography helpers ────────────────────────────────── */
+.lg-display {
+  font-family: var(--lg-font);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.lg-title {
+  font-family: var(--lg-font);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.lg-body {
+  font-family: var(--lg-font);
+  font-size: 17px;
+  line-height: 1.47;
+  letter-spacing: -0.022em;
+}
+
+
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lg-btn,
+  .lg-segmented > button {
+    transition: none;
+  }
+  .lg-btn:active {
+    transform: none;
+  }
+}
+
+/* Graceful fallback where backdrop-filter is unsupported. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .lg-glass,
+  .lg-glass-strong,
+  .lg-glass-thin,
+  .lg-btn--secondary,
+  .lg-btn--glass,
+  .lg-dialog,
+  .lg-menu {
+    background: var(--lg-canvas);
+  }
+}

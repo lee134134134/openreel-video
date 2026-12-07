@@ -384,7 +384,7 @@ export const Toolbar: React.FC = () => {
   ];
 
   return (
-    <header className="h-[60px] flex items-center gap-2 px-2 sm:gap-[18px] sm:px-[18px] bg-bg-1 border-b border-border shrink-0 z-30 relative">
+    <header className="lg-glass h-[60px] flex items-center gap-2 px-2 sm:gap-[18px] sm:px-[18px] bg-bg-1 border-b border-border shrink-0 z-30 relative">
 
       <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent" aria-label="AI 工作台">
         AI 工作台
@@ -421,7 +421,7 @@ export const Toolbar: React.FC = () => {
           <button
             type="button"
             onClick={handleCancelExport}
-            className="flex items-center gap-1.5 rounded-[8px] bg-bg-3 px-[18px] py-[9px] text-[13px] font-semibold text-fg-2"
+            className="lg-btn lg-btn--secondary lg-btn--sm"
           >
             <Icon name="square.and.arrow.up" size={13} ariaHidden />
             {`${Math.round(exportState.progress)}%`}
@@ -431,7 +431,7 @@ export const Toolbar: React.FC = () => {
           <button
             type="button"
             onClick={resetError}
-            className="flex max-w-[180px] items-center gap-1.5 truncate rounded-[8px] bg-destructive px-[18px] py-[9px] text-[13px] font-semibold text-destructive-foreground"
+            className="lg-btn lg-btn--destructive lg-btn--sm max-w-[180px] truncate"
           >
             <span className="truncate">{exportState.error}</span>
             <Icon name="xmark" size={11} ariaHidden />
@@ -440,7 +440,7 @@ export const Toolbar: React.FC = () => {
           <button
             type="button"
             disabled
-            className="flex items-center gap-1.5 rounded-[8px] bg-bg-3 px-[18px] py-[9px] text-[13px] font-semibold text-fg-2"
+            className="lg-btn lg-btn--secondary lg-btn--sm"
           >
             <Icon name="checkmark" size={13} ariaHidden />
             已保存！
@@ -452,7 +452,7 @@ export const Toolbar: React.FC = () => {
               onClick={openExportDialog}
               disabled={!hasTimelineContent}
               title={hasTimelineContent ? "选择导出设置" : "请先向时间线添加媒体或文字再导出"}
-              className="rounded-l-[8px] rounded-r-none bg-accent px-[18px] py-[9px] text-[13px] font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed"
+              className="lg-btn lg-btn--primary lg-btn--sm rounded-r-none"
             >
               导出
             </button>

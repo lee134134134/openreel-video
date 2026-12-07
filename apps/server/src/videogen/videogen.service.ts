@@ -8,9 +8,11 @@ import { StorageService } from "../storage/storage.service";
 import { SettingsService } from "../config/settings.module";
 import { RenderService } from "../render/render.service";
 import { selectPreferredTts } from "../tts/adapter-context";
-import { probeVideoDurationUse, run } from "../render/ffmpeg.utils";
+import { hasVideoStreamUse, probeVideoDurationUse, run } from "../render/ffmpeg.utils";
 import { VideoEvalService } from "./video-eval.service";
 import { isLocalOnly } from "./local-mode";
+import { readImageGenConfig } from "./image-generation.client";
+import { ComfyUiService } from "./comfyui/service";
 
 export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number): { width: number; height: number } {
   const base = res;
@@ -41,8 +43,20 @@ export class VideogenService {
     const now = this.sqlite.now();
     this.sqlite.get().prepare(
       "INSERT INTO videogen_jobs (id, state, progress, stage, error, plan, adapter_id, project_id, duration_sec, video_path, created_at, updated_at) VALUES (?, 'draft', 0, NULL, NULL, ?, ?, ?, NULL, NULL, ?, ?)",
-    ).run(id, JSON.stringify(this.normalizePlan(plan)), adapterId ?? "cinematic", projectId ?? null, now, now);
+    ).run(id, JSON.stringify(this.normalizePlan(plan)), this.resolveAdapterId(adapterId), projectId ?? null, now, now);
     return this.get(id)!;
+  }
+
+  /**
+   * Pick an adapter that can actually produce output in the current environment.
+   * "cinematic" can always produce a real MP4: real AI stills when ComfyUI/IMAGE_*
+   * is configured, otherwise a text-relevant local card animated with camera motion.
+   * "local-compose" remains available as an explicit fallback (slide-deck style).
+   */
+  private resolveAdapterId(requested?: string): string {
+    const id = requested?.trim() || "auto";
+    if (id && id !== "auto") return id;
+    return "cinematic";
   }
 
   /** Agent-authored plans can be structurally incomplete; fill safe defaults
@@ -54,20 +68,28 @@ export class VideogenService {
     // Landscape is the default for all generated videos; only an explicit
     // plan option may request portrait/square.
     options.aspectRatio = options.aspectRatio ?? "16:9";
-    options.fps = options.fps ?? 30;
-    options.resolution = options.resolution ?? 720;
+    options.fps = options.fps ?? 24;
+    // VIDEOGEN_RESOLUTION pins the render resolution (e.g. 720 on CPU-only
+    // ComfyUI); without it the plan's choice wins (720 when absent).
+    const forced = Number(process.env.VIDEOGEN_RESOLUTION);
+    options.resolution = [720, 1080, 2160].includes(forced)
+      ? (forced as VideogenPlanOptions["resolution"])
+      : options.resolution ?? 720;
     const rawScenes = Array.isArray(source.scenes) ? source.scenes : [];
-    const scenes = rawScenes.map((scene, index) => {
+    const scenes = rawScenes.slice(0, 12).map((scene, index) => {
       const item = (scene ?? {}) as Partial<VideogenScenePlan>;
       const beats = Array.isArray(item.beats)
         ? item.beats.map((beat) => String(beat ?? "").trim()).filter(Boolean).slice(0, 4)
         : [];
+      const durationSec = Number.isFinite(item.durationSec) && Number(item.durationSec) > 0
+        ? Math.min(12, Math.max(2, Number(item.durationSec)))
+        : 3;
       return {
         ...item,
         index: Number.isFinite(item.index) ? Number(item.index) : index,
         narration: String(item.narration ?? item.subtitle ?? "").trim() || " ",
         subtitle: item.subtitle ?? item.narration ?? item.narration,
-        durationSec: Number.isFinite(item.durationSec) && Number(item.durationSec) > 0 ? Number(item.durationSec) : 3,
+        durationSec,
         visualPrompt: item.visualPrompt ?? item.narration ?? options.title,
         beats: beats.length > 1 ? beats : undefined,
       } as VideogenScenePlan;
@@ -105,7 +127,7 @@ export class VideogenService {
 
   update(
     id: string,
-    patch: Partial<{ state: string; progress: number; stage: string; error: string; durationSec: number; videoPath: string; adapterId: string; warnings: string[]; eval: VideoEvalReport }>,
+    patch: Partial<{ state: string; progress: number; stage: string; error: string; durationSec: number; videoPath: string; adapterId: string; warnings: string[]; eval: VideoEvalReport; sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> }>,
   ): void {
     const sets: string[] = [];
     const values: Array<string | number> = [];
@@ -118,6 +140,7 @@ export class VideogenService {
     if (patch.adapterId !== undefined) { sets.push("adapter_id = ?"); values.push(patch.adapterId); }
     if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
     if (patch.eval !== undefined) { sets.push("eval_json = ?"); values.push(JSON.stringify(patch.eval)); }
+    if (patch.sceneStatus !== undefined) { sets.push("scene_status_json = ?"); values.push(JSON.stringify(patch.sceneStatus)); }
     if (!sets.length) return;
     sets.push("updated_at = ?");
     values.push(this.sqlite.now(), id);
@@ -140,6 +163,7 @@ export class VideogenService {
       durationSec: row.duration_sec === null ? undefined : Number(row.duration_sec),
       warnings: row.warnings ? (JSON.parse(String(row.warnings)) as string[]) : undefined,
       eval: row.eval_json ? (JSON.parse(String(row.eval_json)) as VideoEvalReport) : undefined,
+      sceneStatus: row.scene_status_json ? (JSON.parse(String(row.scene_status_json)) as VideogenJobDTO["sceneStatus"]) : undefined,
       videoUrl: videoPath ? `/api/files/${videoPath}` : undefined,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
@@ -154,21 +178,65 @@ export class VideogenService {
     return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
   }
 
+  updateScene(jobId: string, sceneIndex: number, patch: Partial<VideogenScenePlan>): VideogenJobDTO {
+    const job = this.get(jobId);
+    if (!job) throw new Error(`videogen job not found: ${jobId}`);
+    const scenes = job.plan.scenes.map((scene, i) => (i === sceneIndex ? { ...scene, ...patch, index: scene.index ?? i } : scene));
+    if (!scenes[sceneIndex]) throw new Error(`scene not found: ${sceneIndex}`);
+    const plan = { ...job.plan, scenes, estimatedDurationSec: scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0) };
+    this.sqlite.get().prepare("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(plan), this.sqlite.now(), jobId);
+    return this.get(jobId)!;
+  }
+
+  regenerateScene(jobId: string, sceneIndex: number, patch?: Partial<VideogenScenePlan>): VideogenJobDTO {
+    const job = this.get(jobId);
+    if (!job) throw new Error(`videogen job not found: ${jobId}`);
+    if (this.active.has(jobId)) throw new Error("任务正在执行中，请稍后再重生成单镜头");
+    if (patch && Object.keys(patch).length > 0) this.updateScene(jobId, sceneIndex, { ...patch, locked: false });
+    // Invalidate cached clip for that scene so execute() regenerates it.
+    const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
+    const checkpointPath = path.join(outDir, "clips.json");
+    if (fs.existsSync(checkpointPath)) {
+      try {
+        const checkpoint = JSON.parse(fs.readFileSync(checkpointPath, "utf-8")) as Record<string, unknown>;
+        const scene = this.get(jobId)?.plan.scenes[sceneIndex];
+        const key = String(scene?.index ?? sceneIndex);
+        delete checkpoint[key];
+        fs.writeFileSync(checkpointPath, JSON.stringify(checkpoint));
+      } catch { /* ignore */ }
+    }
+    this.update(jobId, { state: "queued", stage: `重新生成第 ${sceneIndex + 1} 个镜头`, progress: 0, error: "" });
+    void this.execute(jobId).catch((err) => {
+      this.update(jobId, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+    });
+    return this.get(jobId)!;
+  }
+
   async execute(jobId: string): Promise<VideogenJobDTO | undefined> {
     const initial = this.get(jobId);
     if (!initial) throw new Error(`videogen job not found: ${jobId}`);
     if (this.active.has(jobId) || initial.state === "done") return initial;
     this.active.add(jobId);
+    let sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> = [];
     try {
       const adapter = this.registry.resolve(initial.adapterId);
-      const dims = dimsFor(initial.plan.options.aspectRatio, initial.plan.options.resolution);
+      const preview = initial.plan.options.qualityMode === "preview";
+      const dims = dimsFor(initial.plan.options.aspectRatio, preview ? (Math.min(720, initial.plan.options.resolution) as 720 | 1080 | 2160) : initial.plan.options.resolution);
+      const fps = (preview ? 24 : initial.plan.options.fps) as 24 | 30 | 60;
       const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
       this.storage.ensureDir(outDir);
-      this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "" });
+      const hasComfy = new ComfyUiService().isEnabled();
+      const hasImageApi = !isLocalOnly() && Boolean(readImageGenConfig());
+      const fallbackWarnings: string[] = [];
+      if (adapter.id === "local-compose" && !hasComfy && !hasImageApi) {
+        fallbackWarnings.push("未检测到 ComfyUI/图像模型，已自动使用本地幻灯片模式生成成片（可配置 IMAGE_BASE_URL 或 ComfyUI 解锁 AI 电影画面）。");
+      }
+      sceneStatus = (initial.plan.scenes || []).map((scene, i) => ({ index: i, state: (scene.locked ? "locked" : "pending") as "pending" | "running" | "done" | "failed" | "locked" }));
+      this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "", warnings: fallbackWarnings.length ? fallbackWarnings : undefined, sceneStatus });
       const clips: VideogenClip[] = [];
       const count = initial.plan.scenes.length;
       const preparation = adapter.prepare
-        ? await adapter.prepare(initial.plan, { outDir, width: dims.width, height: dims.height, fps: initial.plan.options.fps })
+        ? await adapter.prepare(initial.plan, { outDir, width: dims.width, height: dims.height, fps: fps })
         : undefined;
       let chainedFirstFrame: string | undefined;
       if (preparation?.warnings?.length) {
@@ -182,18 +250,20 @@ export class VideogenService {
         const scene = initial.plan.scenes[index];
         const key = String(scene.index ?? index);
         const cached = checkpoint[key];
-        if (cached?.mediaPath && fs.existsSync(cached.mediaPath)) {
+        if (cached?.mediaPath && await this.usableCheckpointClip(cached)) {
           clips.push(cached);
           chainedFirstFrame = await this.lastFrame(cached, outDir, index);
-          this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5 });
+          sceneStatus[index] = { index, state: scene.locked ? "locked" : "done", message: "reused" };
+          this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
           continue;
         }
-        this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5 });
+        sceneStatus[index] = { index, state: "running" };
+        this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5, sceneStatus: [...sceneStatus] });
         const clip = await adapter.generateScene(scene, {
           outDir,
           width: dims.width,
           height: dims.height,
-          fps: initial.plan.options.fps,
+          fps,
           voiceId: initial.plan.options.ttsVoiceId ?? initial.plan.options.avatar?.voiceId ?? "mock",
           continuity: initial.plan.continuityBible,
           previousVisualPrompt: index > 0 ? initial.plan.scenes[index - 1]?.visualPrompt : undefined,
@@ -201,10 +271,15 @@ export class VideogenService {
           chainedFirstFrame,
         });
         clips.push(clip);
+        // 回写实测时长（TTS/视频探测结果），用于音画对齐与后续重排
+        if (Number.isFinite(clip.durationSec) && clip.durationSec > 0) {
+          initial.plan.scenes[index] = { ...initial.plan.scenes[index], durationSec: Number(clip.durationSec.toFixed(2)) };
+        }
         chainedFirstFrame = await this.lastFrame(clip, outDir, index);
         checkpoint[key] = clip;
         fs.writeFileSync(checkpointPath, JSON.stringify(checkpoint));
-        this.update(jobId, { progress: ((index + 1) / count) * 0.5 });
+        sceneStatus[index] = { index, state: "done" };
+        this.update(jobId, { progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
       }
       this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
       const audioTracks = await this.resolveBgmTracks(initial.plan.options, outDir);
@@ -217,11 +292,12 @@ export class VideogenService {
           durationSec: clip.durationSec,
           motion: initial.plan.scenes[index]?.motion,
           frames: clip.frames,
+          still: typeof clip.kind_meta?.still === "string" ? clip.kind_meta.still : undefined,
           loop: clip.kind_meta?.loop === true,
         })),
         width: dims.width,
         height: dims.height,
-        fps: initial.plan.options.fps,
+        fps,
         renderPlan: dims,
         outputFormat: "mp4",
         audioTracks,
@@ -237,7 +313,7 @@ export class VideogenService {
           const filename = path.basename(row.outputUrl);
           const outputPath = path.join(this.storage.jobsDir(), filename);
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
-          const warnings: string[] = [...(preparation?.warnings ?? [])];
+          const warnings: string[] = [...fallbackWarnings, ...(preparation?.warnings ?? [])];
           for (const clip of clips) {
             const imageWarnings = clip.kind_meta?.imageWarnings;
             if (Array.isArray(imageWarnings)) {
@@ -252,7 +328,7 @@ export class VideogenService {
           if (clips.length > 1 && !clips.some((clip) => clip.kind_meta?.engine === "comfyui-flf2v")) {
             warnings.push("未启用首尾帧视频模型：镜头间以分镜图保证连续性；配置 ComfyUI FLF2V 工作流可实现末帧接首帧无缝衔接");
           }
-          const tts = selectPreferredTts(this.ttsRegistry.list(), process.env as Record<string, string | undefined>);
+          const tts = selectPreferredTts(this.ttsRegistry.list());
           if (tts.id === "mock") {
             warnings.push("未配置语音合成服务，旁白为离线测试音（mock TTS）");
           }
@@ -271,6 +347,9 @@ export class VideogenService {
           const stage = evalReport
             ? `完成 · 质量 ${evalReport.score} 分${evalReport.passed ? " · 通过" : " · 待优化"}`
             : warnings.length ? `完成 · ${warnings.length} 项降级提示` : "完成";
+          // 持久化回写后的计划（实测时长）与总时长
+          initial.plan.estimatedDurationSec = initial.plan.scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0);
+          this.sqlite.get().prepare("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(initial.plan), this.sqlite.now(), jobId);
           this.update(jobId, {
             state: "done",
             progress: 1,
@@ -279,6 +358,7 @@ export class VideogenService {
             videoPath: `jobs/${filename}`,
             warnings,
             eval: evalReport,
+            sceneStatus: [...sceneStatus],
             error: "",
           });
           break;
@@ -286,11 +366,28 @@ export class VideogenService {
       }
       return this.get(jobId);
     } catch (err) {
-      this.update(jobId, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+      const msg = String((err as Error)?.message ?? err);
+      const job = this.get(jobId);
+      const ss = (job?.sceneStatus ?? []).map((s) => s.state === "running" ? { ...s, state: "failed" as const, message: msg.slice(0, 200) } : s);
+      this.update(jobId, { state: "failed", stage: "失败", error: msg, sceneStatus: ss });
       return this.get(jobId);
     } finally {
       this.active.delete(jobId);
     }
+  }
+
+  /**
+   * A cached clip is only reusable when it really contains a decodable video
+   * stream. ffmpeg can exit 0 while writing a streamless MP4 (for example when
+   * the still used for frame interpolation was a JPEG mislabeled as .png), and
+   * such a file poisons the final concat with "matches no streams".
+   */
+  private async usableCheckpointClip(clip: VideogenClip): Promise<boolean> {
+    const mediaPath = clip.mediaPath;
+    if (!mediaPath || !fs.existsSync(mediaPath)) return false;
+    if (fs.statSync(mediaPath).size === 0) return false;
+    if (clip.kind !== "video") return true;
+    return hasVideoStreamUse(this.settings.settings.ffprobePath || "ffprobe", mediaPath);
   }
 
   /**

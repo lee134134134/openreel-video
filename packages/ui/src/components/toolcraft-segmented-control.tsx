@@ -28,13 +28,11 @@ export function ToolcraftSegmentedControl<T extends string = string>({
   return (
     <div
       aria-label={ariaLabel}
-      className={cn(
-        "grid min-h-8 min-w-0 rounded-[7px] border border-border bg-bg-1 p-0.5",
-        className,
-      )}
+      className={cn("lg-segmented min-w-0", className)}
       data-toolcraft-segmented-control=""
       role="radiogroup"
       style={{
+        display: "grid",
         gridTemplateColumns: `repeat(${Math.max(options.length, 1)}, minmax(0, 1fr))`,
       }}
     >
@@ -53,10 +51,8 @@ export function ToolcraftSegmentedControl<T extends string = string>({
             onClick={() => onChange(option.value)}
             role="radio"
             className={cn(
-              "inline-flex h-7 min-w-0 items-center justify-center gap-1.5 rounded-[5px] px-2 text-[12px] font-semibold text-fg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-              isSelected
-                ? "bg-bg-3 text-fg shadow-[0_1px_2px_rgba(0,0,0,0.12)]"
-                : "hover:bg-bg-2 hover:text-fg-2",
+              "inline-flex min-w-0 items-center justify-center gap-1.5",
+              disabled && "cursor-not-allowed opacity-50",
             )}
           >
             {option.icon ? (

@@ -38,7 +38,7 @@ describe("portable project packages", () => {
     const archive = await createProjectPackage(fixture());
     await expect(readProjectPackage(archive.slice(0, archive.size - 1))).rejects.toThrow("不完整");
     await expect(readProjectPackage(new Blob([archive, "多余数据"]))).rejects.toThrow("多余数据");
-    await expect(readProjectPackage(new Blob(["not an OpenReel package"]))).rejects.toThrow("OpenReel 项目备份");
+    await expect(readProjectPackage(new Blob(["not an OpenReel package"]))).rejects.toThrow("Open Video 项目备份");
   });
   it("rejects a forged media size before slicing media", async () => {
     const archive = await createProjectPackage(fixture());

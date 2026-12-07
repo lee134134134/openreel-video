@@ -1,19 +1,64 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { run } from "../render/ffmpeg.utils";
+
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function isPng(file: string): boolean {
+  let fd: number | undefined;
+  try {
+    fd = fs.openSync(file, "r");
+    const header = Buffer.alloc(PNG_MAGIC.length);
+    const read = fs.readSync(fd, header, 0, header.length, 0);
+    return read === header.length && header.equals(PNG_MAGIC);
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/**
+ * Providers often return JPEG bytes (Pollinations/Flux, some OpenAI-compatible
+ * gateways) even when the destination path ends in .png. A mislabeled still
+ * poisons the later keyframe concat (ffmpeg treats every file as the first
+ * file's codec and silently emits a streamless MP4), so normalize every still
+ * to a real PNG at the source.
+ */
+async function ensurePng(output: string): Promise<void> {
+  if (!fs.existsSync(output) || fs.statSync(output).size === 0) throw new Error("图像生成结果为空");
+  if (isPng(output)) return;
+  const temp = `${output}.${process.pid}.${Date.now()}.tmp.png`;
+  try {
+    const result = await run(
+      ["-y", "-i", output, "-frames:v", "1", "-c:v", "png", temp],
+      { command: process.env.FFMPEG_PATH || "ffmpeg", timeoutSec: 60 },
+    );
+    if (result.code !== 0 || !isPng(temp)) {
+      throw new Error(`图像格式转换失败 (code ${result.code}): ${result.stderr.slice(-400)}`);
+    }
+    fs.renameSync(temp, output);
+  } finally {
+    fs.rmSync(temp, { force: true });
+  }
+}
 
 /**
  * Photoreal stills for the cinematic videogen engine.
  *
- * Two common gateway shapes are supported:
+ * Supported providers (explicit opt-in only):
  *  - openai: any OpenAI-compatible `POST {base}/images/generations`, returning
  *    `data[0].b64_json` or `data[0].url`.
  *  - kie: KieAI's asynchronous task API (`/api/v1/jobs/createTask` +
  *    `/api/v1/jobs/recordInfo`), which fronts Nano Banana / Seedream / Z-Image.
+ *  - pollinations: free public image endpoint (set IMAGE_PAYLOAD_STYLE=pollinations).
  *
  * Configure through IMAGE_BASE_URL / IMAGE_API_KEY / IMAGE_MODEL and optionally
- * IMAGE_PAYLOAD_STYLE=openai|kie, IMAGE_SIZE, IMAGE_POLL_TIMEOUT_MS.
- * Without a configured provider the cinematic adapter refuses to render
- * slides instead of silently degrading to a deck.
+ * IMAGE_PAYLOAD_STYLE=openai|kie|pollinations, IMAGE_SIZE, IMAGE_POLL_TIMEOUT_MS.
+ *
+ * Note: OPENCODE_* is an LLM gateway (chat completions) and is intentionally NOT
+ * used as an image endpoint. Without a real image provider, the cinematic adapter
+ * falls back to a local text-relevant card (no unrelated/random images).
  */
 
 export type ImagePayloadStyle = "openai" | "kie" | "pollinations";
@@ -53,10 +98,10 @@ export function readImageGenConfig(
   const declared = String(env.IMAGE_PAYLOAD_STYLE ?? "").toLowerCase();
   // Pollinations is a cloud service and must be an explicit opt-in; the
   // default local pipeline never sends prompts off the machine.
-  if (declared === "pollinations" && !baseUrl) {
+  if (declared === "pollinations") {
     return {
-      baseUrl: "https://image.pollinations.ai",
-      apiKey: "",
+      baseUrl: (baseUrl || "https://image.pollinations.ai").replace(/\/+$/, ""),
+      apiKey,
       model: String(env.IMAGE_MODEL ?? "").trim() || "flux",
       style: "pollinations",
       size: String(env.IMAGE_SIZE ?? "").trim() || undefined,
@@ -64,18 +109,16 @@ export function readImageGenConfig(
       pollIntervalMs: 3_000,
     };
   }
-  // Fall back to the OpenCode account so all AI model usage (including image
-  // generation) can go through the same opencode-go free-model account by default.
-  if (!baseUrl || !apiKey) {
-    const ocBase = String(env.OPENCODE_BASE_URL ?? "").trim().replace(/\/+$/, "");
-    const ocKey = String(env.OPENCODE_API_KEY ?? env.OPENCODE_FALLBACK_API_KEY ?? "").trim();
-    if (ocBase && ocKey) {
-      baseUrl = baseUrl || ocBase;
-      apiKey = apiKey || ocKey;
-    }
-  }
-  if (!baseUrl || !apiKey) return undefined;
-  const style: ImagePayloadStyle = declared === "kie" || declared === "openai" || declared === "pollinations"
+  // IMPORTANT: do NOT fall back to OPENCODE_BASE_URL / OPENCODE_API_KEY here.
+  // OpenCode is an LLM (chat completions) gateway, not an image generation API.
+  // Treating it as an image endpoint causes /images/generations 404s and then a
+  // silent fallback to unrelated/blank images. Configure a real image provider
+  // explicitly via IMAGE_BASE_URL/IMAGE_API_KEY (or use ComfyUI).
+  if (!baseUrl) return undefined;
+  // A key is optional only for endpoints that truly don't need one; keep the
+  // previous behavior of requiring a key for non-pollinations cloud APIs.
+  if (!apiKey) return undefined;
+  const style: ImagePayloadStyle = declared === "kie" || declared === "openai"
     ? (declared as ImagePayloadStyle)
     : /(^|\.)kie\.ai$/i.test(new URL(baseUrl).hostname) || /api\.kie\.ai/i.test(baseUrl)
       ? "kie"
@@ -105,8 +148,10 @@ function aspectRatio(width: number, height: number): "16:9" | "9:16" | "1:1" | "
 export function defaultImageSize(width: number, height: number, style: ImagePayloadStyle): string {
   if (style === "kie") return aspectRatio(width, height);
   const ratio = width / height;
-  if (ratio >= 1.2) return "1536x1024";
-  if (ratio <= 0.83) return "1024x1536";
+  if (ratio >= 1.6) return "1792x1024";   // 16:9 / wide
+  if (ratio >= 1.2) return "1536x1024";   // 3:2
+  if (ratio <= 0.62) return "1024x1792";  // 9:16
+  if (ratio <= 0.83) return "1024x1536";  // 2:3
   return "1024x1024";
 }
 
@@ -126,6 +171,7 @@ async function downloadImage(url: string, output: string, apiKey?: string): Prom
   if (!bytes.length) throw new Error("图像下载结果为空");
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.writeFileSync(output, bytes);
+  await ensurePng(output);
 }
 
 function imageFromOpenAi(json: Record<string, unknown>): { b64?: string; url?: string } {
@@ -161,6 +207,7 @@ async function generateOpenAi(config: ImageGenConfig, input: GenerateImageInput)
   fs.mkdirSync(path.dirname(input.output), { recursive: true });
   if (b64) {
     fs.writeFileSync(input.output, Buffer.from(b64, "base64"));
+    await ensurePng(input.output);
     return;
   }
   if (url) {
@@ -279,52 +326,15 @@ async function generatePollinations(config: ImageGenConfig, input: GenerateImage
   throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 }
 
-async function generateLocalFallback(input: GenerateImageInput): Promise<void> {
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const run = promisify(execFile);
-  const w = Math.max(256, Math.round(input.width));
-  const h = Math.max(256, Math.round(input.height));
-  fs.mkdirSync(path.dirname(input.output), { recursive: true });
-  // Cinematic neutral backdrop (no text/slide look): dark gradient + vignette + subtle grain.
-  const vf = [
-    "format=rgba",
-    "geq=r='28+18*Y/H':g='30+20*Y/H':b='36+24*Y/H':a='255'",
-    "vignette=angle=PI/4:mode=forward:eval=frame",
-    "noise=alls=6:allf=t+u",
-    "format=rgb24",
-  ].join(",");
-  await run("ffmpeg", [
-    "-y",
-    "-f", "lavfi",
-    "-i", `color=c=0x1a1d24:s=${w}x${h}:r=1`,
-    "-vf", vf,
-    "-frames:v", "1",
-    input.output,
-  ], { timeout: 30_000 });
-}
+
 
 export async function generateImage(config: ImageGenConfig, input: GenerateImageInput): Promise<void> {
   if (config.style === "pollinations") return generatePollinations(config, input);
   if (config.style === "kie") return generateKie(config, input);
-  try {
-    return await generateOpenAi(config, input);
-  } catch (err) {
-    // If the configured OpenAI-compatible endpoint does not support images,
-    // fall back to free Pollinations so generation still works.
-    const msg = String((err as Error)?.message ?? err);
-    if (/400|401|402|403|404|not found|unsupported|unknown|unauthorized|forbidden/i.test(msg)) {
-      try {
-        return await generatePollinations({ ...config, style: "pollinations", model: "flux" }, input);
-      } catch (pollErr) {
-        // Last resort: generate a local cinematic backdrop so the pipeline can complete.
-        const pollMsg = String((pollErr as Error)?.message ?? pollErr);
-        if (/400|401|402|403|404|429|500|502|503|504|timeout|fetch failed|download|unauthorized|forbidden/i.test(pollMsg)) {
-          return generateLocalFallback(input);
-        }
-        throw pollErr;
-      }
-    }
-    throw err;
-  }
+  // OpenAI-compatible image endpoint. Do NOT silently fall back to Pollinations
+  // on failure: that masks misconfiguration, leaks prompts to a third party, and
+  // can produce images unrelated to the text (the exact bug reported when an
+  // LLM-only gateway was mistaken for an image API). Let the caller handle the
+  // error (cinematic adapter falls back to a text-relevant local card).
+  return generateOpenAi(config, input);
 }

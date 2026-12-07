@@ -13,12 +13,12 @@ export interface HubCommands {
 
 export function Hub({ commands }: { commands: HubCommands }) {
   return (
-    <div className="h-full overflow-y-auto bg-zinc-950">
+    <div className="lg-ambient h-full overflow-y-auto">
       <div className="mx-auto max-w-5xl px-8 py-10">
-        <h1 className="mb-6 text-xl font-medium text-zinc-100">Studio</h1>
+        <h1 className="lg-display mb-6 text-2xl text-[rgb(var(--t-primary))]">Studio</h1>
 
         <section className="mb-10">
-          <h2 className="mb-3 text-xs uppercase tracking-wider text-zinc-500">Start something new</h2>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-[rgb(var(--t-tertiary))]">Start something new</h2>
           <div className="grid grid-cols-3 gap-3">
             <Tile icon="sparkle" title="Effect" description="Subject-aware VFX" onClick={commands.newEffect} />
             <Tile icon="palette" title="Filter" description="Color & stylize" onClick={commands.newFilter} />
@@ -27,17 +27,17 @@ export function Hub({ commands }: { commands: HubCommands }) {
         </section>
 
         <section className="mb-10">
-          <h2 className="mb-3 text-xs uppercase tracking-wider text-zinc-500">Continue your work</h2>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-[rgb(var(--t-tertiary))]">Continue your work</h2>
           <RecentProjects onOpen={commands.openRecent} onNew={commands.newEffect} />
         </section>
 
         <section className="mb-10">
-          <h2 className="mb-3 text-xs uppercase tracking-wider text-zinc-500">Start from a preset</h2>
+          <h2 className="mb-3 text-[11px] font-medium uppercase tracking-[0.08em] text-[rgb(var(--t-tertiary))]">Start from a preset</h2>
           <PresetGallery onOpen={commands.openPreset} />
         </section>
 
         <footer className="mt-12 flex justify-center gap-6 text-xs text-zinc-600">
-          <button type="button" onClick={commands.openTutorials} className="hover:text-zinc-300">Tutorials</button>
+          <button type="button" onClick={commands.openTutorials} className="transition-colors hover:text-[rgb(var(--t-primary))]">Tutorials</button>
           <span>·</span>
           <span>Docs</span>
           <span>·</span>
@@ -53,12 +53,12 @@ function Tile({ icon, title, description, onClick }: { icon: IconName; title: st
     <button
       type="button"
       onClick={onClick}
-      className="flex flex-col items-start gap-3 rounded-lg border border-zinc-800 bg-zinc-900 p-5 text-left hover:border-zinc-600 hover:bg-zinc-800"
+      className="lg-glass flex flex-col items-start gap-3 rounded-2xl p-5 text-left transition-transform duration-200 hover:-translate-y-0.5"
     >
-      <Icon name={icon} size={24} className="text-zinc-300" />
+      <Icon name={icon} size={24} className="text-[rgb(var(--accent))]" />
       <div>
-        <div className="text-sm font-medium text-white">{title}</div>
-        <div className="text-xs text-zinc-500">{description}</div>
+        <div className="text-sm font-semibold text-[rgb(var(--t-primary))]">{title}</div>
+        <div className="text-xs text-[rgb(var(--t-tertiary))]">{description}</div>
       </div>
     </button>
   );

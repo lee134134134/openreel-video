@@ -9,9 +9,8 @@ Contract (matches apps/server/src/tts/indextts2.adapter.ts):
 Priority:
   1) Real index-tts2 / indextts package if installed (INDEXTTS2_ENGINE=index-tts2)
   2) macOS `say` + ffmpeg fallback (works immediately on Mac, local/offline)
-  3) Edge TTS fallback if available in edge-tts venv
 
-This keeps the pipeline串联 runnable on Intel Mac even without heavy GPU models.
+This keeps the local pipeline runnable on Intel Mac even without heavy GPU models.
 """
 import argparse
 import io
@@ -37,6 +36,7 @@ class TtsBody(BaseModel):
     emotion: str | None = None
     styleDegree: float | None = None
     promptWav: str | None = None
+    style: str | None = None
 
 
 def ffmpeg_bin() -> str:
@@ -71,59 +71,21 @@ def macos_say_to_wav(text: str, out_wav: str, speed: float) -> None:
         raise RuntimeError(conv.stderr.decode("utf-8", "ignore")[-400:])
 
 
-def edge_tts_to_wav(text: str, out_wav: str, speed: float) -> bool:
-    candidates = [
-        ROOT / "services/edge-tts/venv/bin/python",
-        ROOT / "services/edge-tts/.venv/bin/python",
-    ]
-    py = next((str(p) for p in candidates if p.exists()), None)
-    if not py:
-        return False
-    voice = os.environ.get("INDEXTTS2_EDGE_VOICE") or "zh-CN-XiaoxiaoNeural"
-    rate_pct = int((float(speed or 1.0) - 1.0) * 100)
-    rate = f"{rate_pct:+d}%"
-    mp3 = out_wav + ".mp3"
-    script = (
-        "import asyncio,edge_tts,sys;"
-        "text,voice,rate,out=sys.argv[1],sys.argv[2],sys.argv[3],sys.argv[4];"
-        "asyncio.run(edge_tts.Communicate(text=text,voice=voice,rate=rate).save(out))"
-    )
-    p = run([py, "-c", script, text, voice, rate, mp3], timeout=180)
-    if p.returncode != 0 or not os.path.exists(mp3):
-        return False
-    conv = run([ffmpeg_bin(), "-y", "-i", mp3, "-ac", "1", "-ar", "48000", out_wav], timeout=60)
-    try:
-        os.remove(mp3)
-    except OSError:
-        pass
-    return conv.returncode == 0 and os.path.exists(out_wav)
-
-
-def synthesize(text: str, out_wav: str, speed: float, voice_id: str | None, emotion: str | None) -> str:
+def synthesize(text: str, out_wav: str, speed: float, _voice_id: str | None, _emotion: str | None) -> str:
     # Placeholder for real index-tts2 integration. If installed, prefer it.
     engine = os.environ.get("INDEXTTS2_ENGINE", "auto").lower()
     if engine in ("index-tts2", "indextts2", "real"):
-        raise RuntimeError("真实 indexTTS2 模型未安装。请运行 setup.sh 或配置 INDEXTTS2_ENGINE=auto 使用本地回退。")
+        raise RuntimeError(
+            "真实 indexTTS2 模型未安装。请运行 setup.sh 或将 INDEXTTS2_ENGINE 设为 auto 使用本地 macOS say 回退。"
+        )
 
-    # Local runnable fallback chain for Intel Mac串联
-    if os.environ.get("INDEXTTS2_PREFER_EDGE") == "1":
-        if edge_tts_to_wav(text, out_wav, speed):
-            return "edge-tts-fallback"
-        macos_say_to_wav(text, out_wav, speed)
-        return "macos-say-fallback"
-
-    try:
-        macos_say_to_wav(text, out_wav, speed)
-        return "macos-say-fallback"
-    except Exception:
-        if edge_tts_to_wav(text, out_wav, speed):
-            return "edge-tts-fallback"
-        raise
+    macos_say_to_wav(text, out_wav, speed)
+    return "macos-say-fallbac"
 
 
 @app.get("/health")
 def health():
-    return {"ok": True, "engine": os.environ.get("INDEXTTS2_ENGINE", "auto"), "fallback": "macos-say/edge-tts"}
+    return {"ok": True, "engine": os.environ.get("INDEXTTS2_ENGINE", "auto"), "fallback": "macos-say"}
 
 
 @app.post("/tts")

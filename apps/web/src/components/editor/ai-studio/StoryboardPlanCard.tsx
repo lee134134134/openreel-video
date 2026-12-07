@@ -11,6 +11,7 @@ import { useServerChatStore, type PlanArtifact } from "../../../stores/server-ch
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { toast } from "../../../stores/notification-store";
 import { listUploads, type UploadDTO } from "../../../services/server-ai/agents";
+import { apiRequest } from "../../../services/server-ai/api";
 
 export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JSX.Element {
   const [draft, setDraft] = useState<VideogenPlan>(artifact.plan);
@@ -26,7 +27,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
   const submitted = useVideogenJobsStore((state) => Object.values(state.planIds).includes(artifact.id));
 
   useEffect(() => { void listUploads().then(setUploads).catch(() => undefined); }, []);
-  useEffect(() => { void (async () => { try { const res = await fetch("/api/tts/voices"); if (!res.ok) return; const data = await res.json(); const opts: Array<{value:string;label:string}> = []; for (const g of (Array.isArray(data)?data:[])) { for (const v of (Array.isArray(g.voices)?g.voices:[])) { const id = String(v.id ?? ""); if (!id) continue; opts.push({ value: id, label: `${g.adapterLabel}: ${String(v.label ?? id)}` }); if (opts.length>=120) break; } if (opts.length>=120) break; } setVoices(opts); } catch {} })(); }, []);
+  useEffect(() => { void (async () => { try { const data = await apiRequest<Array<{ adapterLabel?: string; voices?: Array<{ id?: string; label?: string }> }>>("/tts/voices"); const opts: Array<{value:string;label:string}> = []; for (const g of (Array.isArray(data)?data:[])) { for (const v of (Array.isArray(g.voices)?g.voices:[])) { const id = String(v.id ?? ""); if (!id) continue; opts.push({ value: id, label: `${String(g.adapterLabel ?? "TTS")}: ${String(v.label ?? id)}` }); if (opts.length>=120) break; } if (opts.length>=120) break; } setVoices(opts); } catch {} })(); }, []);
   useEffect(() => {
     if (!confirming) return;
     void (async () => {
@@ -34,16 +35,16 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
       let tts: string[] = [];
       let llmModel: string | undefined;
       try {
-        const res = await fetch("/api/tts/adapters");
-        if (res.ok) { const data = await res.json(); tts = Array.isArray(data) ? data.map((x: any) => String(x.id)) : []; }
+        const data = await apiRequest<Array<{ id?: string }>>("/tts/adapters");
+        tts = Array.isArray(data) ? data.map((x) => String(x.id)).filter(Boolean) : [];
       } catch {}
       try {
-        const res = await fetch("/api/llm/connection");
-        if (res.ok) { const data = await res.json(); llmModel = String(data.model ?? ""); }
+        const data = await apiRequest<{ model?: string }>("/llm/connection");
+        llmModel = String(data.model ?? "");
       } catch {}
       if (!tts.length) warnings.push("未检测到 TTS 适配器，将无法生成旁白。");
       else if (tts.length === 1 && tts[0] === "mock") warnings.push("当前仅有 mock TTS，成片旁白会是测试音。");
-      if (!draft.options.bgmRef) warnings.push("未选择背景音乐（可选，但会影响成片完成度）。");
+      if (!draft.options.bgmRef) warnings.push("未选择背景音乐（可选，不影响生成）。");
       setPreflight({ tts, llmModel, warnings });
     })();
   }, [confirming, draft.options.bgmRef]);
@@ -139,7 +140,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
         {confirming && !submitted ? (
           <div className="rounded-md border border-status-warning/30 bg-status-warning/10 p-2.5">
             <div className="text-[11px] font-medium text-fg">确认生成摘要</div>
-            <p className="mt-1 text-[10px] leading-relaxed text-fg-muted">将按 {draft.scenes.length} 个镜头生成约 {Math.round(draft.estimatedDurationSec)} 秒、{draft.options.resolution}p 电影级写实成片，并自动配上解说旁白{draft.options.bgmRef ? "和背景音乐（自动闪避）" : ""}。画面由 AI 摄影与电影运镜生成，默认 24fps，不使用幻灯片。</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-fg-muted">将按 {draft.scenes.length} 个镜头生成约 {Math.round(draft.estimatedDurationSec)} 秒、{draft.options.resolution}p 成片，并自动配上解说旁白{draft.options.bgmRef ? "和背景音乐（自动闪避）" : ""}。已配置图像/视频模型时使用 AI 电影画面；未配置时自动降级为本地可用的图文成片，确保一句话也能出片。</p>
             {preflight && (
               <div className="mt-2 space-y-1 text-[10px] text-fg-muted">
                 <div>LLM：{preflight.llmModel || "未知"} · TTS：{preflight.tts?.join(", ") || "未检测"}</div>

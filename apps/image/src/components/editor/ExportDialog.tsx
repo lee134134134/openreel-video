@@ -599,14 +599,14 @@ export function ExportDialog({ open, onClose }: ExportDialogProps) {
         <button
           onClick={onClose}
           disabled={isExporting}
-          className="px-4 py-2 rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors disabled:opacity-50"
+          className="lg-btn lg-btn--secondary lg-btn--sm"
         >
           Cancel
         </button>
         <button
           onClick={handleExport}
           disabled={isExporting}
-          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50"
+          className="lg-btn lg-btn--primary lg-btn--sm"
         >
           {isExporting ? (
             <>

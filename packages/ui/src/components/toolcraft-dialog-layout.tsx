@@ -64,7 +64,7 @@ export function ToolcraftDialogHeader({
   return (
     <div
       className={cn(
-        "flex items-start gap-3 border-b border-border bg-bg-1 px-5 py-4",
+        "flex items-start gap-3 border-b border-border/70 bg-transparent px-5 py-4",
         className,
       )}
     >
@@ -92,7 +92,7 @@ export function ToolcraftDialogHeader({
         <button
           type="button"
           aria-label="Close dialog"
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] text-fg-muted transition-colors hover:bg-bg-2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="lg-btn lg-btn--ghost lg-btn--icon-xs"
           onClick={() => onOpenChange(false)}
         >
           <X size={15} aria-hidden />
@@ -154,7 +154,7 @@ export function ToolcraftLayoutFooter({
   return (
     <div
       className={cn(
-        "flex shrink-0 items-center justify-end gap-2 bg-bg-1 px-5 py-4",
+        "flex shrink-0 items-center justify-end gap-2 bg-transparent px-5 py-4",
         hasDivider && "border-t border-border",
         className,
       )}

@@ -9,6 +9,7 @@ import { useTimelineStore } from "../../../stores/timeline-store";
 import { useUIStore } from "../../../stores/ui-store";
 import { useServerChatStore } from "../../../stores/server-chat-store";
 import { toast } from "../../../stores/notification-store";
+import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 
 interface JobAssets {
   characters: Array<{ id: string; name: string; appearance: string; anchorUrl?: string }>;
@@ -85,6 +86,9 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         <div className="mt-1 text-[10px] text-fg-muted">
           {formatDuration(job.durationSec ?? job.plan?.estimatedDurationSec ?? 0)} · {job.plan?.options?.resolution ?? 720}p {job.plan?.options?.aspectRatio ?? "16:9"} · {bytes === null ? "大小未知" : formatBytes(bytes)}
         </div>
+        {job.plan?.scenes?.length ? (
+          <div className="mt-1 text-[10px] text-fg-muted">计划 {formatDuration(job.plan.estimatedDurationSec ?? 0)} / 实际 {formatDuration(job.durationSec ?? 0)} · 场景 {job.plan.scenes.length}</div>
+        ) : null}
         {job.warnings?.length ? (
           <ul className="mt-2 space-y-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5" aria-label="生成降级提示">
             {job.warnings.map((warning) => (
@@ -123,6 +127,34 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                 ))}
               </ul>
             ) : null}
+            {evalReport.checks?.length ? (
+              <div className="mt-1 flex flex-wrap gap-1">
+                {evalReport.checks.map((c) => (
+                  <span key={c.name} className={`rounded px-1.5 py-0.5 text-[9px] ${c.passed ? "bg-status-success/10 text-status-success" : "bg-amber-500/10 text-amber-600 dark:text-amber-400"}`} title={c.detail ?? c.name}>
+                    {c.passed ? "✓" : "!"} {c.name}
+                  </span>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+        {job.plan?.scenes?.length ? (
+          <div className="mt-2 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="镜头控制">
+            <div className="mb-1 text-[10px] font-medium text-fg-muted">镜头控制（锁定/单镜重生成）</div>
+            <div className="space-y-1">
+              {job.plan.scenes.map((scene, i) => {
+                const status = job.sceneStatus?.find((s) => s.index === i)?.state ?? (scene.locked ? "locked" : "pending");
+                return (
+                  <div key={i} className="flex items-center gap-1.5 text-[10px]">
+                    <span className="w-8 shrink-0 text-fg-muted">#{i + 1}</span>
+                    <span className="min-w-0 flex-1 truncate text-fg-2" title={scene.narration}>{scene.narration?.slice(0, 24) || "镜头"}</span>
+                    <span className="shrink-0 text-[9px] text-fg-muted">{status}</span>
+                    <button type="button" className="shrink-0 rounded border border-border px-1 py-0.5 text-[9px] text-fg-muted hover:bg-hover" onClick={() => void useVideogenJobsStore.getState().updateScene(job.id, i, { locked: !scene.locked })}>{scene.locked ? "解锁" : "锁定"}</button>
+                    <button type="button" className="shrink-0 rounded border border-violet-500/30 px-1 py-0.5 text-[9px] text-violet-600 hover:bg-violet-500/10 dark:text-violet-300" onClick={() => void useVideogenJobsStore.getState().regenerateScene(job.id, i)}>重生成</button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
         {assets && (assets.characters.some((character) => character.anchorUrl) || assets.stills.length > 0) ? (

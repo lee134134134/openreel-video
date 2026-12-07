@@ -1,0 +1,106 @@
+{
+  "1": {
+    "class_type": "CheckpointLoaderSimple",
+    "inputs": { "ckpt_name": "__CHECKPOINT__" }
+  },
+  "2": {
+    "class_type": "CLIPLoader",
+    "inputs": { "clip_name": "__CLIP__", "type": "ltxv" }
+  },
+  "3": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "__PROMPT__", "clip": ["2", 0] }
+  },
+  "4": {
+    "class_type": "CLIPTextEncode",
+    "inputs": { "text": "__NEGATIVE__", "clip": ["2", 0] }
+  },
+  "5": {
+    "class_type": "LTXVConditioning",
+    "inputs": { "positive": ["3", 0], "negative": ["4", 0], "frame_rate": "__FPS__" }
+  },
+  "6": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "__FIRST_FRAME__" }
+  },
+  "7": {
+    "class_type": "LoadImage",
+    "inputs": { "image": "__LAST_FRAME__" }
+  },
+  "8": {
+    "class_type": "LTXVImgToVideo",
+    "inputs": {
+      "positive": ["5", 0],
+      "negative": ["5", 1],
+      "vae": ["1", 2],
+      "image": ["6", 0],
+      "width": "__WIDTH__",
+      "height": "__HEIGHT__",
+      "length": "__FRAMES__",
+      "batch_size": 1
+    }
+  },
+  "9": {
+    "class_type": "LTXVAddGuide",
+    "inputs": {
+      "positive": ["8", 0],
+      "negative": ["8", 1],
+      "vae": ["1", 2],
+      "latent": ["8", 2],
+      "image": ["7", 0],
+      "frame_idx": -1,
+      "strength": 1.0
+    }
+  },
+  "10": {
+    "class_type": "LTXVCropGuides",
+    "inputs": { "positive": ["9", 0], "negative": ["9", 1], "latent": ["9", 2] }
+  },
+  "11": {
+    "class_type": "ModelSamplingLTXV",
+    "inputs": { "model": ["1", 0], "max_shift": 2.05, "base_shift": 0.95, "latent": ["10", 2] }
+  },
+  "12": {
+    "class_type": "LTXVScheduler",
+    "inputs": {
+      "steps": "__STEPS__",
+      "max_shift": 2.05,
+      "base_shift": 0.95,
+      "stretch": true,
+      "terminal": 0.1,
+      "latent": ["10", 2]
+    }
+  },
+  "13": {
+    "class_type": "SamplerCustom",
+    "inputs": {
+      "add_noise": true,
+      "noise_seed": "__SEED__",
+      "cfg": "__CFG__",
+      "model": ["1", 0],
+      "positive": ["10", 0],
+      "negative": ["10", 1],
+      "sampler": ["16", 0],
+      "sigmas": ["12", 0],
+      "latent_image": ["10", 2]
+    }
+  },
+  "16": {
+    "class_type": "KSamplerSelect",
+    "inputs": { "sampler_name": "euler" }
+  },
+  "14": {
+    "class_type": "VAEDecode",
+    "inputs": { "samples": ["13", 0], "vae": ["1", 2] }
+  },
+  "15": {
+    "class_type": "SaveWEBM",
+    "inputs": {
+      "images": ["14", 0],
+      "filename_prefix": "__PREFIX__",
+      "codec": "vp9",
+      "fps": "__FPS__",
+      "crf": 24
+    }
+  }
+}

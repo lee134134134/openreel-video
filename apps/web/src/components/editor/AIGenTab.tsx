@@ -40,26 +40,28 @@ const FeatureIconButton: React.FC<FeatureButtonProps> = ({
     onClick={onClick}
     padding={0}
     variant={isActive ? "blue" : "default"}
-    className={`group aspect-square w-full min-w-0 ${
+    className={`group w-full min-w-0 shadow-[0_1px_2px_rgba(0,0,0,0.04)] ${
       isActive
-        ? "border-accent/40 bg-accent-soft ring-1 ring-accent/30"
-        : "border-border bg-bg-1 hover:border-border-strong hover:bg-bg-2"
+        ? "border-accent/35 bg-accent-soft ring-1 ring-accent/25"
+        : "border-black/[0.06] bg-white/75 hover:bg-white hover:border-black/10 dark:border-white/10 dark:bg-white/[0.06] dark:hover:bg-white/[0.1]"
     }`}
     title={description}
   >
-    <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-2 py-3 text-center">
+    <div className="flex w-full flex-col items-center justify-center gap-1.5 px-1.5 py-2.5 text-center">
       <div
-        className={`grid h-11 w-11 shrink-0 place-items-center rounded-2xl transition-colors ${
-          isActive ? "bg-accent text-white" : "bg-bg-2 text-fg-3 group-hover:text-fg-2 group-hover:bg-bg-3"
+        className={`grid h-9 w-9 shrink-0 place-items-center rounded-[10px] transition-all duration-150 ${
+          isActive
+            ? "bg-accent text-white shadow-sm"
+            : "bg-black/[0.04] text-fg-2 group-hover:bg-black/[0.07] group-hover:scale-[1.02] dark:bg-white/10 dark:text-fg-2 dark:group-hover:bg-white/15"
         }`}
       >
-        <Icon size={20} aria-hidden />
+        <Icon size={17} aria-hidden />
       </div>
       <Text
         type="label"
         weight="bold"
         maxLines={2}
-        className="text-[11px] leading-4 text-fg"
+        className="text-[10px] leading-3 text-fg"
       >
         {title}
       </Text>
@@ -67,23 +69,60 @@ const FeatureIconButton: React.FC<FeatureButtonProps> = ({
   </ClickableCard>
 );
 
+type SectionTone = "blue" | "violet" | "emerald";
+
 interface FeatureSectionProps {
   title: string;
   icon: React.ElementType;
+  tone: SectionTone;
   children: React.ReactNode;
 }
 
-const FeatureSection: React.FC<FeatureSectionProps> = ({ title, icon: Icon, children }) => (
-  <div className="space-y-2 min-w-0">
-    <div className="flex items-center gap-2 px-1">
-      <Icon size={12} className="text-text-muted shrink-0" aria-hidden />
-      <Text type="supporting" color="secondary" weight="bold" className="text-[10px] uppercase">
-        {title}
-      </Text>
+const toneStyles: Record<
+  SectionTone,
+  { panel: string; iconWrap: string; icon: string; label: string }
+> = {
+  blue: {
+    panel: "bg-blue-500/[0.06] border-blue-500/15 dark:bg-blue-400/[0.08] dark:border-blue-400/15",
+    iconWrap: "bg-blue-500/12 dark:bg-blue-400/15",
+    icon: "text-blue-600 dark:text-blue-400",
+    label: "text-blue-700/80 dark:text-blue-300/80",
+  },
+  violet: {
+    panel: "bg-violet-500/[0.06] border-violet-500/15 dark:bg-violet-400/[0.08] dark:border-violet-400/15",
+    iconWrap: "bg-violet-500/12 dark:bg-violet-400/15",
+    icon: "text-violet-600 dark:text-violet-400",
+    label: "text-violet-700/80 dark:text-violet-300/80",
+  },
+  emerald: {
+    panel: "bg-emerald-500/[0.06] border-emerald-500/15 dark:bg-emerald-400/[0.08] dark:border-emerald-400/15",
+    iconWrap: "bg-emerald-500/12 dark:bg-emerald-400/15",
+    icon: "text-emerald-600 dark:text-emerald-400",
+    label: "text-emerald-700/80 dark:text-emerald-300/80",
+  },
+};
+
+const FeatureSection: React.FC<FeatureSectionProps> = ({
+  title,
+  icon: Icon,
+  tone,
+  children,
+}) => {
+  const t = toneStyles[tone];
+  return (
+    <div className={`min-w-0 rounded-2xl border p-2.5 ${t.panel}`}>
+      <div className="mb-2 flex items-center gap-2 px-0.5">
+        <div className={`grid h-5 w-5 shrink-0 place-items-center rounded-md ${t.iconWrap}`}>
+          <Icon size={11} className={t.icon} aria-hidden />
+        </div>
+        <Text type="supporting" weight="bold" className={`text-[10px] uppercase tracking-[0.04em] ${t.label}`}>
+          {title}
+        </Text>
+      </div>
+      <div className="grid grid-cols-3 gap-1.5 min-w-0">{children}</div>
     </div>
-    <div className="grid grid-cols-3 gap-2 min-w-0">{children}</div>
-  </div>
-);
+  );
+};
 
 export const AIGenTab: React.FC = () => {
   const [activeFeature, setActiveFeature] = useState<FeatureId>(null);
@@ -137,21 +176,23 @@ export const AIGenTab: React.FC = () => {
   }
 
   return (
-    <div className="flex-1 w-full overflow-y-auto">
-      <div className="p-4 space-y-6 min-w-0">
-        <div className="text-center pb-2">
-          <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-accent-soft mb-3">
-            <Clapperboard size={24} className="text-accent" aria-hidden />
+    <div className="flex-1 w-full overflow-y-auto bg-[linear-gradient(180deg,rgba(0,0,0,0.015)_0%,rgba(0,0,0,0)_120px)] dark:bg-[linear-gradient(180deg,rgba(255,255,255,0.03)_0%,rgba(255,255,255,0)_120px)]">
+      <div className="p-3 space-y-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 px-0.5 pb-0.5">
+          <div className="inline-flex items-center justify-center w-9 h-9 shrink-0 rounded-xl bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_2px_6px_rgba(37,99,235,0.28)]">
+            <Clapperboard size={17} aria-hidden />
           </div>
-          <Text as="h2" type="label" weight="bold" display="block">
-            AI 电影工作台
-          </Text>
-          <Text type="supporting" color="secondary" display="block" className="mt-1 text-[11px]">
-            一条流程：生成写实成片 → 数字人口播 → 对话继续剪辑
-          </Text>
+          <div className="min-w-0">
+            <Text as="h2" type="label" weight="bold" display="block" className="leading-5 tracking-[-0.01em]">
+              AI 电影工作台
+            </Text>
+            <Text type="supporting" color="secondary" display="block" className="text-[10px] leading-4">
+              生成写实成片 → 数字人口播 → 对话继续剪辑
+            </Text>
+          </div>
         </div>
 
-        <FeatureSection title="生成" icon={Wand2}>
+        <FeatureSection title="生成" icon={Wand2} tone="blue">
           <FeatureIconButton
             icon={Clapperboard}
             title="AI 电影成片"
@@ -161,7 +202,7 @@ export const AIGenTab: React.FC = () => {
           />
         </FeatureSection>
 
-        <FeatureSection title="口播与声音" icon={UserRound}>
+        <FeatureSection title="口播与声音" icon={UserRound} tone="violet">
           <FeatureIconButton
             icon={UserRound}
             title="真人口播"
@@ -178,7 +219,7 @@ export const AIGenTab: React.FC = () => {
           />
         </FeatureSection>
 
-        <FeatureSection title="字幕" icon={Subtitles}>
+        <FeatureSection title="字幕" icon={Subtitles} tone="emerald">
           <FeatureIconButton
             icon={Subtitles}
             title="自动字幕"
@@ -187,12 +228,6 @@ export const AIGenTab: React.FC = () => {
             onClick={() => handleFeatureClick("captions")}
           />
         </FeatureSection>
-
-        <div className="pt-2 border-t border-border">
-          <Text type="supporting" color="secondary" display="block" justify="center" className="text-[11px] whitespace-nowrap">
-            剪辑以 AI 对话为主，右侧一句话修改，时间线仅核对结果。
-          </Text>
-        </div>
       </div>
     </div>
   );

@@ -80,11 +80,8 @@ image/video/BGM/TTS path.
 | GET | /api/tts/adapters | Registered adapters `[{id,label}]` |
 | POST | /api/tts/synthesize | {text, voiceId?, adapterId?, speed?, emotion?, styleDegree?} → {audioPath, url, durationSec, voiceId} |
 
-`emotion` is an Azure express-as style or a free-form Chinese instruction (≤40 chars) for CosyVoice.
-Adapter priority (highest first): elevenlabs → openai-tts → azure-tts → cosyvoice-tts → edge-tts →
-macos-say → mock. Cloud adapters require their env keys; cosyvoice is registered only when its
-service answers at boot; edge-tts is registered when its Python client is present. Passing
-`adapterId` bypasses the priority list.
+`emotion` is a style hint (e.g. neutral / calm / gentle / serious / friendly) or a free-form Chinese instruction (≤40 chars) for indexTTS2.
+Adapters: `indextts2` (default, local) and `mock` (safety fallback). Passing `adapterId` selects one explicitly; otherwise the default is `indextts2` with mock fallback.
 
 ## Render queue (FFmpeg)
 

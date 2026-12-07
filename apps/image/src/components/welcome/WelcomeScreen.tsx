@@ -117,10 +117,10 @@ export function WelcomeScreen() {
   };
 
   return (
-    <div className="h-full w-full bg-background flex flex-col">
-      <header className="flex items-center justify-between px-8 py-6 border-b border-border">
+    <div className="lg-ambient h-full w-full bg-background flex flex-col">
+      <header className="lg-glass flex items-center justify-between px-8 py-6 border-b">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-primary rounded-xl flex items-center justify-center">
+          <div className="w-10 h-10 bg-primary rounded-2xl flex items-center justify-center shadow-lg shadow-primary/25">
             <Image size={20} className="text-primary-foreground" />
           </div>
           <div>
@@ -150,7 +150,7 @@ export function WelcomeScreen() {
             };
             input.click();
           }}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-lg text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-accent transition-colors"
+          className="lg-btn lg-btn--secondary"
         >
           <FolderOpen size={18} />
           Open Project
@@ -169,10 +169,8 @@ export function WelcomeScreen() {
                   <button
                     key={cat.id}
                     onClick={() => setSelectedCategory(cat.id)}
-                    className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                      selectedCategory === cat.id
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-secondary text-secondary-foreground hover:bg-accent'
+                    className={`lg-btn lg-btn--sm ${
+                      selectedCategory === cat.id ? 'lg-btn--primary' : 'lg-btn--ghost'
                     }`}
                   >
                     <Icon size={16} />
@@ -185,7 +183,7 @@ export function WelcomeScreen() {
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
               <button
                 onClick={() => setShowCustomSize(!showCustomSize)}
-                className="group flex flex-col items-center justify-center p-6 rounded-xl border-2 border-dashed border-border hover:border-primary hover:bg-primary/5 transition-all aspect-square"
+                className="group flex flex-col items-center justify-center p-6 rounded-2xl border-2 border-dashed border-border transition-all aspect-square hover:border-primary hover:bg-primary/5"
               >
                 <div className="w-12 h-12 rounded-full bg-primary/10 flex items-center justify-center mb-3 group-hover:bg-primary/20 transition-colors">
                   <Plus size={24} className="text-primary" />
@@ -198,7 +196,7 @@ export function WelcomeScreen() {
                 <button
                   key={preset.name}
                   onClick={() => handleCreateProject(preset.width, preset.height, preset.name)}
-                  className="group flex flex-col items-center justify-center p-6 rounded-xl border border-border bg-card hover:border-primary hover:shadow-md transition-all aspect-square"
+                  className="lg-glass group flex flex-col items-center justify-center rounded-2xl p-6 transition-all aspect-square hover:-translate-y-0.5"
                 >
                   <div
                     className="bg-muted rounded-lg mb-3 flex items-center justify-center"
@@ -219,7 +217,7 @@ export function WelcomeScreen() {
           </section>
 
           {showCustomSize && (
-            <section className="mb-10 p-6 rounded-xl bg-card border border-border">
+            <section className="lg-glass mb-10 rounded-2xl p-6">
               <h3 className="text-base font-medium text-foreground mb-4">Custom Dimensions</h3>
               <div className="flex items-end gap-4">
                 <div>
@@ -228,7 +226,7 @@ export function WelcomeScreen() {
                     type="number"
                     value={customWidth}
                     onChange={(e) => setCustomWidth(Number(e.target.value))}
-                    className="w-32 px-3 py-2.5 rounded-lg bg-background border border-input text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                    className="w-32 rounded-xl border border-input bg-background px-3 py-2.5 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                     min={1}
                     max={8000}
                   />
@@ -240,14 +238,14 @@ export function WelcomeScreen() {
                     type="number"
                     value={customHeight}
                     onChange={(e) => setCustomHeight(Number(e.target.value))}
-                    className="w-32 px-3 py-2.5 rounded-lg bg-background border border-input text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                    className="w-32 rounded-xl border border-input bg-background px-3 py-2.5 text-sm focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20"
                     min={1}
                     max={8000}
                   />
                 </div>
                 <button
                   onClick={handleCreateCustom}
-                  className="px-6 py-2.5 bg-primary text-primary-foreground rounded-lg text-sm font-medium hover:bg-primary/90 active:scale-[0.98] transition-all"
+                  className="lg-btn lg-btn--primary"
                 >
                   Create Design
                 </button>

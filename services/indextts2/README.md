@@ -16,7 +16,6 @@ bash setup.sh
 默认使用本地回退链路保证串联可用：
 1. 若配置了真实 indexTTS2 引擎则优先使用（预留 `INDEXTTS2_ENGINE`）
 2. macOS `say` + ffmpeg（本地离线可用）
-3. edge-tts venv 回退（若已安装）
 
 ## OpenReel 配置
 ```bash

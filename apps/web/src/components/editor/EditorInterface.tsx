@@ -359,20 +359,20 @@ export const EditorInterface: React.FC = () => {
   return (
     <div
       ref={rootRef}
-      className={`editor-shell w-full h-full bg-bg text-fg overflow-hidden font-sans select-none relative z-20 flex flex-col ${compact ? "editor-compact" : ""}`}
+      className={`editor-shell lg-ambient w-full h-full bg-bg text-fg overflow-hidden font-sans select-none relative z-20 flex flex-col ${compact ? "editor-compact" : ""}`}
     >
       <Toolbar />
 
       <div className="editor-body flex-1 min-h-0 flex">
         <div className="editor-rail" hidden={compact && compactPanel !== "media"}><EditorActionRail /></div>
         <div
-          className={`editor-workspace flex-1 min-w-0 min-h-0 grid gap-0 bg-bg p-2.5 ${chatVisible && !compact ? "ai-workspace-grid" : ""}`}
+          className={`editor-workspace flex-1 min-w-0 min-h-0 grid gap-0 bg-transparent p-2.5 ${chatVisible && !compact ? "ai-workspace-grid" : ""}`}
           style={gridStyle}
         >
         <div
           id="editor-panel-media"
           hidden={compact && compactPanel !== "media"}
-          className="editor-panel bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
+          className="editor-panel lg-glass bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
           style={{ gridArea: "media" }}
         >
           <PanelErrorBoundary name="Media">
@@ -416,7 +416,7 @@ export const EditorInterface: React.FC = () => {
         <div
           id="editor-panel-inspector"
           hidden={compact && compactPanel !== "inspector"}
-          className="editor-panel bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
+          className="editor-panel lg-glass bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
           style={{ gridArea: "inspector" }}
         >
           <PanelErrorBoundary name="Inspector">
@@ -444,7 +444,7 @@ export const EditorInterface: React.FC = () => {
             <div
               id="editor-panel-chat"
               hidden={!chatVisible || (compact && compactPanel !== "chat")}
-              className="editor-panel bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
+              className="editor-panel lg-glass bg-bg-1 min-w-0 min-h-0 overflow-hidden rounded-xl border border-border shadow-sm"
               style={{ gridArea: "chat" }}
             >
               <PanelErrorBoundary name="AI Editor">
@@ -476,7 +476,7 @@ export const EditorInterface: React.FC = () => {
         <div
           id="editor-panel-timeline"
           hidden={compact && compactPanel !== "timeline"}
-          className="editor-panel bg-tl-bg min-w-0 min-h-0 overflow-hidden flex flex-col rounded-xl border border-border shadow-sm"
+          className="editor-panel lg-glass bg-tl-bg min-w-0 min-h-0 overflow-hidden flex flex-col rounded-xl border border-border shadow-sm"
           style={{ gridArea: "timeline" }}
         >
           {panels.audioMixer?.visible && (

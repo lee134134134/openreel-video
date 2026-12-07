@@ -64,7 +64,11 @@ export class TtsRegistry {
   }
 
   default(): TtsAdapter {
-    const preferred = this.list().find((a) => a.id === "elevenlabs") ?? this.list()[0];
+    const adapters = this.list();
+    const preferred =
+      adapters.find((a) => a.id === "indextts2") ??
+      adapters.find((a) => a.id === "mock") ??
+      adapters[0];
     if (!preferred) throw new Error("no tts adapter registered");
     return preferred;
   }

@@ -78,6 +78,17 @@ export class VideoEvalService {
     if (bitrateKbps > 0 && bitrateKbps < 600 && durationSec > 2) {
       issues.push(`码率偏低（${bitrateKbps.toFixed(0)} kbps），可能出现块状模糊`);
     }
+    const plannedDuration = (plan.scenes ?? []).reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0);
+    const durationDrift = plannedDuration > 0 ? Math.abs(durationSec - plannedDuration) / plannedDuration : 0;
+    const checks: NonNullable<VideoEvalReport["checks"]> = [
+      { name: "duration_match", passed: durationDrift <= 0.2, detail: `planned=${plannedDuration.toFixed(1)}s actual=${durationSec.toFixed(1)}s drift=${(durationDrift * 100).toFixed(0)}%` },
+      { name: "has_scenes", passed: (plan.scenes?.length ?? 0) > 0, detail: `scenes=${plan.scenes?.length ?? 0}` },
+      { name: "narration_present", passed: (plan.scenes ?? []).every((s) => String(s.narration ?? "").trim().length > 0), detail: "每镜头旁白非空" },
+    ];
+    if (durationDrift > 0.35) {
+      issues.push(`成片时长与计划偏差较大（计划 ${plannedDuration.toFixed(1)}s / 实际 ${durationSec.toFixed(1)}s）`);
+      suggestions.push("按 TTS 实测时长回写镜头 duration，或拆分过长旁白");
+    }
     if (!issues.length) suggestions.push("画面运动、清晰度与音画结构均达标，可直接交付");
 
     const grade: VideoEvalReport["grade"] = score >= 85 ? "excellent" : score >= 70 ? "good" : score >= 55 ? "fair" : "poor";
@@ -88,6 +99,7 @@ export class VideoEvalService {
       metrics: { width, height, fps, durationSec, frameCount, bitrateKbps, freezeRatio, blackRatio, motionScore },
       issues,
       suggestions,
+      checks,
       createdAt,
     };
 

@@ -29,6 +29,7 @@ describe("asset selection and insertion", () => {
   it("keeps all thumbnails ahead of selection tools and inserts on the first double-click sequence", () => {
     const insert = vi.spyOn(useProjectStore.getState(), "addClipToNewTrack").mockResolvedValue({ success: true });
     const view = render(<AssetsPanel />);
+    fireEvent.click(view.getByRole("button", { name: "媒体" }));
     const first = view.getByRole("img", { name: media[0].name });
     const second = view.getByRole("img", { name: media[1].name });
     // The common gallery containing both cards must keep its preceding layout

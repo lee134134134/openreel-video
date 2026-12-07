@@ -12,6 +12,7 @@ import { ComfyUiService } from "./comfyui/service";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
+import { ParallaxMotionService } from "./parallax-motion.service";
 import { VideogenRegistry } from "../registry/registry.module";
 import { LlmModule } from "../llm/llm.module";
 import { ToolRegistry } from "../llm/tool-registry.service";
@@ -136,6 +137,28 @@ export class VideogenController {
     return this.videogen.retry(id);
   }
 
+  @Post("jobs/:id/scenes/:index")
+  updateScene(
+    @Param("id") id: string,
+    @Param("index") index: string,
+    @Body() body: Partial<import("@openreel/plugin-sdk").VideogenScenePlan>,
+  ): unknown {
+    const job = this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return this.videogen.updateScene(id, Number(index), body ?? {});
+  }
+
+  @Post("jobs/:id/scenes/:index/regenerate")
+  regenerateScene(
+    @Param("id") id: string,
+    @Param("index") index: string,
+    @Body() body: Partial<import("@openreel/plugin-sdk").VideogenScenePlan>,
+  ): unknown {
+    const job = this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return this.videogen.regenerateScene(id, Number(index), body ?? {});
+  }
+
   @Post("jobs/:id/run")
   run(@Param("id") id: string): unknown {
     if (!this.videogen.get(id)) throw new NotFoundException(`videogen job ${id} not found`);
@@ -155,11 +178,9 @@ export class VideogenController {
 
   @Get("adapters")
   adapters(): unknown {
-    // The legacy slide composer stays registered only as an explicit escape
-    // hatch; it is not part of the product workflow and must not be offered.
-    return this.registry.list()
-      .filter((adapter) => adapter.id !== "local-compose")
-      .map((adapter) => ({ id: adapter.id, label: adapter.label }));
+    const available = this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
+    // Keep local-compose visible as a reliable fallback (works without image/video models).
+    return available;
   }
 
   /**
@@ -292,9 +313,10 @@ function fmtSrt(sec: number): string {
     ComfyUiService,
     PromptDirectorService,
     ScriptService,
+    ParallaxMotionService,
     KeyframeAnimationService,
   ],
-  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService, KeyframeAnimationService],
+  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService, KeyframeAnimationService, ParallaxMotionService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(

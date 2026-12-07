@@ -131,7 +131,7 @@ function AppInner() {
 
   return (
     <CommandsProvider app={appCommands}>
-      <div className="grid h-screen grid-rows-[40px_1fr_22px] bg-zinc-950">
+      <div className="lg-ambient grid h-screen grid-rows-[40px_1fr_22px] bg-transparent">
         <TopBar project={project} view={view} onHome={goHome} />
         {view === "hub" && <Hub commands={hubCommands} />}
         {view === "effect" && <EffectEditor initialSeed={effectSeed} initialScene={effectInitial} />}

@@ -109,3 +109,44 @@
   - 绝不使用重的、模糊的黑阴影作为默认层级表达。
 
   - 避免在苹果风格的界面中混用 Serif（衬线体）或非标准无衬线字体。
+---
+
+# 07 — Liquid Glass (2025 Apple material)
+
+Shared implementation: `packages/ui/src/styles/liquid-glass.css`.
+Every app imports it from its own `index.css`; components consume the
+`lg-*` classes so web, studio and image render the same material.
+
+## Tokens
+
+- `--lg-glass-bg` / `--lg-glass-bg-strong` / `--lg-glass-bg-thin`: translucent tints (light and dark).
+- `--lg-glass-border` + `--lg-glass-highlight`: hairline rim and specular top edge.
+- `--lg-glass-blur` (28px) + `--lg-glass-saturate` (190%): the material itself.
+- `--lg-radius-sm|md|lg|xl|pill`: 12 / 16 / 22 / 28 / 999px.
+- `--lg-font`: SF Pro → PingFang SC → platform fallbacks.
+- `--lg-ambient`: restrained aurora used behind glass chrome.
+
+## Materials
+
+| Class | Use |
+|---|---|
+| `.lg-glass` | floating panels, toolbars, timeline |
+| `.lg-glass-strong` | dialogs, menus, modals |
+| `.lg-glass-thin` | rails, secondary sidebars |
+| `.lg-ambient` | app shell backdrop that the glass refracts |
+
+Glass is always translucent + blurred + saturated, with a 1px inner
+highlight and a soft ambient shadow. Never opaque, never a heavy black
+drop shadow.
+
+## Buttons
+
+One anatomy for every app: `.lg-btn` + variant + size.
+
+- Variants: `--primary` (Action Blue pill), `--secondary`/`--glass` (liquid capsule), `--outline`, `--ghost`, `--destructive`, `--link`.
+- Sizes: `--xs`, `--sm`, `--lg`, `--icon`, `--icon-sm`, `--icon-xs`.
+- Motion: `active: scale(0.96)`; focus ring `0 0 0 3px rgba(0,113,227,.35)`.
+
+Tailwind utilities may still override geometry (`h-*`, `px-*`, `rounded-*`)
+because the button rules live in the `lg` cascade layer, ordered before
+`utilities`.

@@ -2,7 +2,7 @@ import type { View } from "../App";
 
 export function StatusBar({ view }: { view: View }) {
   return (
-    <footer className="flex h-[22px] items-center gap-3 border-t border-zinc-800 bg-zinc-950 px-4 text-[10px] text-zinc-600">
+    <footer className="lg-glass-thin flex h-[22px] items-center gap-3 border-t px-4 text-[10px] text-[rgb(var(--t-tertiary))]">
       {view === "hub" ? (
         <span>Ready</span>
       ) : (

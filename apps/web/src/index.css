@@ -1,3 +1,5 @@
+@import "@openreel/ui/styles/liquid-glass.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -259,4 +261,54 @@
   z-index: 100;
   pointer-events: none;
   font-weight: 500;
+}
+
+/* ============================================================
+   Liquid Glass application layer (Apple style)
+   Unlayered on purpose: these win over Tailwind utilities so a
+   single class addition upgrades an existing surface.
+   ============================================================ */
+body {
+  font-family: var(--lg-font);
+}
+
+/* ambient colour behind the glass chrome */
+.editor-shell.lg-ambient {
+  background-color: var(--bg);
+  background-image: var(--lg-ambient);
+  background-attachment: fixed;
+}
+
+/* floating panels */
+.editor-panel.lg-glass,
+.editor-panel.lg-glass-thin {
+  border-color: var(--lg-glass-border);
+}
+
+/* chrome bars */
+.editor-rail.lg-glass-thin {
+  border-right-color: var(--lg-glass-border);
+}
+
+/* tooltips inherit the glass language */
+[data-tip]:hover::after,
+[data-tip-bottom]:hover::after {
+  background: var(--lg-glass-bg-strong);
+  color: var(--lg-ink);
+  border: 1px solid var(--lg-glass-border);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-family: var(--lg-font);
+  font-weight: 500;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+}
+
+/* Apple pill scrollbars */
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--fg-muted) 45%, transparent);
+  border-radius: 99px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
 }

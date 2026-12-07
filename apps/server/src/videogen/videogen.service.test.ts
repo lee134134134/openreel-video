@@ -75,6 +75,32 @@ describe("VideogenService project scoping", () => {
     expect(job.plan.options.aspectRatio).toBe("16:9");
   });
 
+  it("pins the render resolution when VIDEOGEN_RESOLUTION is set", () => {
+    process.env.VIDEOGEN_RESOLUTION = "720";
+    try {
+      const job = service.create({
+        ...plan,
+        options: { ...plan.options, resolution: 1080 },
+      });
+      expect(job.plan.options.resolution).toBe(720);
+    } finally {
+      delete process.env.VIDEOGEN_RESOLUTION;
+    }
+  });
+
+  it("keeps the plan resolution when VIDEOGEN_RESOLUTION is absent or invalid", () => {
+    process.env.VIDEOGEN_RESOLUTION = "not-a-number";
+    try {
+      const job = service.create({
+        ...plan,
+        options: { ...plan.options, resolution: 1080 },
+      });
+      expect(job.plan.options.resolution).toBe(1080);
+    } finally {
+      delete process.env.VIDEOGEN_RESOLUTION;
+    }
+  });
+
   it("keeps the continuity bible and per-scene keyframe beats", () => {
     const job = service.create({
       ...plan,

@@ -79,7 +79,7 @@ export const EditorActionRail: React.FC = () => {
     <nav
       data-tour="toolbar"
       aria-label="编辑器工具"
-      className="flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border bg-bg-1 py-3"
+      className="lg-glass-thin flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border bg-bg-1 py-3"
     >
       <Tooltip content="返回首页" placement="end">
         <IconButton

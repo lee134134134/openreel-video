@@ -16,7 +16,7 @@ export interface ToolcraftButtonProps
   isDisabled?: boolean
   isLoading?: boolean
   label?: React.ReactNode
-  size?: "sm" | "md" | "lg" | string
+  size?: "xs" | "sm" | "md" | "lg" | string
   variant?: string
 }
 
@@ -51,7 +51,7 @@ export const ToolcraftButton = React.forwardRef<HTMLElement, ToolcraftButtonProp
         "aria-disabled": !isButton && resolvedDisabled ? true : undefined,
         "aria-label": props["aria-label"] ?? (labelText !== "" ? labelText : undefined),
         className: cn(
-          "inline-flex min-w-0 items-center justify-center gap-1.5 font-semibold outline-none transition-[color,background-color,transform] duration-150 focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+          "lg-btn",
           buttonSizeClassName[size] ?? buttonSizeClassName.md,
           buttonVariantClassName[variant] ?? buttonVariantClassName.secondary,
           resolvedDisabled && !isButton && "pointer-events-none opacity-50",
@@ -88,21 +88,21 @@ export const ToolcraftButton = React.forwardRef<HTMLElement, ToolcraftButtonProp
 ToolcraftButton.displayName = "ToolcraftButton"
 
 const buttonSizeClassName: Record<string, string> = {
-  lg: "h-10 px-4 text-[13px]",
-  md: "h-8 px-3 text-[12px]",
-  sm: "h-7 px-2.5 text-[12px]",
+  xs: "lg-btn--xs",
+  lg: "lg-btn--lg",
+  md: "",
+  sm: "lg-btn--sm",
 }
 
 const buttonVariantClassName: Record<string, string> = {
-  // DESIGN.md: primary CTA = Apple pill button (9999px), hover #0077ED,
-  // pressed #0066CC, with the scale(0.95) tap feedback via active:scale.
-  primary:
-    "rounded-full bg-accent text-accent-fg hover:bg-accent-hover active:bg-accent-strong active:scale-[0.97]",
-  secondary:
-    "rounded-lg border border-border bg-bg-2 text-fg-2 hover:bg-bg-3 hover:text-fg",
-  destructive:
-    "rounded-full bg-status-error text-white hover:bg-status-error/90",
-  ghost: "rounded-lg bg-transparent text-fg-2 hover:bg-bg-2 hover:text-fg",
+  // DESIGN.md: primary CTA = Apple pill button with blue Action colour.
+  primary: "lg-btn--primary",
+  secondary: "lg-btn--secondary",
+  glass: "lg-btn--glass",
+  outline: "lg-btn--outline",
+  destructive: "lg-btn--destructive",
+  ghost: "lg-btn--ghost",
+  link: "lg-btn--link",
 }
 
 function getReactNodeText(node: React.ReactNode): string {
