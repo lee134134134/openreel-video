@@ -2395,7 +2395,7 @@ export function MotionTimeline({ composition }: MotionTimelineProps): JSX.Elemen
             placeholder="搜索图层、效果…"
             value={layerQuery}
             onChange={(event) => setLayerQuery(event.target.value)}
-            className="h-7 w-full rounded-md border border-border bg-bg-2 pl-7 pr-7 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+            className="h-7 w-full rounded-md border border-border bg-bg-2 pl-7 pr-7 text-[11px] text-fg outline-hidden placeholder:text-fg-muted focus:border-accent"
           />
           {layerQuery ? (
             <button
@@ -3263,7 +3263,7 @@ export function MotionTimeline({ composition }: MotionTimelineProps): JSX.Elemen
                                   .value as MotionLayer["blendMode"],
                               } as Partial<MotionLayer>)
                             }
-                            className="w-full cursor-pointer truncate bg-transparent text-[10.5px] font-medium text-fg-2 outline-none"
+                            className="w-full cursor-pointer truncate bg-transparent text-[10.5px] font-medium text-fg-2 outline-hidden"
                           >
                             {MOTION_BLEND_MODE_OPTIONS.map(
                               (option: MotionBlendModeOption) => (
@@ -3884,7 +3884,7 @@ function MarkerManagerRow({
           onKeyDown={(event) => {
             if (event.key === "Enter") event.currentTarget.blur();
           }}
-          className="h-7 min-w-0 flex-1 rounded border border-border bg-bg-1 px-2 text-[11px] font-medium text-fg outline-none focus:border-accent"
+          className="h-7 min-w-0 flex-1 rounded border border-border bg-bg-1 px-2 text-[11px] font-medium text-fg outline-hidden focus:border-accent"
         />
         <IconButton
           label={`删除 ${marker.label}`}

@@ -3,7 +3,7 @@ import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
 import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
-import { Play, Pause, Plus, Download, FolderPlus, Volume2 } from "@/icons/lucide-compat";
+import { Play, Pause, Plus, Download, FolderPlus, Trash2, Volume2 } from "@/icons/lucide-compat";
 
 interface AudioResultProps {
   generatedAudio: Blob;
@@ -14,6 +14,7 @@ interface AudioResultProps {
   onSaveToMedia: () => void;
   onAddToTimeline: () => void;
   onDownload: () => void;
+  onDelete: () => void;
 }
 
 export const AudioResult: React.FC<AudioResultProps> = ({
@@ -25,6 +26,7 @@ export const AudioResult: React.FC<AudioResultProps> = ({
   onSaveToMedia,
   onAddToTimeline,
   onDownload,
+  onDelete,
 }) => {
   return (
     <Card padding={3} variant="muted" className="space-y-3">
@@ -59,7 +61,7 @@ export const AudioResult: React.FC<AudioResultProps> = ({
 
       <div className="flex gap-2">
         <Button
-          label="保存到媒体"
+          label="保存到项目媒体"
           icon={<FolderPlus size={12} aria-hidden />}
           variant="primary"
           size="sm"
@@ -76,11 +78,19 @@ export const AudioResult: React.FC<AudioResultProps> = ({
           isDisabled={isGenerating}
         />
         <IconButton
-          label="下载"
+          label="保存为文件"
           icon={<Download size={12} aria-hidden />}
           variant="secondary"
           size="sm"
           onClick={onDownload}
+        />
+        <IconButton
+          label="删除这段配音"
+          icon={<Trash2 size={12} aria-hidden />}
+          variant="secondary"
+          size="sm"
+          onClick={onDelete}
+          isDisabled={isGenerating}
         />
       </div>
     </Card>

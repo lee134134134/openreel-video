@@ -384,9 +384,9 @@ export const Toolbar: React.FC = () => {
   ];
 
   return (
-    <header className="lg-glass h-[60px] flex items-center gap-2 px-2 sm:gap-[18px] sm:px-[18px] bg-bg-1 border-b border-border shrink-0 z-30 relative">
+    <header className="editor-topbar lg-glass-thin relative z-30 flex h-[52px] shrink-0 items-center gap-2.5 border-b px-3.5 sm:gap-5 sm:px-5">
 
-      <div className="flex shrink-0 items-center gap-1.5 rounded-lg bg-accent-soft px-2.5 py-1.5 text-xs font-semibold text-accent" aria-label="AI 工作台">
+      <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-accent/15 bg-accent-soft px-3.5 py-1 text-[11.5px] font-semibold tracking-[-0.01em] text-accent" aria-label="AI 工作台">
         AI 工作台
       </div>
 
@@ -408,7 +408,7 @@ export const Toolbar: React.FC = () => {
             }
           }}
           width={Math.min(Math.max(projectNameDraft.length, 6) * 8 + 40, 220)}
-          className="max-w-[min(220px,40vw)] bg-transparent border-0 text-center font-medium text-[14px] tracking-tight text-fg-2 px-2 py-0.5 rounded-md min-w-[60px] focus:bg-bg-2 focus:outline-none"
+          className="max-w-[min(220px,40vw)] bg-transparent border-0 text-center font-medium text-[13.5px] tracking-[-0.01em] text-fg-2 px-2.5 py-1 rounded-lg min-w-[60px] transition-colors hover:bg-hover/70 focus:bg-bg-2 focus:outline-hidden"
         />
         </div>
         <ProjectSwitcher />
@@ -446,13 +446,13 @@ export const Toolbar: React.FC = () => {
             已保存！
           </button>
         ) : (
-          <div className="flex items-stretch">
+          <div className={`inline-flex items-stretch rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.10),0_4px_14px_rgba(0,113,227,0.18)] ${!hasTimelineContent ? "opacity-45" : ""}`}>
             <button
               type="button"
               onClick={openExportDialog}
               disabled={!hasTimelineContent}
               title={hasTimelineContent ? "选择导出设置" : "请先向时间线添加媒体或文字再导出"}
-              className="lg-btn lg-btn--primary lg-btn--sm rounded-r-none"
+              className="lg-btn lg-btn--primary lg-btn--sm !rounded-r-none !rounded-l-full !shadow-none !border-0 active:!scale-100 disabled:!opacity-100"
             >
               导出
             </button>
@@ -479,13 +479,13 @@ export const Toolbar: React.FC = () => {
                   </svg>
                 ),
                 className:
-                  "rounded-l-none rounded-r-[8px] border-l border-white/25",
+                  "!rounded-l-none !rounded-r-full !shadow-none !border-0 active:!scale-100 disabled:!opacity-100",
                 style: {
                   background: "var(--accent)",
                   width: "auto",
-                  height: "auto",
-                  padding: "9px 8px",
-                  borderRadius: "0 8px 8px 0",
+                  height: "28px",
+                  padding: "0 9px",
+                  borderLeft: "1px solid rgba(255,255,255,0.25)",
                 },
               }}
               menuWidth={288}
@@ -493,7 +493,7 @@ export const Toolbar: React.FC = () => {
               <div className="space-y-1 max-h-[400px] overflow-y-auto">
                 {exportOptions.map((option, index) =>
                   option.separator ? (
-                    <div key={`sep-${index}`} className="my-1 border-t border-border" />
+                    <div key={`sep-${index}`} className="my-1.5 border-t border-border" />
                   ) : (
                     <DropdownMenuItem
                       key={option.type + index}
@@ -508,7 +508,7 @@ export const Toolbar: React.FC = () => {
                             {option.label}
                           </Text>
                           {option.recommended && (
-                            <Text type="supporting" className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] text-accent">
+                            <Text type="supporting" className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
                               最佳匹配
                             </Text>
                           )}
@@ -532,7 +532,7 @@ export const Toolbar: React.FC = () => {
                   ),
                 )}
 
-                <div className="my-1 border-t border-border" />
+                <div className="my-1.5 border-t border-border" />
                 <DropdownMenuItem
                   icon={<Settings size={18} aria-hidden />}
                   label="自定义导出…"
@@ -547,7 +547,7 @@ export const Toolbar: React.FC = () => {
                   onClick={() => setIsCompressOpen(true)}
                 />
               </div>
-              <Text type="supporting" color="secondary" display="block" className="border-t border-border bg-bg-2 px-3 py-2.5 text-center text-xs">
+              <Text type="supporting" color="secondary" display="block" className="border-t border-border bg-bg-2 px-3.5 py-3 text-center text-[11.5px] tracking-[-0.01em]">
                 {project.settings.width}×{project.settings.height} •{" "}
                 {project.settings.frameRate}fps
               </Text>
@@ -585,12 +585,12 @@ export const Toolbar: React.FC = () => {
       {activeModal === "history" && (
         <>
           <div
-            className="fixed inset-0 bg-black/20 z-40"
+            className="fixed inset-0 z-40 bg-black/20 backdrop-blur-[2px]"
             onClick={closeModal}
           />
-          <div className="fixed top-topbar right-0 bottom-0 w-80 bg-bg-1 border-l border-border z-50 shadow-lg animate-in slide-in-from-right duration-200">
-            <div className="flex items-center justify-between p-3 border-b border-border">
-              <Text type="body" weight="bold" className="text-sm text-fg">
+          <div className="lg-glass-strong fixed bottom-0 right-0 top-topbar z-50 w-80 animate-in border-l border-border slide-in-from-right duration-200">
+            <div className="flex items-center justify-between border-b border-border px-4 py-3">
+              <Text type="body" weight="bold" className="text-[13px] tracking-[-0.01em] text-fg">
                 操作历史
               </Text>
               <ToolcraftIconButton
@@ -599,7 +599,7 @@ export const Toolbar: React.FC = () => {
                 size="sm"
                 variant="ghost"
                 onClick={closeModal}
-                className="p-1.5 rounded hover:bg-hover text-fg-3 hover:text-fg transition-colors"
+                className="rounded-lg p-1.5 text-fg-3 transition-colors hover:bg-hover hover:text-fg"
               />
             </div>
             <div className="h-[calc(100%-49px)]">

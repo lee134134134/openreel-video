@@ -1151,7 +1151,7 @@ export function LayerPanel({ composition }: LayerPanelProps): JSX.Element {
                                     setRenameValue("");
                                   }
                                 }}
-                                className="h-6 min-w-0 flex-1 rounded-[4px] border border-accent bg-bg px-1.5 text-[12px] font-medium text-fg outline-none ring-2 ring-accent-soft"
+                                className="h-6 min-w-0 flex-1 rounded-[4px] border border-accent bg-bg px-1.5 text-[12px] font-medium text-fg outline-hidden ring-2 ring-accent-soft"
                               />
                             </div>
                           ) : (
@@ -1174,7 +1174,7 @@ export function LayerPanel({ composition }: LayerPanelProps): JSX.Element {
                                 event.stopPropagation();
                                 beginRename(layer);
                               }}
-                              className="flex min-w-0 flex-1 items-center gap-2 rounded-[4px] py-1 text-left outline-none focus-visible:ring-2 focus-visible:ring-accent-soft"
+                              className="flex min-w-0 flex-1 items-center gap-2 rounded-[4px] py-1 text-left outline-hidden focus-visible:ring-2 focus-visible:ring-accent-soft"
                             >
                               <span
                                 className={`flex h-5 w-5 shrink-0 items-center justify-center ${
@@ -1444,7 +1444,7 @@ export function LayerPanel({ composition }: LayerPanelProps): JSX.Element {
                 aria-label="清除图层标签颜色"
                 title="无"
                 onClick={() => setSelectionLabelColor(undefined)}
-                className="relative h-5 w-5 rounded-full border border-border bg-bg-2 transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                className="relative h-5 w-5 rounded-full border border-border bg-bg-2 transition-transform hover:scale-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
               >
                 <span className="absolute left-[3px] top-1/2 h-px w-3 -rotate-45 bg-status-error" />
               </button>
@@ -1455,7 +1455,7 @@ export function LayerPanel({ composition }: LayerPanelProps): JSX.Element {
                   aria-label={`Set layer label ${label.name}`}
                   title={label.name}
                   onClick={() => setSelectionLabelColor(label.color)}
-                  className="h-5 w-5 rounded-full border border-white/20 shadow-sm transition-transform hover:scale-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+                  className="h-5 w-5 rounded-full border border-white/20 shadow-sm transition-transform hover:scale-110 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
                   style={{ backgroundColor: label.color }}
                 />
               ))}

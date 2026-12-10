@@ -383,7 +383,7 @@ const PlaceholderInput: React.FC<PlaceholderInputProps> = ({
               maxLength={maxLength}
               rows={2}
               placeholder={String(placeholder.defaultValue || "")}
-              inputClassName="w-full px-3 py-2.5 text-sm bg-background-tertiary border border-border rounded-lg focus:border-primary focus:outline-none text-text-primary placeholder:text-text-muted resize-none transition-colors"
+              inputClassName="w-full px-3 py-2.5 text-sm bg-background-tertiary border border-border rounded-lg focus:border-primary focus:outline-hidden text-text-primary placeholder:text-text-muted resize-none transition-colors"
             />
             {maxLength && (
               <Text type="supporting" color="secondary" className="text-[10px] text-text-muted text-right">

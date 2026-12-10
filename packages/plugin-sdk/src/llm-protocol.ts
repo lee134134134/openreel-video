@@ -64,6 +64,11 @@ export interface LlmChatRequest {
    * budget on hidden reasoning and returning empty content.
    */
   reasoningEffort?: "none" | "low" | "high";
+  /**
+   * Per-request HTTP timeout override (ms). Long-running rewrites (25k-char
+   * oral scripts) need more than the default agent-loop timeout.
+   */
+  timeoutMs?: number;
 }
 
 /** Non-streamed completion result. */

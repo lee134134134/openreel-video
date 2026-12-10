@@ -73,7 +73,7 @@ describe("PropertiesPanel video source timing", () => {
     fireEvent.click(screen.getByRole("switch", { name: "定格画面" }));
     await waitFor(() => {
       const stored = useProjectStore.getState().project.motionCompositions?.[0];
-      expect((stored?.layers[0] as MotionVideoLayer).freezeFrame).toBe(3);
+      expect((stored?.layers[0] as MotionVideoLayer | undefined)?.freezeFrame).toBe(3);
     });
   });
 });

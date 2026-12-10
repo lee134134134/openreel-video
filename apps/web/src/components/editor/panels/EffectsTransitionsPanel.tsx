@@ -1336,7 +1336,7 @@ const EffectCard: React.FC<{
             }}
           />
         )}
-        <Text className="absolute bottom-1 right-1 text-[8.5px] uppercase px-1.5 py-0.5 rounded bg-black/55 text-white/85 backdrop-blur-sm">
+        <Text className="absolute bottom-1 right-1 text-[8.5px] uppercase px-1.5 py-0.5 rounded bg-black/55 text-white/85 backdrop-blur-xs">
           {def.category}
         </Text>
       </div>

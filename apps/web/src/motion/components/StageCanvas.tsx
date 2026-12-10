@@ -2678,7 +2678,7 @@ export function StageCanvas({ composition }: StageCanvasProps): JSX.Element {
         aria-label="动效舞台键盘交互层"
         onKeyDown={handleStageKeyDown}
         onPointerDown={handleContainerPointerDown}
-        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-12 focus:outline-none"
+        className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden p-12 focus:outline-hidden"
         style={{
           backgroundImage:
             "radial-gradient(var(--border) 1px, transparent 1px)",
@@ -3136,7 +3136,7 @@ function PreviewSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-fg-2 outline-none"
+        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-fg-2 outline-hidden"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -3162,7 +3162,7 @@ function PreviewSelect({
 
 function ViewportChip({ children }: { children: ReactNode }): JSX.Element {
   return (
-    <div className="flex items-center gap-1.5 rounded-[7px] border border-white/[0.12] bg-white/[0.08] px-[11px] py-[6px] text-[12px] font-medium text-[#e8e8ee] backdrop-blur-sm">
+    <div className="flex items-center gap-1.5 rounded-[7px] border border-white/[0.12] bg-white/[0.08] px-[11px] py-[6px] text-[12px] font-medium text-[#e8e8ee] backdrop-blur-xs">
       {children}
     </div>
   );
@@ -3185,7 +3185,7 @@ function ViewportSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-[#e8e8ee] outline-none"
+        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-[#e8e8ee] outline-hidden"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value} className="text-fg">
@@ -3241,7 +3241,7 @@ function BottomPillSelect({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-fg-2 outline-none"
+        className="cursor-pointer appearance-none bg-transparent pr-[15px] text-[12px] font-medium leading-none text-fg-2 outline-hidden"
       >
         {options.map((option) => (
           <option key={option.value} value={option.value}>
@@ -3672,7 +3672,7 @@ function StageMotionPath({
             key={`${point.time}-${point.x}-${point.y}`}
             role="button"
             tabIndex={0}
-            className="pointer-events-auto cursor-grab outline-none active:cursor-grabbing"
+            className="pointer-events-auto cursor-grab outline-hidden active:cursor-grabbing"
             onPointerDown={(event) => onPointStart(layer, point, event)}
             onPointerMove={onPointMove}
             onPointerUp={onPointEnd}
@@ -3808,7 +3808,7 @@ function StageShapePathEditor({
           key={`insert-${point.index}-${point.x}-${point.y}`}
           role="button"
           tabIndex={0}
-          className="pointer-events-auto cursor-copy outline-none"
+          className="pointer-events-auto cursor-copy outline-hidden"
           onPointerDown={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -3859,7 +3859,7 @@ function StageShapePathEditor({
               <g
                 role="button"
                 tabIndex={0}
-                className="pointer-events-auto cursor-grab outline-none active:cursor-grabbing"
+                className="pointer-events-auto cursor-grab outline-hidden active:cursor-grabbing"
                 onPointerDown={(event) =>
                   onPointStart(layer, index, localTime, event, handle)
                 }
@@ -3888,7 +3888,7 @@ function StageShapePathEditor({
             key={`point-${index}-${point.x}-${point.y}`}
             role="button"
             tabIndex={0}
-            className="pointer-events-auto cursor-grab outline-none active:cursor-grabbing"
+            className="pointer-events-auto cursor-grab outline-hidden active:cursor-grabbing"
             onPointerDown={(event) => {
               if (event.altKey) {
                 event.preventDefault();
@@ -4006,7 +4006,7 @@ function StagePuppetPinOverlay({
             <g
               role="button"
               tabIndex={0}
-              className="pointer-events-auto cursor-grab outline-none active:cursor-grabbing"
+              className="pointer-events-auto cursor-grab outline-hidden active:cursor-grabbing"
               onPointerDown={(event) =>
                 onPinStart(layer, pin, localTime, event)
               }

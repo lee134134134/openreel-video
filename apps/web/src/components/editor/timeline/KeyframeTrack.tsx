@@ -100,7 +100,7 @@ export const KeyframeTrack: React.FC<KeyframeTrackProps> = ({
         >
           <div className="absolute left-0 top-0 bottom-0 w-20 flex items-center px-2 bg-background-tertiary/50 border-r border-border/30 z-10">
             <div
-              className="w-2 h-2 rounded-full mr-1.5 flex-shrink-0"
+              className="w-2 h-2 rounded-full mr-1.5 shrink-0"
               style={{ backgroundColor: group.color }}
             />
             <span className="text-[9px] text-text-muted truncate">

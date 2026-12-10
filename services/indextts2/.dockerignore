@@ -1,0 +1,9 @@
+.venv/
+models/
+checkpoints/
+samples/
+__pycache__/
+*.pyc
+index-tts/.git/
+index-tts/.venv/
+README.md

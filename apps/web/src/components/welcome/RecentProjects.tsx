@@ -185,7 +185,7 @@ export const RecentProjects: React.FC<RecentProjectsProps> = ({
                 icon={<Trash2 size={14} aria-hidden />}
                 size="sm"
                 variant="ghost"
-                className="absolute top-2 right-2 p-1.5 text-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all rounded-lg bg-background/80 hover:bg-red-500/10 backdrop-blur-sm"
+                className="absolute top-2 right-2 p-1.5 text-text-muted hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all rounded-lg bg-background/80 hover:bg-red-500/10 backdrop-blur-xs"
               />
             </div>
           );

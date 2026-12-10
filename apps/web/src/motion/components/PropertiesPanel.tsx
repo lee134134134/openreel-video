@@ -330,7 +330,7 @@ function AxisPill({
           const next = Number(event.target.value);
           if (Number.isFinite(next)) onChange(next);
         }}
-        className="min-w-0 flex-1 appearance-none bg-transparent text-[13px] font-medium tabular-nums text-fg-2 outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+        className="min-w-0 flex-1 appearance-none bg-transparent text-[13px] font-medium tabular-nums text-fg-2 outline-hidden [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
       />
       {unit ? (
         <span className="pointer-events-none shrink-0 text-[12px] font-medium text-fg-muted">
@@ -360,7 +360,7 @@ function SelectControl<T extends string>({
         aria-label={label}
         value={value}
         onChange={(event) => onChange(event.target.value as T)}
-        className="w-full cursor-pointer appearance-none truncate bg-transparent py-2 pl-[10px] pr-[26px] text-[13px] font-medium text-fg-2 outline-none"
+        className="w-full cursor-pointer appearance-none truncate bg-transparent py-2 pl-[10px] pr-[26px] text-[13px] font-medium text-fg-2 outline-hidden"
       >
         {groups
           ? groups.map((group) => (
@@ -4389,7 +4389,7 @@ function TextAnimatorsSection({
                 addMotionTextAnimator(layer, createMotionTextAnimator(presetId)),
               );
             }}
-            className="w-full cursor-pointer appearance-none truncate bg-transparent py-1.5 pl-[10px] pr-[24px] text-[12px] font-medium text-fg-2 outline-none"
+            className="w-full cursor-pointer appearance-none truncate bg-transparent py-1.5 pl-[10px] pr-[24px] text-[12px] font-medium text-fg-2 outline-hidden"
           >
             <option value="">+ 添加动画器</option>
             {MOTION_TEXT_ANIMATOR_PRESETS.map((preset) => (

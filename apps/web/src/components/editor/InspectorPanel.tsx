@@ -879,21 +879,23 @@ export const InspectorPanel: React.FC = () => {
   return (
     <div
       data-tour="inspector"
-      className="w-full min-w-0 bg-bg-1 flex flex-col h-full overflow-hidden"
+      className="w-full min-w-0 flex flex-col h-full overflow-hidden"
     >
       {selectedClip && tabIds.length > 0 && (
-        <InspectorClipHeader
-          name={
-            project.mediaLibrary.items.find(
-              (m) => m.id === selectedClip.mediaId,
-            )?.name ??
-            (clipType
-              ? clipType.charAt(0).toUpperCase() + clipType.slice(1)
-              : "Clip")
-          }
-          durationSeconds={selectedClip.duration}
-          typeLabel={clipType ?? "clip"}
-        />
+        <div className="shrink-0 [&>div]:gap-3 [&>div]:px-4 [&>div]:py-3">
+          <InspectorClipHeader
+            name={
+              project.mediaLibrary.items.find(
+                (m) => m.id === selectedClip.mediaId,
+              )?.name ??
+              (clipType
+                ? clipType.charAt(0).toUpperCase() + clipType.slice(1)
+                : "Clip")
+            }
+            durationSeconds={selectedClip.duration}
+            typeLabel={clipType ?? "clip"}
+          />
+        </div>
       )}
 
       <div className="overflow-y-auto flex-1 min-h-0 custom-scrollbar">

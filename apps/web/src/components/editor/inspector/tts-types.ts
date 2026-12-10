@@ -1,3 +1,9 @@
+/** Audio plus the server uploads-table row that can be deleted if discarded. */
+export interface TtsAudioFile {
+  blob: Blob;
+  uploadId?: string;
+}
+
 export interface ElevenLabsModel {
   model_id: string;
   name: string;

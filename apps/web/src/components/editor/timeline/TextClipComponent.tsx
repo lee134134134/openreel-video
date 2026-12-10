@@ -295,7 +295,7 @@ export const TextClipComponent: React.FC<TextClipComponentProps> = ({
             {isSelected && <div className="w-0.5 h-3 bg-amber-900/60 rounded-full" />}
           </div>
           <div className="w-full h-full flex items-center gap-1 px-3">
-            <Type size={12} className="text-fg-2 flex-shrink-0" />
+            <Type size={12} className="text-fg-2 shrink-0" />
             <span className="text-[10px] font-semibold text-fg truncate">
               {textClip.text || "Text"}
             </span>

@@ -13,7 +13,8 @@
     "test:run": "vitest run",
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
-    "clean": "rm -rf dist node_modules/.vite"
+    "clean": "rm -rf dist node_modules/.vite",
+    "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
     "@imgly/background-removal": "^1.7.0",
@@ -59,6 +60,7 @@
     "typescript": "^5.4.5",
     "vite": "^5.3.1",
     "vitest": "^1.6.0",
-    "wrangler": "^3.114.17"
+    "wrangler": "^3.114.17",
+    "@vitest/coverage-v8": "^1.6.0"
   }
 }

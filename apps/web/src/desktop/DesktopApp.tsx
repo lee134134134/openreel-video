@@ -91,7 +91,7 @@ export function DesktopApp(): JSX.Element {
   }, []);
 
   return (
-    <div className="openreel-desktop isolate flex h-screen w-screen flex-col overflow-hidden bg-bg text-fg">
+    <div className="openreel-desktop lg-ambient isolate flex h-screen w-screen flex-col overflow-hidden bg-bg text-fg">
       <DesktopTitleBar platform={platform}>
         {hasProject ? (
           <Button

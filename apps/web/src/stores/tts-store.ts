@@ -14,8 +14,10 @@ interface TtsAudioState {
   isAudioSaved: boolean;
   /** Object URL for the current audio blob (for <audio> playback). */
   audioUrl: string | null;
+  /** Server uploads-table id when the audio came from the TTS backend. */
+  uploadId: string | null;
 
-  setGeneratedAudio: (blob: Blob | null) => void;
+  setGeneratedAudio: (blob: Blob | null, uploadId?: string | null) => void;
   markAudioSaved: () => void;
   clearAudio: () => void;
 }
@@ -24,18 +26,19 @@ export const useTtsAudioStore = create<TtsAudioState>((set, get) => ({
   generatedAudio: null,
   isAudioSaved: false,
   audioUrl: null,
+  uploadId: null,
 
-  setGeneratedAudio: (blob) => {
+  setGeneratedAudio: (blob, uploadId) => {
     const prev = get().audioUrl;
     if (prev) URL.revokeObjectURL(prev);
 
     if (!blob) {
-      set({ generatedAudio: null, isAudioSaved: false, audioUrl: null });
+      set({ generatedAudio: null, isAudioSaved: false, audioUrl: null, uploadId: null });
       return;
     }
 
     const url = URL.createObjectURL(blob);
-    set({ generatedAudio: blob, isAudioSaved: false, audioUrl: url });
+    set({ generatedAudio: blob, isAudioSaved: false, audioUrl: url, uploadId: uploadId ?? null });
   },
 
   markAudioSaved: () => set({ isAudioSaved: true }),
@@ -43,6 +46,6 @@ export const useTtsAudioStore = create<TtsAudioState>((set, get) => ({
   clearAudio: () => {
     const prev = get().audioUrl;
     if (prev) URL.revokeObjectURL(prev);
-    set({ generatedAudio: null, isAudioSaved: false, audioUrl: null });
+    set({ generatedAudio: null, isAudioSaved: false, audioUrl: null, uploadId: null });
   },
 }));

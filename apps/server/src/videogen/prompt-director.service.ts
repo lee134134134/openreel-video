@@ -184,6 +184,7 @@ export class PromptDirectorService {
             "你是电影分镜的提示词导演（prompt director），负责把分镜计划规范化为可直接交给本地 ComfyUI / SDXL / Flux / Wan 模型的提示词。",
             "任务：1) 为反复出现的人物建立角色圣经（固定外观描述、锚点肖像提示词、固定 seed）；2) 为每个镜头写 imagePrompt（画面：地点、时间/天气、人物、服装、动作、道具、光线方向、景别、焦段、构图）；3) 写 videoPrompt（单镜头内连续动作 + 单一运镜，强调从首帧无缝开始、不跳切、不换场）；4) 写 negativePrompt（排除文字、水印、卡通、换脸、身份漂移、闪烁、畸形肢体、违背物理的运动）。",
             "硬要求：同一人物在不同镜头中的外观描述必须逐字一致；不改变用户已写的 narration、durationSec、motion；不新增镜头；不输出 Markdown 或解释。",
+            "语言要求：imagePrompt、videoPrompt、negativePrompt、appearance、anchorPrompt 一律用英文（图像/视频模型的 CLIP 只理解英文）；narration 等用户可见文本保持原语言。",
             "一致性要求：相邻镜头保持场景/服装/光线/色调连续；动作要符合物理常识（重力、接触、惯性），避免瞬移与肢体扭曲；运镜与动作节奏匹配 narration 时长。",
             "只输出严格 JSON：{characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,characters:[角色id],imagePrompt,videoPrompt,negativePrompt,seed}]}。",
             CINEMATIC_LAW,

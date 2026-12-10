@@ -35,6 +35,12 @@ export interface TtsSynthesisOptions {
   emotion?: string;
   /** Emotion intensity 0.01..2 (Azure styledegree); 1 = voice default. */
   styleDegree?: number;
+  /** Reference audio for voice cloning: local path, HTTP URL or base64. */
+  promptWav?: string;
+  /** Transcript of promptWav; improves clone quality when provided. */
+  promptText?: string;
+  /** Target language name, e.g. "Chinese" / "English" / "Auto". */
+  language?: string;
 }
 
 export interface TtsClipResult {

@@ -210,6 +210,13 @@ const TAB_ICONS: Record<AssetsTab, React.ElementType> = {
   templates: LayoutTemplate,
 };
 
+/** Tab groups shown in the left rail, separated by hairlines. */
+const TAB_GROUPS: ReadonlyArray<ReadonlyArray<AssetsTab>> = [
+  ["media", "text", "subtitles", "graphics"],
+  ["effects", "transitions"],
+  ["ai", "recipes", "templates"],
+];
+
 const PanelIconButton: React.FC<{
   label: string;
   icon: React.ComponentProps<typeof IconButton>["icon"];
@@ -326,7 +333,7 @@ const MediaThumbnail: React.FC<{
           label="重新生成"
           icon={<RefreshCw size={14} className="text-red-400" />}
           onClick={(e) => { e.stopPropagation(); onRetryKieAI?.(); }}
-          className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-sm transition-colors"
+          className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
         />
       ) : item.isPending ? (
         <div title="KieAI 生成进行中…" className="p-2">
@@ -338,13 +345,13 @@ const MediaThumbnail: React.FC<{
             label="替换素材"
             icon={<RefreshCw size={14} className="text-yellow-500" />}
             onClick={(e) => { e.stopPropagation(); onReplace(); }}
-            className="p-2 bg-yellow-500/20 rounded-full hover:bg-yellow-500/40 backdrop-blur-sm transition-colors"
+            className="p-2 bg-yellow-500/20 rounded-full hover:bg-yellow-500/40 backdrop-blur-xs transition-colors"
           />
           <PanelIconButton
             label="删除"
             icon={<Trash2 size={14} className="text-red-400" />}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-sm transition-colors"
+            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
           />
         </>
       ) : (
@@ -354,20 +361,20 @@ const MediaThumbnail: React.FC<{
               label="用 KieAI 创作"
               icon={<Sparkles size={14} className="text-primary" />}
               onClick={(e) => { e.stopPropagation(); onKieAI(); }}
-              className="p-2 bg-primary/20 rounded-full hover:bg-primary/40 backdrop-blur-sm transition-colors"
+              className="p-2 bg-primary/20 rounded-full hover:bg-primary/40 backdrop-blur-xs transition-colors"
             />
           )}
           <PanelIconButton
             label="添加到时间线"
             icon={<Plus size={14} className="text-primary" />}
             onClick={(e) => { e.stopPropagation(); onAddToTimeline(); }}
-            className="p-2 bg-primary/20 rounded-full hover:bg-primary/40 backdrop-blur-sm transition-colors"
+            className="p-2 bg-primary/20 rounded-full hover:bg-primary/40 backdrop-blur-xs transition-colors"
           />
           <PanelIconButton
             label="删除"
             icon={<Trash2 size={14} className="text-red-400" />}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-sm transition-colors"
+            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
           />
         </>
       )}
@@ -387,7 +394,7 @@ const MediaThumbnail: React.FC<{
         className={`flex items-center gap-3 px-2 py-1.5 rounded-lg border-2 cursor-pointer transition-all group ${borderClass}`}
       >
         {/* Small thumbnail */}
-        <div className="w-12 h-8 rounded-md bg-bg-2 relative overflow-hidden flex-shrink-0">
+        <div className="w-12 h-8 rounded-md bg-bg-2 relative overflow-hidden shrink-0">
           {item.thumbnailUrl ? (
             <img src={item.thumbnailUrl} alt={item.name} className="w-full h-full object-cover" />
           ) : (
@@ -431,7 +438,7 @@ const MediaThumbnail: React.FC<{
 
         {/* Hover actions */}
         {isHovered && (
-          <div className="flex items-center gap-1 flex-shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             {item.kieaiError ? (
               <PanelIconButton
                 label="重新生成"
@@ -486,7 +493,7 @@ const MediaThumbnail: React.FC<{
         )}
 
         {isSelected && (
-          <div className="w-2 h-2 bg-accent rounded-full shadow-sm flex-shrink-0" />
+          <div className="w-2 h-2 bg-accent rounded-full shadow-sm shrink-0" />
         )}
       </div>
     );
@@ -630,7 +637,7 @@ const EmptyState: React.FC<{ onImport: () => void }> = ({ onImport }) => (
 );
 
 const LoadingIndicator: React.FC<{ message: string }> = ({ message }) => (
-  <div className="absolute inset-0 bg-bg-1/90 backdrop-blur-sm flex flex-col items-center justify-center z-50">
+  <div className="absolute inset-0 bg-bg-1/90 backdrop-blur-xs flex flex-col items-center justify-center z-50">
     <div className="w-10 h-10 border-2 border-accent border-t-transparent rounded-full animate-spin mb-3" />
     <Text type="body" color="secondary" display="block" className="text-sm text-fg-2">{message}</Text>
   </div>
@@ -1166,7 +1173,7 @@ export const AssetsPanel: React.FC = () => {
                 ))}
 
                 {isDragOver && (
-                  <div className="absolute inset-4 border-2 border-dashed border-accent rounded-xl flex items-center justify-center bg-accent-soft pointer-events-none z-50 backdrop-blur-sm">
+                  <div className="absolute inset-4 border-2 border-dashed border-accent rounded-xl flex items-center justify-center bg-accent-soft pointer-events-none z-50 backdrop-blur-xs">
                     <div className="text-accent text-sm font-bold bg-bg-1 px-4 py-2 rounded-full shadow-lg">
                       拖放文件以导入
                     </div>
@@ -1544,38 +1551,47 @@ export const AssetsPanel: React.FC = () => {
   return (
     <div
       data-tour="assets"
-      className="w-full h-full bg-bg-1 overflow-hidden flex flex-row relative"
+      className="w-full h-full overflow-hidden flex flex-row relative"
     >
-      {/* ── Vertical tool rail (icon + label, left) ───────────── */}
-      <div className="flex flex-col items-center gap-1 px-0 py-[14px] border-r border-border bg-bg-1 overflow-y-auto scrollbar-none shrink-0 w-[92px]">
-        {ASSETS_TABS.map((tab) => {
-          const Icon = TAB_ICONS[tab.value];
-          const isActive = activeTab === tab.value;
-          return (
-            <button
-              key={tab.value}
-              type="button"
-              aria-label={tab.label}
-              aria-pressed={isActive}
-              title={tab.label}
-              onClick={() => setActiveTab(tab.value)}
-              className={`lg-btn group h-16 w-[68px] shrink-0 flex-col gap-1 rounded-[14px] px-1 py-2 text-[10px] leading-tight tracking-tight ${
-                isActive
-                  ? "lg-btn--secondary text-accent font-semibold"
-                  : "lg-btn--ghost text-fg-muted font-medium"
-              }`}
-            >
-              <Icon size={20} strokeWidth={isActive ? 1.8 : 1.7} />
-              <span className="block max-w-full text-center leading-[11px]">
-                {tab.label}
-              </span>
-            </button>
-          );
-        })}
+      {/* ── Vertical tool rail (icon + label rows, grouped) ──── */}
+      <div className="flex flex-col items-stretch gap-1 px-2 py-4 border-r border-border overflow-y-auto scrollbar-none shrink-0 w-[108px]">
+        {TAB_GROUPS.map((group, groupIndex) => (
+          <React.Fragment key={groupIndex}>
+            {groupIndex > 0 && (
+              <div aria-hidden className="mx-1.5 my-2 h-px bg-border/70" />
+            )}
+            {group.map((tabValue) => {
+              const tab = ASSETS_TABS.find((t) => t.value === tabValue);
+              if (!tab) return null;
+              const Icon = TAB_ICONS[tab.value];
+              const isActive = activeTab === tab.value;
+              return (
+                <button
+                  key={tab.value}
+                  type="button"
+                  aria-label={tab.label}
+                  aria-pressed={isActive}
+                  title={tab.label}
+                  onClick={() => setActiveTab(tab.value)}
+                  className={`group flex h-10 w-full shrink-0 items-center gap-2.5 rounded-xl px-3 text-[12px] leading-none tracking-[-0.01em] transition-colors duration-150 ${
+                    isActive
+                      ? "bg-accent-soft font-semibold text-accent ring-1 ring-accent/15"
+                      : "font-medium text-fg-2 hover:bg-hover hover:text-fg"
+                  }`}
+                >
+                  <Icon size={18} strokeWidth={isActive ? 1.9 : 1.7} className="shrink-0" />
+                  <span className="block min-w-0 flex-1 truncate text-left">
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </React.Fragment>
+        ))}
       </div>
 
       {/* ── Body: section content fills the remaining space ──── */}
-      <div className="flex-1 flex flex-col min-w-0 h-full bg-bg-1 relative">
+      <div className="flex-1 flex flex-col min-w-0 h-full relative">
         {isImporting && (
           <LoadingIndicator message={importProgress || "正在导入媒体…"} />
         )}

@@ -7,8 +7,6 @@
    Tailwind theme.
    ============================================================ */
 
-@layer base, components, lg, utilities;
-
 :root {
   /* ── Apple system palette ─────────────────────────────────── */
   --lg-blue: #0071e3;
@@ -62,6 +60,11 @@
   --lg-glass-blur: 28px;
   --lg-glass-saturate: 190%;
   --lg-glass-tint: rgba(255, 255, 255, 0.06);
+
+  /* motion: Apple spring-out, never bouncy */
+  --lg-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --lg-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --lg-duration: 0.24s;
 
   /* ambient aurora that the glass refracts */
   --lg-ambient:
@@ -124,6 +127,61 @@
     inset 0 -1px 0 0 rgba(0, 0, 0, 0.05),
     0 1px 2px rgba(0, 0, 0, 0.06),
     var(--lg-glass-shadow);
+  transition:
+    background-color var(--lg-duration) var(--lg-ease),
+    border-color var(--lg-duration) var(--lg-ease),
+    box-shadow var(--lg-duration) var(--lg-ease),
+    transform var(--lg-duration) var(--lg-ease-out);
+}
+
+/* Interactive glass: used on cards, tiles and toolbar pills that
+   respond to the pointer. The specular highlight drifts toward the
+   cursor instead of sitting statically at the top edge. */
+.lg-glass-interactive {
+  cursor: pointer;
+}
+
+.lg-glass-interactive:hover {
+  background: var(--lg-glass-bg-strong);
+  border-color: color-mix(in srgb, var(--lg-blue) 30%, var(--lg-glass-border));
+  box-shadow:
+    inset 0 1px 0 0 var(--lg-glass-highlight),
+    0 2px 6px rgba(0, 0, 0, 0.08),
+    0 16px 44px rgba(0, 0, 0, 0.14);
+}
+
+.lg-glass-interactive:active {
+  transform: scale(0.985);
+  background: var(--lg-glass-bg-thin);
+}
+
+.lg-glass-interactive::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    120% 80% at 50% 0%,
+    rgba(255, 255, 255, 0.55),
+    transparent 60%
+  );
+  transition: opacity var(--lg-duration) var(--lg-ease);
+}
+
+.lg-glass-interactive:hover::after {
+  opacity: 1;
+}
+
+[data-theme="dark"] .lg-glass-interactive::after,
+.dark .lg-glass-interactive::after {
+  background: radial-gradient(
+    120% 80% at 50% 0%,
+    rgba(255, 255, 255, 0.18),
+    transparent 60%
+  );
 }
 
 .lg-glass-strong {
@@ -167,7 +225,6 @@
   border-radius: var(--lg-radius-pill);
 }
 
-@layer lg {
 /* ── unified button anatomy ─────────────────────────────────
    One button system for every app. Apps can still lay out
    buttons however they like, but the anatomy, radii, motion,
@@ -386,9 +443,6 @@
   color: #fff;
 }
 
-
-}
-
 /* ── glass dialog / popover surface ─────────────────────── */
 .lg-dialog {
   border-radius: var(--lg-radius-xl);
@@ -416,18 +470,19 @@
   font-family: var(--lg-font);
 }
 
-@layer lg {
 /* ── typography helpers ────────────────────────────────── */
 .lg-display {
   font-family: var(--lg-font);
   font-weight: 600;
   letter-spacing: -0.03em;
+  line-height: 1.08;
 }
 
 .lg-title {
   font-family: var(--lg-font);
   font-weight: 600;
   letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 .lg-body {
@@ -437,16 +492,45 @@
   letter-spacing: -0.022em;
 }
 
-
+.lg-caption {
+  font-family: var(--lg-font);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: var(--lg-ink-3);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lg-btn,
-  .lg-segmented > button {
+  .lg-segmented > button,
+  .lg-glass,
+  .lg-glass-strong,
+  .lg-glass-thin,
+  .lg-glass-interactive,
+  .lg-glass-interactive::after {
     transition: none;
   }
-  .lg-btn:active {
+  .lg-btn:active,
+  .lg-glass-interactive:active {
     transform: none;
+  }
+}
+
+/* Respect the system “Reduce transparency” setting: fall back to
+   solid Apple surfaces instead of stacking blurs. */
+@media (prefers-reduced-transparency: reduce) {
+  .lg-glass,
+  .lg-glass-strong,
+  .lg-glass-thin,
+  .lg-glass-interactive,
+  .lg-btn--secondary,
+  .lg-btn--glass,
+  .lg-dialog,
+  .lg-menu,
+  .lg-segmented {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    background: var(--lg-canvas);
   }
 }
 

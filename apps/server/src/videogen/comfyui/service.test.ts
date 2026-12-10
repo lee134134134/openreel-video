@@ -49,6 +49,9 @@ function startFake(state: FakeState): Promise<{ server: http.Server; url: string
         SaveWEBM: {
           input: { required: { filename_prefix: ["STRING", {}], blocks: ["LATENT"], fps: ["FLOAT", {}] } },
         },
+        LoadImage: {
+          input: { required: { image: ["STRING", {}] } },
+        },
         CheckpointLoaderSimple: {
           input: { required: { ckpt_name: [state.checkpoints, { tooltip: "checkpoint" }] } },
         },
@@ -118,7 +121,11 @@ describe("ComfyUiService", () => {
       "2": { class_type: "SaveImage", inputs: { filename_prefix: "__PREFIX__", images: ["1", 0] } },
     }));
     fs.writeFileSync(path.join(tmp, "i2v.json"), VIDEO_WORKFLOW);
-    fs.writeFileSync(path.join(tmp, "flf2v.json"), VIDEO_WORKFLOW);
+    fs.writeFileSync(path.join(tmp, "flf2v.json"), JSON.stringify({
+      "1": { class_type: "LoadImage", inputs: { image: "__FIRST_FRAME__" } },
+      "2": { class_type: "LoadImage", inputs: { image: "__LAST_FRAME__" } },
+      "3": { class_type: "SaveWEBM", inputs: { filename_prefix: "__PREFIX__", images: ["1", 0], fps: "__FPS__" } },
+    }));
     state = { viewBody: PNG, viewType: "image/png", outputFile: "still.png", outputKind: "images", uploads: 0, checkpoints: ["v1-5-pruned-emaonly.safetensors"] };
     const fake = await startFake(state);
     server = fake.server;
@@ -174,6 +181,28 @@ describe("ComfyUiService", () => {
     expect(result.warnings?.[0]).toMatch(/sd_xl_base_1\.0\.safetensors.*v1-5-pruned-emaonly\.safetensors/);
     const sent = JSON.parse(state.promptBody ?? "{}");
     expect(sent.prompt["1"].inputs.ckpt_name).toBe("v1-5-pruned-emaonly.safetensors");
+  });
+
+  it("guides the still with a reference image through core img2img when IPAdapter is absent", async () => {
+    fs.writeFileSync(path.join(tmp, "t2i-img2img.json"), JSON.stringify({
+      "1": { class_type: "LoadImage", inputs: { image: "__REF_IMAGE_1__" } },
+      "2": { class_type: "SaveImage", inputs: { filename_prefix: "__PREFIX__", images: ["1", 0] } },
+    }));
+    const reference = path.join(tmp, "reference.png");
+    fs.writeFileSync(reference, PNG);
+    const service = new ComfyUiService();
+    const output = path.join(tmp, "out", "still.png");
+    const result = await service.generateImage({
+      prompt: "same street, new angle",
+      width: 512,
+      height: 512,
+      output,
+      referenceImages: [reference],
+    });
+    expect(result.path).toBe(output);
+    expect(state.uploads).toBe(1);
+    const sent = JSON.parse(state.promptBody ?? "{}");
+    expect(sent.prompt["1"].inputs.image).toBe("upload-1.png");
   });
 
   it("fails clearly when ComfyUI has no checkpoint installed", async () => {

@@ -11,7 +11,7 @@ import { useServerChatStore, type PlanArtifact } from "../../../stores/server-ch
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { toast } from "../../../stores/notification-store";
 import { listUploads, type UploadDTO } from "../../../services/server-ai/agents";
-import { apiRequest } from "../../../services/server-ai/api";
+import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
 
 export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JSX.Element {
   const [draft, setDraft] = useState<VideogenPlan>(artifact.plan);
@@ -64,6 +64,9 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
   };
   const bgmOptions = [
     { value: "", label: "无背景音乐" },
+    { value: "calm", label: "自动BGM · 舒缓（无版权本地生成）" },
+    { value: "uplifting", label: "自动BGM · 轻快（无版权本地生成）" },
+    { value: "cinematic", label: "自动BGM · 电影感（无版权本地生成）" },
     ...uploads.filter((u) => /\.(mp3|wav|m4a|aac|ogg)$/i.test(u.filename)).map((u) => ({ value: u.url, label: `上传：${u.filename}` })),
   ];
   const render = async () => {
@@ -113,7 +116,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
             <ToolcraftSelectControl aria-label="配音音色" label="配音音色" value={draft.options.ttsVoiceId ?? ""} onChange={(ttsVoiceId) => setDraft((c) => ({ ...c, options: { ...c.options, ttsVoiceId: ttsVoiceId || undefined } }))} options={[{ value: "", label: "自动选择" }, ...voices]} size="sm" />
             <ToolcraftSelectControl aria-label="背景音乐" label="BGM" value={draft.options.bgmRef ?? ""} onChange={(bgmRef) => setDraft((c) => ({ ...c, options: { ...c.options, bgmRef: bgmRef || undefined } }))} options={bgmOptions} size="sm" />
             <ToolcraftNumberInputControl aria-label="BGM 音量" label="BGM 音量" min={0} max={1} step={0.05} value={draft.options.bgmVolume ?? 0.18} onChange={(bgmVolume) => setDraft((c) => ({ ...c, options: { ...c.options, bgmVolume: Math.max(0, Math.min(1, bgmVolume ?? 0.18)) } }))} size="sm" />
-            <Button label={previewing ? "试听中…" : "试听旁白"} size="sm" variant="secondary" isDisabled={previewing || !draft.scenes[0]?.narration?.trim()} onClick={() => { void (async () => { setPreviewing(true); try { const res = await fetch("/api/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: draft.scenes[0]?.narration ?? "", voiceId: draft.options.ttsVoiceId }) }); if (!res.ok) throw new Error(await res.text()); const data = await res.json(); const url = String(data.url ?? ""); if (url) { const audio = new Audio(url.startsWith("http") ? url : url); await audio.play(); } } catch (e) { toast.error("试听失败", e instanceof Error ? e.message : undefined); } finally { setPreviewing(false); } })(); }} />
+            <Button label={previewing ? "试听中…" : "试听旁白"} size="sm" variant="secondary" isDisabled={previewing || !draft.scenes[0]?.narration?.trim()} onClick={() => { void (async () => { setPreviewing(true); try { const data = await apiRequest<{ url: string }>("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: draft.scenes[0]?.narration ?? "", voiceId: draft.options.ttsVoiceId, adapterId: "indextts2" }) }); const url = String(data.url ?? ""); if (!url) throw new Error("服务器未返回音频地址"); const audio = new Audio(resolveServerUrl(url)); await audio.play(); } catch (e) { toast.error("试听失败", e instanceof Error ? e.message : undefined); } finally { setPreviewing(false); } })(); }} />
           </div>
         )}
         {draft.scenes.map((scene, position) => (

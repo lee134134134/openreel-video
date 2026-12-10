@@ -14,13 +14,17 @@
     "test": "pnpm -r test:run",
     "test:watch": "pnpm -r test",
     "lint": "pnpm -r lint",
+    "spell": "cspell --no-progress --gitignore \"apps/**/*.{ts,tsx,js,mjs,cjs,md}\" \"packages/**/*.{ts,tsx,js,mjs,cjs,md}\" \"services/**/*.{ts,tsx,js,mjs,cjs,md,py}\" \"docs/**/*.md\" \"*.md\"",
     "check:mobile-offline": "node scripts/check-mobile-offline.mjs",
     "check:retired-cloud-gpu": "node scripts/check-retired-cloud-gpu.mjs",
     "typecheck": "pnpm -r typecheck",
     "clean": "pnpm -r clean",
     "claude:help": "cat scripts/claude-review.md",
     "issues": "gh issue list --label needs-claude-review",
-    "prs": "gh pr list --label needs-claude-review"
+    "prs": "gh pr list --label needs-claude-review",
+    "test:coverage": "pnpm -r --if-present test:coverage",
+    "test:e2e": "pnpm --filter @openreel/studio test:e2e",
+    "lint:oxc": "oxlint ."
   },
   "keywords": [
     "video-editor",
@@ -61,6 +65,11 @@
     "packages/*"
   ],
   "devDependencies": {
-    "@astryxdesign/cli": "^0.1.1"
+    "@astryxdesign/cli": "^0.1.1",
+    "@playwright/test": "^1.60.0",
+    "@vitest/coverage-v8": "^4.1.2",
+    "jsdom": "^28.1.0",
+    "oxlint": "^1.97.0",
+    "vitest": "^4.1.2"
   }
 }

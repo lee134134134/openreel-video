@@ -1,12 +1,12 @@
 import type { FlowField, InterpolationConfig, FrameInterpolationResult } from "./types";
 import { INTERPOLATION_QUALITY_PRESETS } from "./types";
 import { OpticalFlowGPU } from "./optical-flow-gpu";
-import { OpticalFlowCPU } from "./optical-flow-cpu";
+import { OpticalFlowWorkerClient } from "./optical-flow-worker-client";
 import { FlowFieldCache } from "./flow-field-cache";
 
 export class FrameInterpolationEngine {
   private gpuFlow: OpticalFlowGPU | null = null;
-  private cpuFlow: OpticalFlowCPU;
+  private cpuFlow: OpticalFlowWorkerClient;
   private cache: FlowFieldCache;
   private config: InterpolationConfig;
   private gpuReady: boolean = false;
@@ -16,7 +16,7 @@ export class FrameInterpolationEngine {
 
   constructor(quality: "low" | "medium" | "high" = "medium") {
     this.config = INTERPOLATION_QUALITY_PRESETS[quality];
-    this.cpuFlow = new OpticalFlowCPU(this.config);
+    this.cpuFlow = new OpticalFlowWorkerClient(this.config);
     this.cache = new FlowFieldCache(10);
   }
 
@@ -37,7 +37,7 @@ export class FrameInterpolationEngine {
   setQuality(quality: "low" | "medium" | "high"): void {
     if (this.config.quality === quality) return;
     this.config = INTERPOLATION_QUALITY_PRESETS[quality];
-    this.cpuFlow = new OpticalFlowCPU(this.config);
+    this.cpuFlow.setConfig(this.config);
     if (this.gpuFlow) {
       this.gpuFlow.dispose();
       this.gpuFlow = new OpticalFlowGPU(this.config);
@@ -174,7 +174,12 @@ export class FrameInterpolationEngine {
     ctx.drawImage(frame2, 0, 0);
     const imgData2 = ctx.getImageData(0, 0, width, height);
 
-    const result = this.cpuFlow.warpAndBlend(imgData1, imgData2, flowField, t);
+    const result = await this.cpuFlow.warpAndBlend(
+      imgData1,
+      imgData2,
+      flowField,
+      t,
+    );
     ctx.putImageData(result, 0, 0);
     return canvas.transferToImageBitmap();
   }
@@ -205,6 +210,7 @@ export class FrameInterpolationEngine {
   dispose(): void {
     this.gpuFlow?.dispose();
     this.gpuFlow = null;
+    this.cpuFlow.dispose();
     this.cache.clear();
   }
 }

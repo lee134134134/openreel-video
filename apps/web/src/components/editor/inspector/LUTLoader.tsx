@@ -341,7 +341,7 @@ export const LUTLoader: React.FC<LUTLoaderProps> = ({
         <Card variant="muted" padding={2} className="flex items-start gap-2 border border-red-500/20 bg-red-500/10">
           <AlertCircle
             size={14}
-            className="text-red-500 flex-shrink-0 mt-0.5"
+            className="text-red-500 shrink-0 mt-0.5"
           />
           <Text type="supporting" className="text-[10px] text-red-400">
             {error}

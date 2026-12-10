@@ -17,7 +17,7 @@ export const InspectorTabs: React.FC<InspectorTabsProps> = ({ tabs, activeId, on
     >
       <TabsList
         aria-label="Inspector tabs"
-        className="flex h-auto items-center justify-start gap-0.5 overflow-x-auto rounded-none border-b border-border bg-transparent px-2 py-1 scrollbar-none"
+        className="mx-2.5 my-2 flex h-auto items-center justify-start gap-[3px] overflow-x-auto rounded-xl border-0 bg-bg-2 p-[3px] scrollbar-none"
         layoutId="inspector-tabs"
       >
         {tabs.map((tab) => {
@@ -27,9 +27,9 @@ export const InspectorTabs: React.FC<InspectorTabsProps> = ({ tabs, activeId, on
               key={tab.id}
               value={tab.id}
               onClick={() => onSelect(tab.id)}
-              className="h-7 gap-1.5 rounded-[7px] px-2 text-[12px] text-fg-3 data-[state=active]:text-fg"
+              className="h-8 gap-1.5 rounded-lg px-3 text-[12px] font-medium tracking-[-0.01em] text-fg-3 transition-colors hover:text-fg-2 data-[state=active]:text-fg [&>span]:rounded-[9px] [&>span]:bg-bg-elev [&>span]:shadow-[0_1px_2px_rgba(0,0,0,0.06),0_0_0_0.5px_var(--border-strong)] dark:[&>span]:bg-bg-3"
             >
-              <Icon size={13} aria-hidden />
+              <Icon size={14} aria-hidden />
               {tab.label}
             </TabsTrigger>
           );

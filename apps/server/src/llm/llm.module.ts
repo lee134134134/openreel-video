@@ -7,6 +7,7 @@ import { ToolRegistry } from "./tool-registry.service";
 import { ChatSessionsService } from "./chat-sessions.service";
 import { ModelsController } from "./models.controller";
 import { SettingsService } from "../config/settings.module";
+import { StorageModule } from "../storage/storage.module";
 import { resolveOpencodeAccounts, type ResolvedOpencodeAccounts } from "./opencode-free-models";
 
 /**
@@ -138,6 +139,7 @@ const OPENCODE_PROVIDER = {
 };
 
 @Module({
+  imports: [StorageModule],
   controllers: [AgentController, AgentSessionsController, ModelsController],
   providers: [OPENCODE_PROVIDER, AgentLoopService, ToolRegistry, ChatSessionsService],
   exports: [ToolRegistry, AgentLoopService, OpencodeClient, ChatSessionsService],

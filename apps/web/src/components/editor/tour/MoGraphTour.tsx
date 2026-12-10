@@ -272,7 +272,7 @@ export const MoGraphTour: React.FC = () => {
                 type="button"
                 aria-label={isLastStep ? "开始使用" : "下一步"}
                 onClick={next}
-                className="inline-flex h-9 min-w-[108px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="inline-flex h-9 min-w-[108px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-accent px-4 text-xs font-semibold text-accent-fg transition-colors hover:bg-accent-strong focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span>{isLastStep ? "开始使用" : "下一步"}</span>
                 {!isLastStep && <ChevronRight size={14} className="shrink-0" aria-hidden />}

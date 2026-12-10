@@ -302,7 +302,7 @@ export function RenderQueuePanel({
                 value={rangeStart}
                 disabled={isRunning}
                 onChange={(event) => setRangeStart(event.target.value)}
-                className="w-full rounded-[7px] border border-border bg-bg-1 px-[10px] py-2 text-[13px] font-medium text-fg-2 outline-none disabled:opacity-50"
+                className="w-full rounded-[7px] border border-border bg-bg-1 px-[10px] py-2 text-[13px] font-medium text-fg-2 outline-hidden disabled:opacity-50"
               />
             </Field>
             <Field label="范围结束（秒）">
@@ -314,7 +314,7 @@ export function RenderQueuePanel({
                 value={rangeEnd}
                 disabled={isRunning}
                 onChange={(event) => setRangeEnd(event.target.value)}
-                className="w-full rounded-[7px] border border-border bg-bg-1 px-[10px] py-2 text-[13px] font-medium text-fg-2 outline-none disabled:opacity-50"
+                className="w-full rounded-[7px] border border-border bg-bg-1 px-[10px] py-2 text-[13px] font-medium text-fg-2 outline-hidden disabled:opacity-50"
               />
             </Field>
           </div>

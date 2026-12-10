@@ -17,6 +17,9 @@ function info(models: Record<string, string[]> = {}): ComfyObjectInfo {
         },
       },
     },
+    LTXVImgToVideo: {
+      input: { required: {} },
+    },
   };
 }
 
@@ -71,5 +74,22 @@ describe("resolveWorkflowModels", () => {
       "1": { class_type: "UNETLoader", inputs: { unet_name: "wan.safetensors", weight_dtype: "default" } },
     };
     expect(() => resolveWorkflowModels(wf, info({ unets: [] }))).toThrow(/UNETLoader\.unet_name/);
+  });
+
+  it("refuses to put a video checkpoint into a text-to-image graph (black stills)", () => {
+    expect(() => resolveWorkflowModels(workflow(), info({ checkpoints: ["ltx-video-2b-v0.9.5.safetensors"] })))
+      .toThrow(/全是视频模型.*黑屏/);
+  });
+
+  it("prefers the matching family for a video graph", () => {
+    const wf = {
+      "1": { class_type: "CheckpointLoaderSimple", inputs: { ckpt_name: "missing.safetensors" } },
+      "2": { class_type: "LTXVImgToVideo", inputs: {} },
+    };
+    const result = resolveWorkflowModels(wf, info({
+      checkpoints: ["v1-5-pruned-emaonly.safetensors", "ltx-video-2b-v0.9.5.safetensors"],
+    }));
+    const node = result.workflow["1"] as { inputs: Record<string, unknown> };
+    expect(node.inputs.ckpt_name).toBe("ltx-video-2b-v0.9.5.safetensors");
   });
 });

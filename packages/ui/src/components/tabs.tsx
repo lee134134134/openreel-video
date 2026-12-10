@@ -55,7 +55,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      "inline-flex h-10 items-center justify-center rounded-md bg-muted p-1 text-muted-foreground relative",
+      "relative inline-flex h-9 items-center justify-center rounded-full border border-border/60 bg-muted/70 p-0.5 text-muted-foreground backdrop-blur-sm",
       className
     )}
     {...props}
@@ -81,7 +81,7 @@ const TabsTrigger = React.forwardRef<
       ref={ref}
       value={value}
       className={cn(
-        "inline-flex items-center justify-center whitespace-nowrap rounded-sm px-3 py-1.5 text-sm font-medium ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 relative z-10 data-[state=active]:text-foreground",
+        "relative z-10 inline-flex items-center justify-center whitespace-nowrap rounded-full px-3.5 py-1 text-[12.5px] font-medium tracking-[-0.006em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 data-[state=active]:text-foreground",
         className
       )}
       {...props}
@@ -89,7 +89,7 @@ const TabsTrigger = React.forwardRef<
       {isActive && (
         <motion.span
           layoutId="active-tab"
-          className="absolute inset-0 bg-background rounded-sm shadow-sm -z-10"
+          className="absolute inset-0 -z-10 rounded-full bg-background shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
           transition={{ type: "spring", stiffness: 500, damping: 30 }}
         />
       )}

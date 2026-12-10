@@ -39,10 +39,11 @@ const RailButton: React.FC<{
   <Tooltip content={label} placement="end">
     <IconButton
       label={label}
-      icon={<Icon name={icon} size={16} ariaHidden />}
-      size="sm"
+      icon={<Icon name={icon} size={18} ariaHidden />}
+      size="lg"
       variant={active ? "secondary" : "ghost"}
       onClick={onClick}
+      className="grid h-9 w-9 place-items-center rounded-[10px]"
     />
   </Tooltip>
 );
@@ -67,11 +68,11 @@ export const EditorActionRail: React.FC = () => {
     themeMode === "light" ? "深色" : themeMode === "dark" ? "跟随系统" : "浅色";
   const themeIcon =
     themeMode === "light" ? (
-      <Sun size={16} aria-hidden />
+      <Sun size={18} aria-hidden />
     ) : themeMode === "dark" ? (
-      <Moon size={16} aria-hidden />
+      <Moon size={18} aria-hidden />
     ) : (
-      <SunMoon size={16} aria-hidden />
+      <SunMoon size={18} aria-hidden />
     );
   const themeActionLabel = `主题：${themeLabel}，切换到${nextThemeLabel}`;
 
@@ -79,19 +80,20 @@ export const EditorActionRail: React.FC = () => {
     <nav
       data-tour="toolbar"
       aria-label="编辑器工具"
-      className="lg-glass-thin flex w-12 shrink-0 flex-col items-center gap-1 border-r border-border bg-bg-1 py-3"
+      className="lg-glass-thin flex w-[56px] shrink-0 flex-col items-center gap-1.5 border-r border-border py-3.5"
     >
       <Tooltip content="返回首页" placement="end">
         <IconButton
           label="返回首页"
-          icon={<House size={16} aria-hidden />}
-          size="sm"
+          icon={<House size={18} aria-hidden />}
+          size="lg"
           variant="ghost"
           onClick={() => navigate("welcome")}
+          className="grid h-9 w-9 place-items-center rounded-[10px]"
         />
       </Tooltip>
 
-      <div className="my-1.5 h-px w-6 bg-border" />
+      <div className="my-2 h-px w-6 bg-border" />
 
       <RailButton
         label="搜索工具、特效，或向 AI 提问"
@@ -109,7 +111,7 @@ export const EditorActionRail: React.FC = () => {
         onClick={() => void redo()}
       />
 
-      <div className="my-1.5 h-px w-6 bg-border" />
+      <div className="my-2 h-px w-6 bg-border" />
 
       <RailButton
         label="操作历史"
@@ -147,9 +149,10 @@ export const EditorActionRail: React.FC = () => {
         <IconButton
           label={themeActionLabel}
           icon={themeIcon}
-          size="sm"
+          size="lg"
           variant="secondary"
           onClick={toggleTheme}
+          className="grid h-9 w-9 place-items-center rounded-[10px]"
         />
       </Tooltip>
 
@@ -157,10 +160,11 @@ export const EditorActionRail: React.FC = () => {
         placement="end"
         button={{
           label: "更多编辑器操作",
-          icon: <Icon name="star" size={16} ariaHidden />,
-          size: "sm",
+          icon: <Icon name="star" size={18} ariaHidden />,
+          size: "lg",
           variant: "ghost",
           isIconOnly: true,
+          className: "grid h-9 w-9 place-items-center rounded-[10px]",
         }}
         hasChevron={false}
         menuWidth={224}

@@ -11,6 +11,7 @@ import { VideoEvalService } from "./video-eval.service";
 import { ComfyUiService } from "./comfyui/service";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
+import { LiveService } from "./live.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { ParallaxMotionService } from "./parallax-motion.service";
 import { VideogenRegistry } from "../registry/registry.module";
@@ -29,6 +30,7 @@ export class VideogenController {
     private readonly evaluator: VideoEvalService,
     private readonly storage: StorageService,
     private readonly scripts: ScriptService,
+    private readonly live: LiveService,
     private readonly keyframeAnimation: KeyframeAnimationService,
   ) {}
 
@@ -48,6 +50,33 @@ export class VideogenController {
     const job = this.videogen.create(body.plan, body.adapterId, body.projectId);
     this.videogen.start(job.id);
     return this.videogen.get(job.id);
+  }
+
+  /** Digital human / 口播直播台：text/md + face reference + outfit -> videogen job. */
+  @Post("live")
+  async createLive(@Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; }): Promise<unknown> {
+    const plan = await this.live.buildPlan(body);
+    const job = this.videogen.create(plan, undefined, body.projectId);
+    this.videogen.start(job.id);
+    return this.videogen.get(job.id);
+  }
+
+  /** 一句话/MD -> 口语化脚本+分镜+关键帧/视频+配音配乐合成（全流程 opencode-go free 驱动） */
+  @Post("pipeline")
+  async pipeline(@Body() body: { text: string; title?: string; aspectRatio?: "16:9"|"9:16"|"1:1"|"4:5"; sceneCount?: number; targetDurationSec?: number; bgmMood?: "calm"|"uplifting"|"cinematic"|"none"; voiceId?: string; projectId?: string; }): Promise<unknown> {
+    const result = await this.scripts.adaptArticle({
+      article: body.text,
+      title: body.title,
+      sceneCount: body.sceneCount,
+      targetDurationSec: body.targetDurationSec,
+      aspectRatio: body.aspectRatio,
+    });
+    const plan = result.plan;
+    if (body.bgmMood && body.bgmMood !== "none") plan.options.bgmRef = body.bgmMood;
+    if (body.voiceId) plan.options.ttsVoiceId = body.voiceId;
+    const job = this.videogen.create(plan, undefined, body.projectId);
+    this.videogen.start(job.id);
+    return { script: result.script, plan, job: this.videogen.get(job.id) };
   }
 
   @Get("jobs")
@@ -313,10 +342,11 @@ function fmtSrt(sec: number): string {
     ComfyUiService,
     PromptDirectorService,
     ScriptService,
+    LiveService,
     ParallaxMotionService,
     KeyframeAnimationService,
   ],
-  exports: [VideogenService, ProposalService, ScriptService, ComfyUiService, KeyframeAnimationService, ParallaxMotionService],
+  exports: [VideogenService, ProposalService, ScriptService, LiveService, ComfyUiService, KeyframeAnimationService, ParallaxMotionService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(
@@ -337,12 +367,14 @@ export class VideogenModule implements OnModuleInit {
     this.tools.register({
       name: "propose_videogen_plan",
       description: "根据brief生成分镜视频计划",
-      parameters: { type: "object", properties: { brief: { type: "string" }, sceneCount: { type: "number" }, aspectRatio: { type: "string" }, styleHint: { type: "string" }, language: { type: "string" }, skills: { type: "array", items: { type: "string" }, description: "要加载的创作技能，默认自动加载资深导演技能" } }, required: ["brief", "sceneCount"] },
+      parameters: { type: "object", properties: { brief: { type: "string" }, sceneCount: { type: "number" }, aspectRatio: { type: "string" }, styleHint: { type: "string" }, language: { type: "string" }, skills: { type: "array", items: { type: "string" }, description: "要加载的创作技能，默认自动加载资深导演技能" }, keyImages: { type: "array", items: { type: "string" }, description: "用户关键图片（/api/files/... 或绝对路径）" }, keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference"] } }, required: ["brief", "sceneCount"] },
       execute: async (args) => this.proposals.proposePlan({
         brief: String(args.brief ?? ""), sceneCount: Number(args.sceneCount ?? 4),
         aspectRatio: args.aspectRatio as ProposePlanInput["aspectRatio"], styleHint: args.styleHint ? String(args.styleHint) : undefined,
         language: args.language ? String(args.language) : undefined,
         skills: Array.isArray(args.skills) ? args.skills.map(String) : undefined,
+        keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
+        keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
       }),
     });
     this.tools.register({
@@ -358,6 +390,8 @@ export class VideogenModule implements OnModuleInit {
           aspectRatio: { type: "string" },
           styleHint: { type: "string" },
           language: { type: "string" },
+          keyImages: { type: "array", items: { type: "string" }, description: "用户提供的关键图片（/api/files/... URL 或绝对路径），按顺序对应镜头" },
+          keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference"], description: "关键图片用法：auto 自动判断，keyframe 逐镜作为关键帧，reference 作为画面参考" },
         },
         required: ["article"],
       },
@@ -372,6 +406,8 @@ export class VideogenModule implements OnModuleInit {
           aspectRatio: args.aspectRatio as AdaptArticleArgs["aspectRatio"],
           styleHint: args.styleHint ? String(args.styleHint) : undefined,
           language: args.language ? String(args.language) : undefined,
+          keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
+          keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
         });
         return { script: result.script, plan: result.plan };
       },

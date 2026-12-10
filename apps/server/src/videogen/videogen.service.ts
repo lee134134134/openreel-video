@@ -8,11 +8,12 @@ import { StorageService } from "../storage/storage.service";
 import { SettingsService } from "../config/settings.module";
 import { RenderService } from "../render/render.service";
 import { selectPreferredTts } from "../tts/adapter-context";
-import { hasVideoStreamUse, probeVideoDurationUse, run } from "../render/ffmpeg.utils";
+import { hasVideoStreamUse, probeVideoDurationUse } from "../render/ffmpeg.utils";
 import { VideoEvalService } from "./video-eval.service";
 import { isLocalOnly } from "./local-mode";
 import { readImageGenConfig } from "./image-generation.client";
 import { ComfyUiService } from "./comfyui/service";
+import { extractLastUsableFrame, isBlackMedia } from "./media-quality";
 
 export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number): { width: number; height: number } {
   const base = res;
@@ -235,6 +236,9 @@ export class VideogenService {
       this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "", warnings: fallbackWarnings.length ? fallbackWarnings : undefined, sceneStatus });
       const clips: VideogenClip[] = [];
       const count = initial.plan.scenes.length;
+      // Resolve user-supplied key images ("/api/files/...", "uploads/...") to
+      // absolute paths once, so every adapter can use them verbatim.
+      await this.resolveSceneReferences(initial.plan, outDir);
       const preparation = adapter.prepare
         ? await adapter.prepare(initial.plan, { outDir, width: dims.width, height: dims.height, fps: fps })
         : undefined;
@@ -264,7 +268,7 @@ export class VideogenService {
           width: dims.width,
           height: dims.height,
           fps,
-          voiceId: initial.plan.options.ttsVoiceId ?? initial.plan.options.avatar?.voiceId ?? "mock",
+          voiceId: initial.plan.options.ttsVoiceId ?? initial.plan.options.avatar?.voiceId ?? "default",
           continuity: initial.plan.continuityBible,
           previousVisualPrompt: index > 0 ? initial.plan.scenes[index - 1]?.visualPrompt : undefined,
           characterAnchors: preparation?.characterAnchors,
@@ -315,9 +319,9 @@ export class VideogenService {
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
           const warnings: string[] = [...fallbackWarnings, ...(preparation?.warnings ?? [])];
           for (const clip of clips) {
-            const imageWarnings = clip.kind_meta?.imageWarnings;
-            if (Array.isArray(imageWarnings)) {
-              for (const item of imageWarnings) {
+            for (const list of [clip.kind_meta?.imageWarnings, clip.kind_meta?.warnings]) {
+              if (!Array.isArray(list)) continue;
+              for (const item of list) {
                 if (typeof item === "string" && item && !warnings.includes(item)) warnings.push(item);
               }
             }
@@ -393,24 +397,51 @@ export class VideogenService {
   /**
    * Grab the final frame of a finished clip. Feeding it to the next shot as
    * `chainedFirstFrame` is what makes consecutive clips join without a cut.
-   * Cached clips reuse the deterministic filename on disk.
+   * Never returns a black frame: a fade-to-black tail would otherwise turn the
+   * next shot black as well. Cached clips reuse the deterministic filename.
    */
   private async lastFrame(
     clip: VideogenClip,
     outDir: string,
     index: number,
   ): Promise<string | undefined> {
+    const ffmpeg = this.settings.settings.ffmpegPath;
     const existing = clip.kind_meta?.lastFrame;
-    if (typeof existing === "string" && fs.existsSync(existing)) return existing;
+    if (typeof existing === "string" && fs.existsSync(existing) && !(await isBlackMedia(ffmpeg, existing))) {
+      return existing;
+    }
     if (!clip.mediaPath || !fs.existsSync(clip.mediaPath)) return undefined;
+    if (clip.kind !== "video") {
+      return (await isBlackMedia(ffmpeg, clip.mediaPath)) ? undefined : clip.mediaPath;
+    }
     const frame = path.join(outDir, `clip-${index}-last.png`);
-    if (fs.existsSync(frame)) return frame;
-    const result = await run(
-      ["-y", "-sseof", "-0.15", "-i", clip.mediaPath, "-frames:v", "1", "-q:v", "2", frame],
-      { command: this.settings.settings.ffmpegPath, timeoutSec: 60 },
-    );
-    if (result.code !== 0 || !fs.existsSync(frame)) return undefined;
-    return frame;
+    if (fs.existsSync(frame) && !(await isBlackMedia(ffmpeg, frame))) return frame;
+    return extractLastUsableFrame({ ffmpeg, clipPath: clip.mediaPath, output: frame });
+  }
+
+  /**
+   * Resolve scene-level key image references to absolute local paths. The plan
+   * may arrive from the UI/agent with "/api/files/...", "uploads/..." or an
+   * http(s) URL; adapters only know how to read local files.
+   */
+  private async resolveSceneReferences(plan: VideogenPlan, outDir: string): Promise<void> {
+    for (const [index, scene] of (plan.scenes ?? []).entries()) {
+      for (const key of ["referenceImage", "mediaAssetRef"] as const) {
+        const ref = String(scene[key] ?? "").trim();
+        if (!ref) continue;
+        try {
+          const resolved = await this.resolveMediaRef(ref, outDir, `scene-${index}-${key}`);
+          if (resolved) scene[key] = resolved;
+        } catch { /* keep the original; the adapter reports it as unusable */ }
+      }
+      const shotRef = String(scene.shotSpec?.referenceImage ?? "").trim();
+      if (shotRef && scene.shotSpec) {
+        try {
+          const resolved = await this.resolveMediaRef(shotRef, outDir, `scene-${index}-shot-ref`);
+          if (resolved) scene.shotSpec.referenceImage = resolved;
+        } catch { /* ignore */ }
+      }
+    }
   }
 
   /** Resolve plan BGM into render audioTracks. Supports data-file refs, absolute paths, and http(s) URLs. */
@@ -422,7 +453,15 @@ export class VideogenService {
     if (!ref) return [];
     const volume = Math.max(0, Math.min(1, Number(options.bgmVolume ?? 0.18) || 0.18));
     try {
-      const fileRef = await this.resolveMediaRef(ref, outDir, "bgm");
+      // Support mood names (calm/uplifting/cinematic) as royalty-free procedural BGM.
+      const moods = new Set(["calm","uplifting","cinematic"]);
+      let fileRef: string | undefined;
+      if (moods.has(ref)) {
+        const { resolveBgm } = await import("./bgm-assets");
+        fileRef = await resolveBgm(ref, outDir, 120);
+      } else {
+        fileRef = (await this.resolveMediaRef(ref, outDir, "bgm")) ?? undefined;
+      }
       if (!fileRef) return [];
       return [{ fileRef, volume, delaySec: 0, loop: true, role: "bgm" }];
     } catch {

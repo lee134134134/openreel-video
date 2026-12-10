@@ -181,6 +181,13 @@ export interface AdaptArticleArgs {
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;
   language?: string;
+  /**
+   * Ordered key images supplied by the user (absolute paths or /api/files URLs).
+   * `auto` uses them verbatim as scene keyframes when there is one per scene,
+   * otherwise as identity/style references for the image model.
+   */
+  keyImages?: string[];
+  keyImageMode?: "auto" | "keyframe" | "reference";
 }
 
 export interface VideogenScriptResult {

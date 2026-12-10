@@ -258,7 +258,7 @@ export const RecipesTab: React.FC = () => {
             value={searchQuery}
             onChange={setSearchQuery}
             placeholder="搜索配方…"
-            className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background-tertiary text-xs text-text-primary placeholder:text-text-muted outline-none focus:border-primary/50 transition-colors"
+            className="w-full h-9 pl-9 pr-3 rounded-lg border border-border bg-background-tertiary text-xs text-text-primary placeholder:text-text-muted outline-hidden focus:border-primary/50 transition-colors"
           />
         </div>
       </div>

@@ -7,14 +7,22 @@ export function DesktopTitleBar({ platform, children }: { platform: string; chil
   const isMac = platform === "darwin";
   return (
     <header
-      className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-bg-1 text-fg"
+      className="openreel-titlebar relative z-40 flex h-12 shrink-0 items-center justify-between text-fg"
       style={{ WebkitAppRegion: "drag" } as React.CSSProperties}
     >
-      <div className="flex items-center gap-2" style={{ paddingLeft: isMac ? 76 : 12 }}>
-        <OpenReelMark size={16} className="text-accent" />
-        <span className="text-xs font-semibold tracking-wide text-fg-2">Open Video</span>
+      <div
+        className="openreel-titlebar__brand flex min-w-0 items-center gap-2.5"
+        style={{ paddingLeft: isMac ? 84 : 16 }}
+      >
+        <OpenReelMark size={17} className="text-accent" />
+        <span className="truncate text-[13px] font-semibold tracking-tight text-fg">
+          Open Video
+        </span>
       </div>
-      <div className="flex items-center" style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}>
+      <div
+        className="flex items-center gap-1 pr-1"
+        style={{ WebkitAppRegion: "no-drag" } as React.CSSProperties}
+      >
         {children}
       </div>
       <WindowControls platform={platform} />

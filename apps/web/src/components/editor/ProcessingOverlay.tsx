@@ -99,7 +99,7 @@ export const ProcessingOverlay: React.FC = () => {
   const { progress } = getOverallProgress();
 
   return (
-    <div className="absolute inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center z-50">
+    <div className="absolute inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center z-50">
       <Card
         variant="default"
         padding={6}

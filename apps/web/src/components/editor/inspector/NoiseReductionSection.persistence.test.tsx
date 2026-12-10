@@ -247,8 +247,8 @@ describe("NoiseReductionSection persistence", () => {
     await waitFor(() => {
       const effect = useProjectStore.getState().getAudioEffects(clipId)[0];
       expect(effect?.type).toBe("noiseReduction");
-      expect(typeof (effect?.params as { focus?: unknown }).focus).toBe("string");
-      expect((effect?.params as { profile?: unknown }).profile).toBeTruthy();
+      expect(typeof (effect?.params as { focus?: unknown } | undefined)?.focus).toBe("string");
+      expect((effect?.params as { profile?: unknown } | undefined)?.profile).toBeTruthy();
       expect(screen.getByText(/已应用到该片段/)).toBeInTheDocument();
     });
   });
@@ -269,7 +269,7 @@ describe("NoiseReductionSection persistence", () => {
       const effect = useProjectStore.getState().getAudioEffects(clipId)[0];
       expect(effect?.type).toBe("noiseReduction");
       expect(effect?.params).toMatchObject({ focus: "whiteNoise" });
-      expect((effect?.params as { profile?: unknown }).profile).toBeTruthy();
+      expect((effect?.params as { profile?: unknown } | undefined)?.profile).toBeTruthy();
       expect(screen.getByText(/白噪声 已学习并应用到该片段/)).toBeInTheDocument();
     });
   });
@@ -294,7 +294,7 @@ describe("NoiseReductionSection persistence", () => {
     await waitFor(() => {
       const effect = useProjectStore.getState().getAudioEffects(clipId)[0];
       expect(effect?.type).toBe("noiseReduction");
-      expect((effect?.params as { profile?: unknown }).profile).toBeUndefined();
+      expect((effect?.params as { profile?: unknown } | undefined)?.profile).toBeUndefined();
     });
   });
 });

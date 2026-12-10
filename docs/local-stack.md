@@ -10,7 +10,7 @@
 |---|---|---|---|
 | Web 编辑器 | `apps/web`（Vite） | http://localhost:5173（`start.sh` 用 5174） | 时间线编辑器 + 右侧 AI Studio 面板 |
 | API 服务端 | `apps/server`（NestJS） | http://localhost:4000/api | LLM 对话/工具、分镜与成片、TTS 调度、FFmpeg 渲染队列、发布连接器、插件运行时、SQLite |
-| indexTTS2 本地配音 | `services/indextts2`（Python/FastAPI） | http://127.0.0.1:8787 | 唯一配音适配器，支持情绪指令与参考音频克隆（可选） |
+| indexTTS2 本地配音 | `services/indextts2`（Python/FastAPI + Docker） | http://127.0.0.1:8787 | 唯一配音适配器，支持情绪指令、去 AI 味与参考音频克隆（可选） |
 | 2.5D 运镜（视差） | `services/motion`（Python/OpenCV） | 无端口 | 静态图生成立体视差运镜，无 ComfyUI 时也能出动态镜头（可选） |
 | FFmpeg / ffprobe | 系统或 `FFMPEG_PATH` | — | 合成、转码、字幕、探时长（**必需**） |
 
@@ -24,7 +24,7 @@
   `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE`，用 `corepack enable && corepack prepare pnpm@11.7.0 --activate` 对齐）
 - FFmpeg（含 `ffprobe`）。想要字幕烧录效果，构建需带 libfreetype（drawtext）或 libass；
   两者都没有时渲染仍会成功，只是跳过字幕。
-- 可选：Python 3.10+（indexTTS2 / 2.5D 运镜）；indexTTS2 首次安装会下载模型，需数 GB 磁盘。
+- 可选：Docker（indexTTS2；Intel Mac 必需，Linux/Apple Silicon 也可直接装）与 Python 3.10+（2.5D 运镜）；indexTTS2 首次运行会下载模型，需数 GB 磁盘。
 
 ## 快速开始
 
@@ -55,12 +55,36 @@ pnpm --filter @openreel/server dev
 # 终端 2：Web 编辑器
 pnpm dev            # 或 pnpm --filter @openreel/web dev --port 5173
 
-# 终端 3（可选）：indexTTS2
-cd services/indextts2 && .venv/bin/python serve.py --host 127.0.0.1 --port 8787
+# 终端 3（可选）：indexTTS2（Docker，Intel Mac 也能跑）
+cd services/indextts2 && docker compose up -d --build
 ```
 
 注意：`apps/server/.env` 只在工作目录为 `apps/server` 时被 `dotenv` 读取。用
 `node apps/server/dist/main.js` 从仓库根启动时，环境变量需要由 shell 提供。
+
+## Docker 部署与 CI/CD
+
+整套栈也可以用 Docker 一次拉起（web + server + indexTTS2，ComfyUI 可选）：
+
+```bash
+cp .env.docker.example .env      # 填 OPENCODE_API_KEY
+./start-docker-intel.sh         # Intel Mac；其它平台用 docker compose up -d --build
+```
+
+- **CI**（`.github/workflows/ci.yml`）：除 typecheck/lint/test 外，还会 `docker compose config`
+  校验编排文件，并实际构建 `web`、`server` 两个镜像。
+- **镜像发布**（`.github/workflows/docker.yml`）：推送 `v*` tag 时把
+  `openreel-{web,server,indextts2}` 推到 GHCR；也可手动触发（不勾选 push 时只构建不推送）。
+- **用已发布镜像部署**：`docker-compose.prod.yml` 覆盖为镜像模式
+
+```bash
+export OPENREEL_IMAGE_PREFIX=ghcr.io/<owner>
+export OPENREEL_IMAGE_TAG=latest
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+```
+
+`indextts2` 镜像不依赖本地 `index-tts` 源码：有本地副本时直接使用，干净检出时按
+`INDEXTTS2_REF`（默认固定 commit）从官方仓库拉取。
 
 ## 服务端最小配置
 
@@ -146,14 +170,23 @@ FFMPEG_PATH=ffmpeg
    后续所有含该角色的镜头都用它做参考图，避免换脸与服装漂移。
 2. **分镜图**：优先本地 ComfyUI T2I（有角色参考图时走 IPAdapter 模板），
    失败才回退 `IMAGE_BASE_URL` 云端图像服务。
-3. **视频**：有上一镜末帧时优先 ComfyUI FLF2V（`firstFrame = 上一镜末帧`、
-   `lastFrame = 本镜分镜图`），实现末帧接首帧；没有末帧时走 I2V；再失败才回退
-   FFmpeg 静帧电影运镜（推拉摇移 + 胶片颗粒 + 调色）。末帧由服务端用 ffmpeg
-   抽取（`clip-<n>-last.png`）并传给下一镜。
+3. **视频**：有上一镜末帧时优先首尾帧工作流（`firstFrame = 上一镜末帧`、
+   `lastFrame = 本镜分镜图`），实现末帧接首帧；没有末帧时走 I2V。工作流按
+   **配置的模板 → LTX → Wan** 顺序自动尝试（LTX 在 CPU/低显存上也能跑，Wan
+   需要更大显存），帧数按模型族自动取 4n+1（Wan）或 8n+1（LTX）。全部失败才回退
+   FFmpeg 连贯帧序列/静帧电影运镜（推拉摇移 + 胶片颗粒 + 调色）。
+   末帧由服务端抽取（`clip-<n>-last.png`）并传给下一镜；抽取时会跳过淡出黑帧，
+   全黑片段不参与衔接。FLF2V 成功时直接把本镜分镜图记为下一镜首帧，边界逐像素一致。
 4. **合成**：FFmpeg 统一 24fps、字幕与旁白，成片写入 `jobs/`。
 
+**用户关键图片**：分镜计划里的 `referenceImage` / `mediaAssetRef`（或
+`shotSpec.referenceImage`）会被解析成本地绝对路径。/api/videogen/scripts 与
+`adapt_article_to_video` 工具支持 `keyImages` 数组与 `keyImageMode`
+（`auto|keyframe|reference`）：图片 ≥ 镜头数时逐镜作为关键帧原样使用，
+否则作为参考图交给 T2I（IPAdapter 不可用时自动走核心节点 img2img）。
+
 任务完成后，成片卡片会显示 **角色锚点** 与 **分镜图** 缩略图（`GET /api/videogen/jobs/:id/assets`）。
-未启用 FLF2V 时 `warnings` 会提示"镜头间以分镜图保证连续性"。
+未启用首尾帧视频时 `warnings` 会提示"镜头间以分镜图保证连续性"，视频模型失败的原因也会写进 `warnings`。
 
 **文章改编**：`POST /api/videogen/scripts` 接收 `{ article, title?, targetDurationSec?, sceneCount?, aspectRatio? }`，
 LLM 先重写为"钩子 → 展开 → 收束"的短片剧本并识别角色，再交给提示词导演规范化；
@@ -255,9 +288,13 @@ VIDEOGEN_PROVIDER=comfyui
 ```
 
 项目内置了 ComfyUI API 工作流模板（`apps/server/comfy-workflows/`）：
-- `i2v-wan.json`：单关键帧 Image-to-Video（首帧 → 视频）
-- `flf2v-wan.json`：首尾帧约束（首帧+末帧 → 视频，镜头衔接更稳）
-- `t2i-*.json`：文生图/参考图生图
+- `i2v-wan.json` / `flf2v-wan.json`：Wan 单关键帧 / 首尾帧约束（需要 Wan 模型）
+- `i2v-ltx.json` / `flf2v-ltx.json`：LTX-Video 单关键帧 / 首尾帧约束（CPU 可行）
+- `t2i-sdxl.json` / `t2i-flux.json` / `t2i-ref-ipadapter.json` / `t2i-img2img.json`：文生图 / 参考图
+
+服务端会自动按 `LTX → Wan` 尝试这些模板（显式配置的 `COMFYUI_I2V_WORKFLOW` /
+`COMFYUI_FLF2V_WORKFLOW` 优先），并按模型族自动取帧数与分辨率对齐。
+CPU 上建议 `COMFYUI_VIDEO_MAX_EDGE=512` 控制单段耗时。
 
 调用方式（服务端运行时）：
 

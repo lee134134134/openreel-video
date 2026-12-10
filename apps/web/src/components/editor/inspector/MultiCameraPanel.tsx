@@ -102,7 +102,7 @@ const AngleCard: React.FC<{
             onBlur={handleSave}
             onKeyDown={(e) => e.key === "Enter" && handleSave()}
             onClick={(e) => e.stopPropagation()}
-            className="flex-1 px-1 py-0.5 text-[10px] bg-bg-1 rounded border border-primary focus:outline-none"
+            className="flex-1 px-1 py-0.5 text-[10px] bg-bg-1 rounded border border-primary focus:outline-hidden"
             hasAutoFocus
           />
         ) : (
@@ -139,7 +139,7 @@ const AngleCard: React.FC<{
           value={Number(angle.offset.toFixed(2))}
           onChange={(value) => onOffsetChange(value || 0)}
           onClick={(e) => e.stopPropagation()}
-          className="w-16 px-1 py-0.5 text-[8px] bg-bg-1 rounded border border-border focus:border-primary focus:outline-none"
+          className="w-16 px-1 py-0.5 text-[8px] bg-bg-1 rounded border border-border focus:border-primary focus:outline-hidden"
           step={0.1}
         />
         <span className="text-[8px] text-fg-3">秒</span>

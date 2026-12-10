@@ -288,7 +288,7 @@ export const SceneNavigatorPanel: React.FC<SceneNavigatorPanelProps> = ({
               }`}
             >
               <div
-                className={`flex-shrink-0 w-6 h-6 rounded flex items-center justify-center text-[10px] font-medium ${
+                className={`shrink-0 w-6 h-6 rounded flex items-center justify-center text-[10px] font-medium ${
                   isActive
                     ? "bg-primary text-white"
                     : "bg-bg-2 text-fg-3"
@@ -300,7 +300,7 @@ export const SceneNavigatorPanel: React.FC<SceneNavigatorPanelProps> = ({
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span
-                    className="w-2 h-2 rounded-full flex-shrink-0"
+                    className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: scene.color }}
                   />
                   <span
@@ -323,7 +323,7 @@ export const SceneNavigatorPanel: React.FC<SceneNavigatorPanelProps> = ({
               {isActive && (
                 <Play
                   size={12}
-                  className="text-primary flex-shrink-0 mt-1"
+                  className="text-primary shrink-0 mt-1"
                   fill="currentColor"
                 />
               )}

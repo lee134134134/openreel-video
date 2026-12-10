@@ -32,6 +32,7 @@ import {
 } from "./prompting";
 import { isLocalOnly } from "./local-mode";
 import { ParallaxMotionService } from "./parallax-motion.service";
+import { isBlackMedia, isNearBlack, measureLuma } from "./media-quality";
 
 export {
   CINEMATIC_LAW,
@@ -214,6 +215,11 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           warnings.push(`角色 ${character.name} 缺少锚点图：无本地 ComfyUI 或图像模型`);
           continue;
         }
+        if (await isBlackMedia(this.settings.settings.ffmpegPath, saved)) {
+          fs.rmSync(saved, { force: true });
+          warnings.push(`角色 ${character.name} 锚点图为黑屏，已丢弃并改用普通分镜`);
+          continue;
+        }
         characterAnchors[character.id] = saved;
       } catch (error) {
         warnings.push(
@@ -236,7 +242,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
       toSpokenNarration(scene.narration) || scene.narration,
       {
         // Cloud voice ids would fail on local engines; let them pick defaults.
-        voiceId: isLocalOnly() ? "" : (options.voiceId || "mock"),
+        voiceId: isLocalOnly() ? "" : (options.voiceId || "default"),
         emotion: scene.emotion,
       },
       { dir: options.outDir, basename: `scene-${index}-audio` },
@@ -248,21 +254,36 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     const seed = scene.promptPack?.seed;
 
     // Character anchors: every shot reuses the same reference portraits so the
-    // face and costume never drift between clips.
-    const references = (scene.characters ?? [])
-      .map((id) => options.characterAnchors?.[id])
-      .filter((file): file is string => typeof file === "string" && fs.existsSync(file));
+    // face and costume never drift between clips. A user-supplied shot reference
+    // is appended so it can steer style/composition via img2img.
+    const references = [
+      ...(scene.characters ?? []).map((id) => options.characterAnchors?.[id]),
+      scene.shotSpec?.referenceImage,
+    ].filter((file, index, all): file is string =>
+      typeof file === "string" && fs.existsSync(file) && all.indexOf(file) === index,
+    );
 
     let still = path.join(options.outDir, `scene-${index}-still.png`);
     let imageEngine = "cloud";
-    let imageWarnings: string[] | undefined;
+    const imageWarnings: string[] = [];
+    const videoWarnings: string[] = [];
     const fallbackToLocal = async (reason: string) => {
       await this.generateFallbackStill(still, options.width, options.height, scene);
       imageEngine = "local-fallback";
-      imageWarnings = [...(imageWarnings ?? []), reason];
+      imageWarnings.push(reason);
       this.logger.warn(reason);
     };
-    if (noImageProvider) {
+    // A user-supplied key image wins over generation: it is the shot's
+    // keyframe verbatim (and the FLF2V end frame for the next boundary).
+    let userKeyframe = this.findUserKeyframe(scene);
+    if (userKeyframe && (await isBlackMedia(this.settings.settings.ffmpegPath, userKeyframe))) {
+      imageWarnings.push(`用户关键图片接近全黑，已忽略并改用生成画面: ${path.basename(userKeyframe)}`);
+      userKeyframe = undefined;
+    }
+    if (userKeyframe) {
+      still = userKeyframe;
+      imageEngine = "user-keyframe";
+    } else if (noImageProvider) {
       // Zero-dep fallback: render a clean local title card so a 5s "一句话成片" still works
       // without ComfyUI/IMAGE_BASE_URL. We keep the cinematic motion pipeline (zoom/pan) over it.
       await fallbackToLocal("未配置图像模型/ComfyUI，已使用本地文字卡片生成画面（可在设置中配置 IMAGE_BASE_URL 或 ComfyUI 获得 AI 画面）");
@@ -279,11 +300,11 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         });
         still = generated.path;
         imageEngine = "comfyui";
-        imageWarnings = generated.warnings;
+        if (generated.warnings?.length) imageWarnings.push(...generated.warnings);
       } catch (error) {
         const msg = String((error as Error)?.message ?? error).slice(0, 240);
         this.logger.warn(`ComfyUI 分镜图失败，改用备用图像服务: ${msg}`);
-        imageWarnings = [...(imageWarnings ?? []), `ComfyUI 分镜图失败: ${msg}`];
+        imageWarnings.push(`ComfyUI 分镜图失败: ${msg}`);
         if (!imageConfig) {
           await fallbackToLocal("无备用图像服务，已使用本地文字卡片兜底");
         } else {
@@ -332,6 +353,10 @@ export class CinematicAdapter implements LocalVideogenAdapter {
 
     if (useComfy) {
       try {
+        // On CPU/slow GPUs a full narration-length clip can take hours. Cap the
+        // generated motion and loop it under the narration instead.
+        const capSec = Math.max(0, Number(process.env.COMFYUI_VIDEO_MAX_SEC) || 0);
+        const generationSec = capSec > 0 ? Math.min(durationSec, capSec) : durationSec;
         const result = await this.comfy.generateVideo({
           prompt: videoPrompt,
           negativePrompt: negative,
@@ -343,24 +368,30 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           width: options.width,
           height: options.height,
           fps: Math.min(30, options.fps),
-          durationSec,
+          durationSec: generationSec,
           seed,
           output: shotPath,
         });
         if (!(await hasVideoStreamUse(this.settings.settings.ffprobePath || "ffprobe", shotPath))) {
           throw new Error("ComfyUI 返回的视频没有可解码画面");
         }
+        if (result.warnings?.length) videoWarnings.push(...result.warnings);
         return this.clip(scene, shotPath, audio.audioPath, durationSec, {
           engine: result.engine,
           still,
           imageEngine,
-          ...(imageWarnings?.length ? { imageWarnings } : {}),
+          ...(imageWarnings.length ? { imageWarnings } : {}),
+          ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
           chainFrom: firstFrame !== still ? firstFrame : undefined,
+          // FLF2V was conditioned to end on this exact still: reuse it as the
+          // next shot's first frame so segment boundaries match pixel-for-pixel.
+          ...(result.engine === "comfyui-flf2v" ? { lastFrame: still } : {}),
+          ...(generationSec < durationSec - 0.05 ? { loop: true } : {}),
         });
       } catch (error) {
-        this.logger.warn(
-          `ComfyUI 视频失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
-        );
+        const msg = String((error as Error)?.message ?? error).slice(0, 240);
+        videoWarnings.push(`ComfyUI 视频失败: ${msg}`);
+        this.logger.warn(`ComfyUI 视频失败，改用电影运镜静帧: ${msg}`);
       }
     }
 
@@ -372,7 +403,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           {
             scene,
             prompt: videoPrompt,
-            firstFramePath: still,
+            firstFramePath: firstFrame,
             width: options.width,
             height: options.height,
             fps: Math.min(30, options.fps),
@@ -384,12 +415,14 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           throw new Error("视频接口返回的文件没有可解码画面");
         }
         return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-          engine: "i2v", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
+          engine: "i2v", still, imageEngine,
+          ...(imageWarnings.length ? { imageWarnings } : {}),
+          ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
         });
       } catch (error) {
-        this.logger.warn(
-          `I2V 失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
-        );
+        const msg = String((error as Error)?.message ?? error).slice(0, 240);
+        videoWarnings.push(`I2V 接口失败: ${msg}`);
+        this.logger.warn(`I2V 失败，改用电影运镜静帧: ${msg}`);
       }
     }
 
@@ -407,12 +440,15 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         });
         if (await hasVideoStreamUse(this.settings.settings.ffprobePath || "ffprobe", shotPath)) {
           return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-            engine: "frame-sequence", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
+            engine: "frame-sequence", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+            ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
           });
         }
       }
     } catch (error) {
-      this.logger.warn(`2.5D 视差失败，改用连贯帧序列: ${String((error as Error)?.message ?? error).slice(0, 240)}`);
+      const msg = String((error as Error)?.message ?? error).slice(0, 240);
+      videoWarnings.push(`2.5D 视差失败: ${msg}`);
+      this.logger.warn(`2.5D 视差失败，改用连贯帧序列: ${msg}`);
     }
 
     try {
@@ -429,14 +465,18 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         imageConfig,
       });
       return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-        engine: "frame-sequence", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
+        engine: "frame-sequence", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+        ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
       });
     } catch (error) {
-      this.logger.warn(`连贯帧序列失败，改用电影运镜静帧: ${String((error as Error)?.message ?? error).slice(0, 240)}`);
+      const msg = String((error as Error)?.message ?? error).slice(0, 240);
+      videoWarnings.push(`连贯帧序列失败: ${msg}`);
+      this.logger.warn(`连贯帧序列失败，改用电影运镜静帧: ${msg}`);
     }
     await this.animateStill(still, shotPath, options, durationSec, scene.motion);
     return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-      engine: "still-camera-move", still, imageEngine, ...(imageWarnings?.length ? { imageWarnings } : {}),
+      engine: "still-camera-move", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+      ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
     });
   }
 
@@ -562,31 +602,29 @@ export class CinematicAdapter implements LocalVideogenAdapter {
 
   /**
    * Fail fast on black/empty/broken stills so we don't render a "black screen" video.
-   * Uses ffmpeg signalstats mean luma (YAVG) over a small sample.
+   * Uses ffmpeg signalstats luma: pure black always fails, and a dark frame only
+   * fails when it has no highlights at all (moody night shots still pass).
    */
   private async assertUsableStill(still: string, prompt: string): Promise<void> {
     if (!fs.existsSync(still) || fs.statSync(still).size === 0) {
       throw new Error(`关键帧图片为空: ${still}`);
     }
-    const result = await run(
-      [
-        "-v", "error",
-        "-i", still,
-        "-vf", "scale=64:64,format=gray,signalstats,metadata=print:file=-",
-        "-f", "null", "-",
-      ],
-      { command: this.settings.settings.ffmpegPath, timeoutSec: 30 },
-    );
-    // Parse lavfi.signalstats.YAVG from ffmpeg metadata output (stdout+stderr merged by run()).
-    const out = `${result.stdout}\n${result.stderr}`;
-    const matches = [...out.matchAll(/lavfi\.signalstats\.YAVG=([0-9.]+)/g)].map((m) => Number(m[1]));
-    if (matches.length > 0) {
-      const avg = matches.reduce((a, b) => a + b, 0) / matches.length;
-      // Near-black frame (e.g. all black or almost black) is almost never a valid cinematic still.
-      if (avg < 2) {
-        throw new Error(`生成的关键帧画面接近全黑（YAVG=${avg.toFixed(2)}），已中止避免输出黑屏视频。请检查图像模型/ComfyUI配置与提示词：${prompt.slice(0, 120)}`);
-      }
+    const luma = await measureLuma(this.settings.settings.ffmpegPath, still);
+    if (isNearBlack(luma)) {
+      const stats = luma ? `YAVG=${luma.avg.toFixed(2)}, YMAX=${luma.max.toFixed(2)}` : "无法读取亮度";
+      throw new Error(`生成的关键帧画面接近全黑（${stats}），已中止避免输出黑屏视频。请检查图像模型/ComfyUI配置与提示词：${prompt.slice(0, 120)}`);
     }
+  }
+
+  /** First existing user key image on the scene (media asset, identity ref, shot ref). */
+  private findUserKeyframe(scene: VideogenScenePlan): string | undefined {
+    const candidates = [scene.mediaAssetRef, scene.referenceImage, scene.shotSpec?.referenceImage];
+    for (const value of candidates) {
+      const file = String(value ?? "").trim();
+      if (!file || !/\.(png|jpe?g|webp)$/i.test(file)) continue;
+      if (fs.existsSync(file)) return file;
+    }
+    return undefined;
   }
 
   private async animateWithFrameSequence(input: {
@@ -639,8 +677,13 @@ export class CinematicAdapter implements LocalVideogenAdapter {
             output: framePath,
             referenceImages: [still, keyframes[keyframes.length - 1]].filter(Boolean),
           });
-          keyframes.push(out.path);
-          generated = true;
+          if (await isBlackMedia(this.settings.settings.ffmpegPath, out.path)) {
+            this.logger.warn(`关键帧 ${i + 1}/${keyframeCount} AI 输出为黑屏，改用本地连贯派生`);
+            fs.rmSync(out.path, { force: true });
+          } else {
+            keyframes.push(out.path);
+            generated = true;
+          }
         } catch (error) {
           this.logger.warn(`关键帧 ${i + 1}/${keyframeCount} AI生成失败，改用本地连贯派生: ${String((error as Error)?.message ?? error).slice(0, 160)}`);
         }

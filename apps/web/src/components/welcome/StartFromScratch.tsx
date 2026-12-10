@@ -189,7 +189,7 @@ export const StartFromScratch: React.FC<StartFromScratchProps> = ({
       </div>
 
       <div className="flex items-start gap-3 p-4 bg-background-tertiary rounded-xl border border-border">
-        <Info size={16} className="text-primary flex-shrink-0 mt-0.5" />
+        <Info size={16} className="text-primary shrink-0 mt-0.5" />
         <div>
           <Text type="supporting" color="primary" weight="medium" className="text-sm text-text-primary">
             {info?.name || selectedPreset} 格式

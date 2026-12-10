@@ -1,0 +1,109 @@
+import { describe, expect, it } from "vitest";
+import {
+  cleanMarkdownForSpeech,
+  mergeOralScript,
+  normalizeMinChars,
+  sectionTargets,
+  splitMarkdownSections,
+  splitScriptSlices,
+  spokenCharCount,
+  trimScriptTo,
+  DEFAULT_MIN_ORAL_CHARS,
+} from "./oralize";
+
+describe("cleanMarkdownForSpeech", () => {
+  it("drops code fences, images and table rows but keeps link text", () => {
+    const md = [
+      "# 标题",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "![图](https://a.png)",
+      "见 [文档](https://example.com)。",
+      "| a | b |",
+    ].join("\n");
+    const cleaned = cleanMarkdownForSpeech(md);
+    expect(cleaned).not.toContain("const x");
+    expect(cleaned).not.toContain("https://a.png");
+    expect(cleaned).toContain("见 文档。");
+    expect(cleaned).not.toContain("| a | b |");
+  });
+});
+
+describe("splitMarkdownSections", () => {
+  it("returns ordered non-empty sections within the limit", () => {
+    const paragraph = "这是一段用于测试的正文内容，包含足够多的字符来触发切分逻辑。".repeat(12);
+    const md = Array.from({ length: 4 }, (_, index) => `## 第${index + 1}节\n\n${paragraph}`).join("\n\n");
+    const sections = splitMarkdownSections(md, 500);
+    expect(sections.length).toBeGreaterThan(1);
+    for (const section of sections) {
+      expect(section.length).toBeLessThanOrEqual(500);
+      expect(section.trim()).toBe(section);
+    }
+    expect(sections.join("")).toContain("第1节");
+    expect(sections.join("")).toContain("第4节");
+  });
+
+  it("returns nothing for an empty document", () => {
+    expect(splitMarkdownSections("   ")).toEqual([]);
+  });
+});
+
+describe("mergeOralScript", () => {
+  it("trims, drops blanks and separates paragraphs", () => {
+    expect(mergeOralScript(["  第一段。 ", "", "第二段。\r\n"])).toBe("第一段。\n\n第二段。");
+  });
+
+  it("removes markdown headings leaked by the model", () => {
+    expect(mergeOralScript(["## 标题\n正文"])).toBe("标题\n正文");
+  });
+});
+
+describe("spokenCharCount", () => {
+  it("does not count whitespace", () => {
+    expect(spokenCharCount(" 你 好 \n 世界 ")).toBe(4);
+    expect(spokenCharCount("")).toBe(0);
+  });
+});
+
+describe("normalizeMinChars", () => {
+  it("defaults and clamps", () => {
+    expect(normalizeMinChars(undefined)).toBe(DEFAULT_MIN_ORAL_CHARS);
+    expect(normalizeMinChars(10)).toBe(1_000);
+    expect(normalizeMinChars(999_999)).toBe(60_000);
+    expect(normalizeMinChars("18000")).toBe(18_000);
+  });
+});
+
+describe("sectionTargets", () => {
+  it("distributes the minimum by source length with a floor", () => {
+    const targets = sectionTargets([100, 300, 1_600], 15_000);
+    expect(targets).toHaveLength(3);
+    expect(targets[0]).toBeGreaterThanOrEqual(700);
+    expect(targets[2]).toBeGreaterThan(targets[1]);
+    expect(targets[1]).toBeGreaterThan(targets[0]);
+  });
+});
+
+describe("trimScriptTo", () => {
+  it("keeps a script that is already short enough", () => {
+    expect(trimScriptTo("短稿。", 100)).toBe("短稿。");
+  });
+
+  it("cuts at a sentence boundary instead of mid-sentence", () => {
+    const script = `${"第一句完整的话。".repeat(10)}最后半句不该被留`;
+    const trimmed = trimScriptTo(script, 60);
+    expect(trimmed.length).toBeLessThanOrEqual(60);
+    expect(trimmed.endsWith("。")).toBe(true);
+  });
+});
+
+describe("splitScriptSlices", () => {
+  it("splits long scripts within the limit without losing content", () => {
+    const script = Array.from({ length: 20 }, (_, index) => `第${index}段口播内容，讲清楚一个要点。`).join("\n\n");
+    const slices = splitScriptSlices(script, 120);
+    expect(slices.length).toBeGreaterThan(1);
+    for (const slice of slices) expect(slice.length).toBeLessThanOrEqual(120);
+    expect(slices.join("").replace(/\s+/g, "")).toBe(script.replace(/\s+/g, ""));
+  });
+});

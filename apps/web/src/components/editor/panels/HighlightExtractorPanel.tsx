@@ -85,7 +85,7 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
   }, [clip, project, getMediaItem, getAllTextClips, preferences, prompt]);
 
   const handlePreview = useCallback((highlight: HighlightResult) => { setPlayheadPosition((clip?.startTime ?? 0) + highlight.start); }, [setPlayheadPosition, clip?.startTime]);
-  const toggleSelect = useCallback((index: number) => { setSelected((prev) => { const next = new Set(prev); next.has(index) ? next.delete(index) : next.add(index); return next; }); }, []);
+  const toggleSelect = useCallback((index: number) => { setSelected((prev) => { const next = new Set(prev); if (next.has(index)) { next.delete(index); } else { next.add(index); } return next; }); }, []);
   const formatTime = (seconds: number): string => { const mins = Math.floor(seconds / 60); const secs = Math.floor(seconds % 60); return `${mins}:${secs.toString().padStart(2, "0")}`; };
 
   return (

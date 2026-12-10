@@ -41,11 +41,11 @@ export default defineConfig({
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
-      react: path.resolve(__dirname, "./node_modules/react"),
-      "react-dom": path.resolve(__dirname, "./node_modules/react-dom"),
-      "@": path.resolve(__dirname, "./src"),
-      "@openreel/core": path.resolve(__dirname, "../../packages/core/src"),
-      "@openreel/agent": path.resolve(__dirname, "../../packages/agent/src"),
+      react: path.resolve(import.meta.dirname, "./node_modules/react"),
+      "react-dom": path.resolve(import.meta.dirname, "./node_modules/react-dom"),
+      "@": path.resolve(import.meta.dirname, "./src"),
+      "@openreel/core": path.resolve(import.meta.dirname, "../../packages/core/src"),
+      "@openreel/agent": path.resolve(import.meta.dirname, "../../packages/agent/src"),
     },
   },
 });

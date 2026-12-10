@@ -241,10 +241,10 @@ export function KieAIImageDialog({ open, onClose, sourceFile, previewUrl }: Prop
                 <img
                   src={previewUrl}
                   alt="源图"
-                  className="h-10 w-10 rounded object-cover flex-shrink-0"
+                  className="h-10 w-10 rounded object-cover shrink-0"
                 />
               ) : (
-                <div className="h-10 w-10 rounded bg-background-tertiary flex items-center justify-center flex-shrink-0">
+                <div className="h-10 w-10 rounded bg-background-tertiary flex items-center justify-center shrink-0">
                   <svg className="h-5 w-5 text-text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
                     <rect x="3" y="3" width="18" height="18" rx="2" /><path d="m3 9 4-4 4 4 4-4 4 4" /><circle cx="8.5" cy="14.5" r="1.5" />
                   </svg>

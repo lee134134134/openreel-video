@@ -130,7 +130,7 @@ export const ProjectSwitcher: React.FC = () => {
         onOpenChange={(open) => { setIsOpen(open); if (!open) setIsEditing(false); }}
         placement="below"
         alignment="start"
-        className="!w-[min(320px,calc(100vw-24px))] border-border bg-bg-1 shadow-xl"
+        className="w-[min(320px,calc(100vw-24px))]! border-border bg-bg-1 shadow-xl"
         content={
         <Card
           variant="default"

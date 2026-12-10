@@ -35,6 +35,11 @@ yarn-error.log*
 
 # Testing
 coverage/
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+.vitest/
 .nyc_output/
 
 # Temporary files
@@ -110,8 +115,11 @@ xcuserdata/
 **/local.properties
 
 
-# IndexTTS2 local service (venv, models, availability marker)
+# IndexTTS2 local service (venv, vendor checkout, samples, availability marker)
 /services/indextts2/.venv/
+/services/indextts2/index-tts/
+/services/indextts2/samples/*.wav
+/services/indextts2/samples/*.txt
 
 # 2.5D parallax motion service (venv, downloaded depth models)
 /services/motion/.venv/
@@ -119,6 +127,5 @@ xcuserdata/
 /services/indextts2/checkpoints/
 /services/indextts2/*.pt
 /services/indextts2/*.pth
-/services/indextts2/*.wav
 /services/indextts2/.ready
 /services/indextts2/__pycache__/

@@ -77,12 +77,12 @@ export function ToolcraftText({
 }
 
 const textTypeClassName: Record<ToolcraftTextType, string> = {
-  body: "text-[13px] leading-5",
-  code: "font-mono text-[12px] leading-5",
-  label: "text-[12px] leading-4",
-  large: "text-[15px] leading-5",
-  supporting: "text-[12px] leading-5",
-  title: "text-[14px] leading-5",
+  body: "text-[13px] leading-[1.45] tracking-[-0.006em]",
+  code: "font-mono text-[11.5px] leading-[1.4] tabular-nums",
+  label: "text-[11.5px] leading-[1.3] tracking-[0.01em]",
+  large: "text-[15px] leading-[1.35] tracking-[-0.01em]",
+  supporting: "text-[11.5px] leading-[1.45] tracking-[-0.003em]",
+  title: "text-[14px] leading-[1.35] tracking-[-0.012em]",
 }
 
 const textColorClassName: Record<ToolcraftTextColor, string> = {

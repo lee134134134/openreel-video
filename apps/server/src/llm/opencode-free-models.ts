@@ -17,17 +17,33 @@ export const OPENCODE_PERSONAL_URL = "https://opencode.ai/inference/openai/v1";
 
 /** Preferred free models, most capable first. Unknown free ids still work. */
 const FREE_MODEL_PREFERENCE = [
+  // Long-context reasoning + tool calling: best for MD scripts and the agent loop.
+  "subq-savant-1.4-free",
   "hy4-flash-free",
   "deepseek-v4.1-flash-free",
   "mimo-v2.6-flash-free",
   "longcat-2.5-free",
   "beam-free",
+  "iceman-contributor-free",
   "iceman-free",
   "nemotron-3.5-lightning-free",
   "glm-5.3-flash-free",
   "qwen3.8-flash-free",
   "kimi-k3-free",
 ];
+
+/** Region/provider blocklist, e.g. OPENCODE_EXCLUDE_MODELS="muse-ember,muse-spark". */
+export function excludedModelPatterns(): string[] {
+  return String(process.env.OPENCODE_EXCLUDE_MODELS ?? "")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+export function isExcludedModel(id: string): boolean {
+  const lower = id.toLowerCase();
+  return excludedModelPatterns().some((pattern) => lower === pattern || lower.startsWith(pattern));
+}
 
 interface ProbedAccount extends OpencodeAccountConfig {
   freeModels: string[];
@@ -41,7 +57,7 @@ export function isFreeModel(id: string): boolean {
 
 /** All free ids, de-duplicated and ordered by the preference list. */
 export function orderFreeModels(ids: readonly string[]): string[] {
-  const free = [...new Set(ids.filter(isFreeModel))];
+  const free = [...new Set(ids.filter((id) => isFreeModel(id) && !isExcludedModel(id)))];
   const preferred = FREE_MODEL_PREFERENCE.filter((model) => free.includes(model));
   const rest = free.filter((model) => !FREE_MODEL_PREFERENCE.includes(model));
   return [...preferred, ...rest];

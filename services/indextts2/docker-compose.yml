@@ -1,0 +1,29 @@
+# indexTTS2 local service (OpenReel).
+# Start with: docker compose up -d --build
+services:
+  indextts2:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openreel-indextts2:local
+    container_name: openreel-indextts2
+    ports:
+      - "${INDEXTTS2_PORT:-8787}:8787"
+    environment:
+      INDEXTTS2_ENGINE: index
+      INDEXTTS2_DEVICE: cpu
+      INDEXTTS2_MODEL_DIR: /models
+      INDEXTTS2_CFG_PATH: /models/config.yaml
+      INDEXTTS2_LANG: ZH
+      INDEXTTS2_DEAI: "1"
+      INDEXTTS2_REF_AUDIO: /samples/reference.wav
+      INDEXTTS2_SAY_VOICE: Tingting
+      # Auxiliary models (w2v-bert, campplus, bigvgan) are auto-downloaded into
+      # /models/hf_cache on first load, so the model dir must stay writable.
+      HF_ENDPOINT: https://hf-mirror.com
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    volumes:
+      - ./checkpoints:/models
+      - ./samples:/samples:ro
+    restart: unless-stopped

@@ -7655,12 +7655,12 @@ export const Preview: React.FC = () => {
           containerRef.current?.focus({ preventScroll: true });
         }
       }}
-      className="w-full h-full min-h-0 min-w-0 bg-stage-bg flex flex-col relative group overflow-hidden outline-none"
+      className="w-full h-full min-h-0 min-w-0 bg-stage-bg flex flex-col relative group overflow-hidden outline-hidden"
     >
       {/* ── Panel bar header (mockup: 'Player') ───────────────── */}
       {!isMaximized && !isFullscreen && (
-        <div className="flex items-center px-3.5 py-2 border-b border-border bg-bg-1 gap-2.5 min-h-[38px] shrink-0">
-          <Text type="label" color="primary" weight="semibold" className="text-[13px] tracking-tight text-fg m-0">播放器</Text>
+        <div className="editor-panel-header flex min-h-[38px] shrink-0 items-center gap-2.5 border-b border-border bg-bg-1 px-3.5 py-2">
+          <Text type="label" color="primary" weight="semibold" className="m-0 text-[12px] tracking-tight text-fg-2">播放器</Text>
           <div className="ml-auto flex items-center gap-1">
             <span className="w-1.5 h-1.5 rounded-full bg-accent" title="实时预览" />
           </div>
@@ -8084,7 +8084,7 @@ export const Preview: React.FC = () => {
       <div
         className={`shrink-0 border-t border-border transition-all duration-300 ${
           isMaximized || isFullscreen
-            ? "z-50 bg-bg-1 backdrop-blur-sm"
+            ? "z-50 bg-bg-1 backdrop-blur-xs"
             : "z-20 bg-bg-1"
         }`}
       >
@@ -8102,20 +8102,20 @@ export const Preview: React.FC = () => {
         </div>
 
         {/* Controls row */}
-        <div data-preview-transport className="min-h-12 px-3 py-1 flex flex-wrap items-center gap-2">
-        <div data-preview-timecode className="flex items-center gap-2">
+        <div data-preview-transport className="flex min-h-12 flex-wrap items-center gap-2 border-t border-border/60 bg-bg-1/40 px-3 py-1 backdrop-blur-xs">
+        <div data-preview-timecode className="flex items-center gap-2 tabular-nums">
           <PreviewTimecode position={playheadPosition} duration={actualEndTime} frameRate={settings.frameRate}
             disabled={Boolean(playbackLockedReason) || exportState.isExporting} />
         </div>
 
-        <div data-preview-playback className="flex items-center gap-4 mx-auto">
+        <div data-preview-playback className="mx-auto flex items-center gap-2">
           <IconButton
             label="后退 5 秒"
             icon={<SkipBack size={18} />}
             variant="ghost"
             size="sm"
             onClick={handleSkipBack}
-            className="w-8 h-8 grid place-items-center rounded-md text-fg-2 hover:bg-hover hover:text-fg transition-colors"
+            className="grid h-8 w-8 place-items-center rounded-full text-fg-2 transition-colors hover:bg-hover hover:text-fg"
           />
           <IconButton
             label={playbackLockedReason ?? (isPlaying ? "暂停" : "播放")}

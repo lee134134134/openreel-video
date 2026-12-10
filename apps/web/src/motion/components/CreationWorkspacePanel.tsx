@@ -1118,7 +1118,7 @@ function VectorInputs({
             ariaLabel={`${label} ${index + 1}`}
             value={value}
             onChange={(nextValue) => onChange(fields[index], nextValue)}
-            inputClassName="h-8 min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-none focus:border-accent"
+            inputClassName="h-8 min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-hidden focus:border-accent"
           />
         ))}
       </div>
@@ -1147,7 +1147,7 @@ function CameraVectorInputs({
             ariaLabel={`${label} ${index + 1}`}
             value={value}
             onChange={(nextValue) => onChange(fields[index], nextValue)}
-            inputClassName="h-8 min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-none focus:border-accent"
+            inputClassName="h-8 min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-hidden focus:border-accent"
           />
         ))}
       </div>
@@ -1174,7 +1174,7 @@ function ScalarInputs({
             label={labels[index]}
             value={value}
             onChange={(nextValue) => onChange(fields[index], nextValue)}
-            inputClassName="h-8 w-full min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-none focus:border-accent"
+            inputClassName="h-8 w-full min-w-0 rounded-md border border-border bg-bg-1 px-1.5 text-[11px] tabular-nums text-fg outline-hidden focus:border-accent"
           />
         </div>
       ))}

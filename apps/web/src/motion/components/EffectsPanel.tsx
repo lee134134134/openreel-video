@@ -516,7 +516,7 @@ export function EffectsPanel({ composition, embedded = false }: EffectsPanelProp
                 value={effectSearch}
                 onChange={(event) => setEffectSearch(event.target.value)}
                 placeholder="搜索效果"
-                className="h-8 w-full rounded-md border border-border bg-bg-2 pl-8 pr-2.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+                className="h-8 w-full rounded-md border border-border bg-bg-2 pl-8 pr-2.5 text-[11px] text-fg outline-hidden placeholder:text-fg-muted focus:border-accent"
               />
             </label>
             <div className="flex flex-wrap gap-1" role="group" aria-label="特效分类">

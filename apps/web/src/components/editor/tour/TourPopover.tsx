@@ -243,7 +243,7 @@ export const TourPopover: React.FC<TourPopoverProps> = ({
             type="button"
             aria-label={isLastStep ? "开始使用" : "下一步"}
             onClick={onNext}
-            className="inline-flex h-9 min-w-[108px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex h-9 min-w-[108px] items-center justify-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span>{isLastStep ? "开始使用" : "下一步"}</span>
             {!isLastStep && <ChevronRight size={14} className="shrink-0" aria-hidden />}

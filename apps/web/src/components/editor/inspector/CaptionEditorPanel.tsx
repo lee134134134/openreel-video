@@ -212,9 +212,9 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
         <h3 className="text-xs font-semibold text-fg">查找并替换</h3>
         <input aria-label="Find caption text" placeholder="在字幕中查找词语" value={findText}
           onChange={(event) => { setFindText(event.currentTarget.value); setPage(0); setResultMessage(""); }}
-          className="min-h-10 w-full rounded border border-border bg-bg-2 px-2 text-xs text-fg outline-none focus:border-accent" />
+          className="min-h-10 w-full rounded border border-border bg-bg-2 px-2 text-xs text-fg outline-hidden focus:border-accent" />
         <input aria-label="Replace caption text with" placeholder="替换为" value={replacement} onChange={(event) => setReplacement(event.currentTarget.value)}
-          className="min-h-10 w-full rounded border border-border bg-bg-2 px-2 text-xs text-fg outline-none focus:border-accent" />
+          className="min-h-10 w-full rounded border border-border bg-bg-2 px-2 text-xs text-fg outline-hidden focus:border-accent" />
         <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-fg-2">
           <label className="flex min-h-8 items-center gap-1.5"><input type="checkbox" checked={matchCase} onChange={(event) => { setMatchCase(event.currentTarget.checked); setPage(0); }} />区分大小写</label>
           <label className="flex min-h-8 items-center gap-1.5"><input type="checkbox" checked={wholeWords} onChange={(event) => { setWholeWords(event.currentTarget.checked); setPage(0); }} />全词匹配</label>
@@ -328,7 +328,7 @@ export const CaptionEditorPanel: React.FC<CaptionEditorPanelProps> = ({
                       }));
                     }}
                     onBlur={() => commitDraft(caption.id)}
-                    className="w-full resize-y rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] leading-relaxed text-fg outline-none focus:border-accent"
+                    className="w-full resize-y rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] leading-relaxed text-fg outline-hidden focus:border-accent"
                   />
                   {locked && <p className="text-[10px] text-fg-3">轨道已锁定</p>}
                 </Card>

@@ -86,14 +86,14 @@ export function MotionTemplateBrowser(): JSX.Element {
                   CATEGORY_GRADIENTS[preset.category] ?? DEFAULT_GRADIENT
                 }`}
               >
-                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm transition-transform group-hover:scale-110">
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-xs transition-transform group-hover:scale-110">
                   <Clapperboard size={20} aria-hidden />
                 </div>
-                <span className="absolute left-2.5 top-2.5 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-sm">
+                <span className="absolute left-2.5 top-2.5 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-white/90 backdrop-blur-xs">
                   {CATEGORY_LABELS[preset.category] ?? preset.category}
                 </span>
                 {preset.variables.length > 0 ? (
-                  <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-sm">
+                  <span className="absolute bottom-2.5 right-2.5 rounded-md bg-black/55 px-2 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-xs">
                     {preset.variables.length} vars
                   </span>
                 ) : null}

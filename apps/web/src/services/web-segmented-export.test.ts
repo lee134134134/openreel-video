@@ -15,20 +15,24 @@ interface TestBlobPolyfill {
   stream?(): ReadableStream<Uint8Array>;
 }
 const blobProto = Blob.prototype as unknown as TestBlobPolyfill;
+const readAs = (blob: Blob, method: "readAsArrayBuffer" | "readAsText"): Promise<ArrayBuffer | string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer | string);
+    reader.onerror = () => reject(reader.error);
+    reader[method](blob);
+  });
 if (typeof blobProto.arrayBuffer !== "function") {
-  const readAs = (blob: Blob, method: "readAsArrayBuffer" | "readAsText"): Promise<ArrayBuffer | string> =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result as ArrayBuffer | string);
-      reader.onerror = () => reject(reader.error);
-      reader[method](blob);
-    });
   blobProto.arrayBuffer = function arrayBuffer(this: Blob): Promise<ArrayBuffer> {
     return readAs(this, "readAsArrayBuffer") as Promise<ArrayBuffer>;
   };
+}
+if (typeof blobProto.text !== "function") {
   blobProto.text = function text(this: Blob): Promise<string> {
     return readAs(this, "readAsText") as Promise<string>;
   };
+}
+if (typeof blobProto.stream !== "function") {
   blobProto.stream = function stream(this: Blob): ReadableStream<Uint8Array> {
     const blob = this;
     return new ReadableStream<Uint8Array>({

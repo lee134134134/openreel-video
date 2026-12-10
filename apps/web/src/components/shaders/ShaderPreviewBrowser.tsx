@@ -192,7 +192,7 @@ export function ShaderPreviewBrowser({
         onChange={(event) => setQuery(event.target.value)}
         placeholder={sample === "effect" ? "搜索效果" : "搜索材质"}
         aria-label={`Search ${label.toLowerCase()}`}
-        className="h-8 w-full rounded-[7px] border border-border bg-bg-2 px-2.5 text-xs text-fg outline-none transition-colors placeholder:text-fg-4 focus:border-accent"
+        className="h-8 w-full rounded-[7px] border border-border bg-bg-2 px-2.5 text-xs text-fg outline-hidden transition-colors placeholder:text-fg-4 focus:border-accent"
       />
       {collections.length > 2 ? (
         <div

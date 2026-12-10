@@ -412,7 +412,7 @@ export const NestedSequenceSection: React.FC<NestedSequenceSectionProps> = ({
                           if (e.key === "Enter") handleConfirmRename();
                           if (e.key === "Escape") handleCancelRename();
                         }}
-                        className="flex-1 bg-bg-1 px-1.5 py-0.5 rounded text-[10px] text-fg outline-none border border-primary"
+                        className="flex-1 bg-bg-1 px-1.5 py-0.5 rounded text-[10px] text-fg outline-hidden border border-primary"
                         hasAutoFocus
                       />
                     ) : (

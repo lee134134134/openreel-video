@@ -187,7 +187,7 @@ export const TransformTab: React.FC<TransformTabProps> = ({
                         ),
                       })
                     }
-                    className="w-full min-w-0 bg-transparent text-[13px] font-medium text-fg-2 outline-none"
+                    className="w-full min-w-0 bg-transparent text-[13px] font-medium text-fg-2 outline-hidden"
                   />
                   <div className="flex flex-none flex-col">
                     <button

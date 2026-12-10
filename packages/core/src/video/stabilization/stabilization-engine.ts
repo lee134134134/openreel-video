@@ -9,7 +9,7 @@ import {
   DEFAULT_STABILIZATION_CONFIG,
   STABILIZATION_ANALYSIS_VERSION,
 } from "./types";
-import { OpticalFlowCPU } from "../frame-interpolation/optical-flow-cpu";
+import { OpticalFlowWorkerClient } from "../frame-interpolation/optical-flow-worker-client";
 import { INTERPOLATION_QUALITY_PRESETS } from "../frame-interpolation/types";
 import {
   extractDominantMotion,
@@ -20,10 +20,12 @@ import {
 
 export class StabilizationEngine {
   private profiles: Map<string, StabilizationProfile> = new Map();
-  private flowEngine: OpticalFlowCPU;
+  private flowEngine: OpticalFlowWorkerClient;
 
   constructor() {
-    this.flowEngine = new OpticalFlowCPU(INTERPOLATION_QUALITY_PRESETS.high);
+    this.flowEngine = new OpticalFlowWorkerClient(
+      INTERPOLATION_QUALITY_PRESETS.high,
+    );
   }
 
   hasProfile(clipId: string): boolean {
@@ -302,6 +304,7 @@ export class StabilizationEngine {
 
   dispose(): void {
     this.profiles.clear();
+    this.flowEngine.dispose();
   }
 }
 

@@ -21,6 +21,35 @@ export interface ComfyNodeSpec {
 
 export type ComfyObjectInfo = Record<string, ComfyNodeSpec>;
 
+/** Coarse model family inferred from a filename. Used to stop a video
+ *  checkpoint (LTX/Wan) from being substituted into a text-to-image graph,
+ *  which silently produces black stills, and to prefer the matching video
+ *  family when several are installed. */
+export type ModelFamily = "image" | "ltx" | "wan" | "video";
+
+const LTX_NAME = /ltx/i;
+const WAN_NAME = /(^|[^a-z])wan[._ -]?\d/i;
+const VIDEO_NAME = /(^|[^a-z])(ltx|wan\d?|hunyuan|svd|stable[._ -]?video|cogvideo|mochi|minimax|i2v|t2v|flf2v)([^a-z]|$)/i;
+
+export function modelFamily(fileName: string): ModelFamily {
+  const name = String(fileName ?? "");
+  if (LTX_NAME.test(name)) return "ltx";
+  if (WAN_NAME.test(name) || /wan/i.test(name)) return "wan";
+  if (VIDEO_NAME.test(name)) return "video";
+  return "image";
+}
+
+/** Which family a workflow is built for, from its node classes. */
+export function workflowModelFamily(workflow: WorkflowTemplate): ModelFamily | "any" {
+  const classes = Object.values(workflow).map((node) =>
+    String((node as Record<string, unknown> | null)?.class_type ?? ""),
+  );
+  if (classes.some((type) => /ltx/i.test(type))) return "ltx";
+  if (classes.some((type) => /^wan/i.test(type))) return "wan";
+  if (classes.some((type) => /SaveImage|Empty.*Latent|CheckpointLoaderSimple/.test(type))) return "image";
+  return "any";
+}
+
 /** Inputs that select an installed model file: what to try when one is missing. */
 const MODEL_INPUTS: Record<string, { dir: string; env: string }> = {
   ckpt_name: { dir: "models/checkpoints", env: "COMFYUI_CHECKPOINT" },
@@ -66,6 +95,7 @@ export function resolveWorkflowModels(
   const missingModels: string[] = [];
   const warnings: string[] = [];
   const next: WorkflowTemplate = {};
+  const desiredFamily = workflowModelFamily(workflow);
 
   for (const [nodeId, raw] of Object.entries(workflow)) {
     const node = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
@@ -93,9 +123,19 @@ export function resolveWorkflowModels(
         );
         continue;
       }
-      inputs[inputName] = options[0];
+      const picked = pickModel(options, desiredFamily);
+      if (!picked) {
+        // An image graph that can only see video checkpoints is the exact
+        // configuration that renders black keyframes; fail with the cause
+        // instead of submitting it.
+        missingModels.push(
+          `${classType}.${inputName}（节点 ${nodeId}）: 已安装的模型全是视频模型（${options.join(", ")}），文生图会得到黑屏。请安装图像 checkpoint，或用 ${requirement.env} 指定一个图像模型`,
+        );
+        continue;
+      }
+      inputs[inputName] = picked;
       warnings.push(
-        `ComfyUI 未安装模型 "${value}"（${classType}.${inputName}），已自动改用 "${options[0]}"`,
+        `ComfyUI 未安装模型 "${value}"（${classType}.${inputName}），已自动改用 "${picked}"`,
       );
     }
     next[nodeId] = { ...node, inputs };
@@ -110,4 +150,24 @@ export function resolveWorkflowModels(
     throw new ComfyWorkflowError(`ComfyUI 缺少模型: ${missingModels.join("；")}`);
   }
   return { workflow: next, warnings };
+}
+
+/**
+ * Choose an installed model for a missing one:
+ * - image graphs never accept a video checkpoint (black frames);
+ * - video graphs prefer the matching family (LTX graph → LTX model);
+ * - otherwise keep ComfyUI's first option so behavior stays predictable.
+ * Returns undefined when every option is unusable for this graph.
+ */
+export function pickModel(options: string[], desired: ModelFamily | "any"): string | undefined {
+  if (!options.length) return undefined;
+  if (desired === "image") {
+    const images = options.filter((option) => modelFamily(option) === "image");
+    return images[0];
+  }
+  if (desired === "ltx" || desired === "wan") {
+    const match = options.find((option) => modelFamily(option) === desired);
+    if (match) return match;
+  }
+  return options[0];
 }

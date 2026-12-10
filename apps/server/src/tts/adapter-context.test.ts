@@ -8,7 +8,7 @@ function fake(id: string): TtsAdapter {
 
 describe("selectPreferredTts", () => {
   it("prefers indexTTS2 when present", () => {
-    const adapters = [new (class { id = "mock"; label = "m"; voices = async () => []; synthesize = async () => ({ audioPath: "", durationSec: 0, voiceId: "v", text: "" }); })() as TtsAdapter, fake("indextts2")];
+    const adapters = [fake("mock"), fake("indextts2")];
     expect(selectPreferredTts(adapters).id).toBe("indextts2");
   });
 

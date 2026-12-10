@@ -195,7 +195,7 @@ export const BeatSyncSection: React.FC<BeatSyncSectionProps> = ({ clipId }) => {
                     onChange={(value) => setManualBpm(value || 120)}
                     min={60}
                     max={200}
-                    className="w-16 px-2 py-1 bg-bg-1 border border-border rounded text-[10px] text-fg text-center focus:outline-none focus:border-primary"
+                    className="w-16 px-2 py-1 bg-bg-1 border border-border rounded text-[10px] text-fg text-center focus:outline-hidden focus:border-primary"
                   />
                   <span className="text-[10px] text-fg-3">BPM</span>
                 </div>

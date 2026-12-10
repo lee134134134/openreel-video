@@ -13,9 +13,11 @@ export class VideogenRegistry {
 
   /** Built-in person presets surfaced in the AI Studio creator UI. */
   avatars: VideogenAvatar[] = [
-    { id: "pro-host-f", label: "职业主播（女，线性叙述）", source: "builtin", voiceId: "openreel-narrator-f" },
-    { id: "pro-host-m", label: "职业主播（男，沉稳叙述）", source: "builtin", voiceId: "openreel-narrator-m" },
-    { id: "blogger-casual", label: "生活博主（轻松亲切）", source: "builtin", voiceId: "openreel-casual-f" },
+    { id: "pro-host-f", label: "职业主播（女，线性叙述）", source: "builtin", voiceId: "default" },
+    { id: "pro-host-m", label: "职业主播（男，沉稳叙述）", source: "builtin", voiceId: "default" },
+    { id: "blogger-casual", label: "生活博主（轻松亲切）", source: "builtin", voiceId: "default" },
+    { id: "tech-reviewer", label: "科技测评博主（清晰专业）", source: "builtin", voiceId: "default" },
+    { id: "course-teacher", label: "课程讲师（耐心讲解）", source: "builtin", voiceId: "default" },
   ];
 
   register(adapter: LocalVideogenAdapter): void {

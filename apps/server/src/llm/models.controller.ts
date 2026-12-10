@@ -8,8 +8,11 @@ import {
   Post,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import { LlmError, OpencodeClient, type OpencodeAccountConfig } from "./opencode.client";
-import { isFreeModel } from "./opencode-free-models";
+import { isFreeModel, isExcludedModel } from "./opencode-free-models";
+import { StorageService } from "../storage/storage.service";
 
 interface ModelOption {
   id: string;
@@ -29,6 +32,17 @@ interface ServerConnection {
 }
 
 const MODEL_CACHE_MS = 60_000;
+
+/** Chat attachments: an uploaded image is described by a vision free model. */
+const MAX_VISION_IMAGE_BYTES = 8 * 1024 * 1024;
+const VISION_MODEL_PATTERN = /(^|[-/])(vl|vision|multimodal)([-/]|$)/i;
+const IMAGE_MIME: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  webp: "image/webp",
+  gif: "image/gif",
+};
 
 function withoutProviderPrefix(value: string): string {
   const slash = value.indexOf("/");
@@ -61,7 +75,69 @@ function modelOptions(payload: unknown): ModelOption[] {
 export class ModelsController {
   private cache?: { expiresAt: number; models: ModelOption[] };
 
-  constructor(private readonly client: OpencodeClient) {}
+  constructor(private readonly client: OpencodeClient, private readonly storage: StorageService) {}
+
+  /**
+   * Image recognition for chat attachments: reads an uploaded image from the
+   * data dir and describes it with a vision-capable free model, so text-only
+   * agent models can still "see" what the user attached.
+   */
+  @Post("vision")
+  async vision(@Body() body: { url?: string; prompt?: string }): Promise<{ description: string; model: string }> {
+    if (!this.client.keyConfigured) {
+      throw new ServiceUnavailableException("服务器未配置 OpenCode 账号，无法识别图片。");
+    }
+    const url = String(body?.url ?? "").trim();
+    if (!url) throw new BadRequestException("缺少图片 url。");
+    const suffix = decodeURIComponent(
+      (url.includes("/api/files/") ? url.split("/api/files/")[1] : url.replace(/^\/+/, "")).split("?")[0],
+    );
+    const abs = this.storage.resolveDataFile(suffix);
+    if (!abs || !fs.existsSync(abs)) throw new BadRequestException("图片不存在，请先上传。");
+    const stat = fs.statSync(abs);
+    if (!stat.isFile() || stat.size > MAX_VISION_IMAGE_BYTES) {
+      throw new BadRequestException("图片过大或不可读（上限 8 MB）。");
+    }
+    const mime = IMAGE_MIME[path.extname(abs).slice(1).toLowerCase()];
+    if (!mime) throw new BadRequestException("仅支持 png/jpg/webp/gif 图片。");
+    const model = this.visionModel();
+    if (!model) throw new ServiceUnavailableException("当前免费模型池没有可用的视觉模型。");
+    const imageUrl = `data:${mime};base64,${fs.readFileSync(abs).toString("base64")}`;
+    const prompt = String(body?.prompt ?? "").trim().slice(0, 500)
+      || "用中文简洁描述这张图片：主体、场景、风格、颜色，以及其中出现的文字。不超过 150 字。";
+    try {
+      const result = await this.client.complete({
+        model,
+        maxTokens: 500,
+        messages: [{
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            { type: "image_url", imageUrl },
+          ],
+        }],
+      });
+      return { description: result.content.trim(), model };
+    } catch (error) {
+      if (error instanceof LlmError) {
+        const status = error.status >= 400 && error.status < 600 ? error.status : HttpStatus.BAD_GATEWAY;
+        throw new HttpException(`图片识别失败：${error.message}`, status);
+      }
+      throw error;
+    }
+  }
+
+  /** Best vision-capable free model across the resolved accounts. */
+  private visionModel(): string | null {
+    const accounts = [this.client.config, this.client.fallback].filter(
+      (config): config is OpencodeAccountConfig => Boolean(config),
+    );
+    for (const account of accounts) {
+      const match = (account.freeModels ?? []).find((id) => VISION_MODEL_PATTERN.test(id));
+      if (match) return match;
+    }
+    return null;
+  }
 
   @Get("models")
   async models(): Promise<ModelOption[]> {
@@ -97,13 +173,13 @@ export class ModelsController {
     const fallback = this.client.fallback;
     // Fetch models from both accounts fresh each time.
     const primaryAdvertised = await this.fetchModels(primary);
-    const primaryFreeModels = primaryAdvertised.map((m) => m.id).filter(isFreeModel);
+    const primaryFreeModels = primaryAdvertised.map((m) => m.id).filter((id) => isFreeModel(id) && !isExcludedModel(id));
     const knownPrimary = primary.freeModels ?? [];
     let allFreeModels = [...new Set([...knownPrimary, ...primaryFreeModels])];
     let fallbackFreeModels: string[] = [];
     if (fallback) {
       const fallbackAdvertised = await this.fetchModels(fallback);
-      fallbackFreeModels = fallbackAdvertised.map((m) => m.id).filter(isFreeModel);
+      fallbackFreeModels = fallbackAdvertised.map((m) => m.id).filter((id) => isFreeModel(id) && !isExcludedModel(id));
       const knownFallback = fallback.freeModels ?? [];
       allFreeModels = [...new Set([...allFreeModels, ...knownFallback, ...fallbackFreeModels])];
     }

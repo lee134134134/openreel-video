@@ -32,7 +32,7 @@ export function UpdateBanner(): JSX.Element | null {
   if (!visible) return null;
 
   const card =
-    "fixed bottom-4 right-4 z-50 w-80 rounded-xl border border-border bg-bg-elev p-4 text-fg shadow-2xl";
+    "lg-glass-strong fixed bottom-4 right-4 z-50 w-80 rounded-[20px] p-4 text-fg";
   return (
     <div className={card} role="status" aria-live="polite">
       {status.state === "available" && (

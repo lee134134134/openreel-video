@@ -420,7 +420,7 @@ export const AdjustmentLayerSection: React.FC<AdjustmentLayerSectionProps> = ({
             aria-label={`${isExpanded ? "Collapse" : "Expand"} ${layer.name}`}
             aria-expanded={isExpanded}
             onClick={() => setExpandedLayer(isExpanded ? null : layer.id)}
-            className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-left outline-none transition-colors hover:bg-bg-2 focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex min-w-0 flex-1 items-center gap-2 rounded-md p-1 text-left outline-hidden transition-colors hover:bg-bg-2 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ChevronRight
               size={12}

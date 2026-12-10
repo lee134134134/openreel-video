@@ -90,7 +90,7 @@ export const BlendingSection: React.FC<BlendingSectionProps> = ({ clipId }) => {
             onChange={(event) =>
               handleBlendModeChange(event.target.value as BlendMode)
             }
-            className="w-full appearance-none rounded-[7px] border border-border bg-transparent px-[10px] py-[8px] pr-7 text-[13px] font-medium text-fg-2 outline-none focus:border-accent"
+            className="w-full appearance-none rounded-[7px] border border-border bg-transparent px-[10px] py-[8px] pr-7 text-[13px] font-medium text-fg-2 outline-hidden focus:border-accent"
           >
             {availableBlendModes.map((mode) => (
               <option key={mode} value={mode}>

@@ -155,5 +155,3 @@ self.onmessage = async (
     });
   }
 };
-
-export {};

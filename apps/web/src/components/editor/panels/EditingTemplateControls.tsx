@@ -133,7 +133,7 @@ export const EditingTemplateControls: React.FC<EditingTemplateControlsProps> = (
                     onChange(control.id, option.value);
                   }
                 }}
-                className="h-10 w-full rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary focus:border-primary/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                className="h-10 w-full rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary focus:border-primary/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
               />
             </div>
           );
@@ -157,7 +157,7 @@ export const EditingTemplateControls: React.FC<EditingTemplateControlsProps> = (
                   value={String(value)}
                   isDisabled={disabled}
                   onChange={(nextValue) => onChange(control.id, nextValue)}
-                  className="h-10 flex-1 rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-primary/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  className="h-10 flex-1 rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-primary/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
                 />
               </div>
             </div>
@@ -175,7 +175,7 @@ export const EditingTemplateControls: React.FC<EditingTemplateControlsProps> = (
               value={String(value)}
               isDisabled={disabled}
               onChange={(nextValue) => onChange(control.id, nextValue)}
-              className="h-10 w-full rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-primary/50 focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+              className="h-10 w-full rounded-xl border border-border bg-background-tertiary px-3 text-xs text-text-primary placeholder:text-text-muted focus:border-primary/50 focus:outline-hidden disabled:cursor-not-allowed disabled:opacity-60"
             />
           </div>
         );

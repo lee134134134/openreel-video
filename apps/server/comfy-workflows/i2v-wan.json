@@ -63,8 +63,7 @@
     "class_type": "SaveWEBM",
     "inputs": {
       "filename_prefix": "__PREFIX__",
-      "blocks": ["10", 0],
-      "format": "webm",
+      "images": ["10", 0],
       "codec": "vp9",
       "fps": "__FPS__",
       "crf": 24

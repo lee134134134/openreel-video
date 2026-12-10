@@ -33,6 +33,15 @@ export interface ComfyVideoInput {
   output: string;
 }
 
+/** Cap the long edge of generated media on slow CPUs. 0/NaN = no cap; aspect ratio is preserved. */
+function capSize(width: number, height: number, maxEdge: number): { width: number; height: number } {
+  if (!Number.isFinite(maxEdge) || maxEdge <= 0) return { width, height };
+  const longEdge = Math.max(width, height);
+  if (longEdge <= maxEdge) return { width, height };
+  const scale = maxEdge / longEdge;
+  return { width: Math.max(64, Math.round(width * scale)), height: Math.max(64, Math.round(height * scale)) };
+}
+
 function envModels(): Record<string, string> {
   return {
     CHECKPOINT: String(process.env.COMFYUI_CHECKPOINT ?? "").trim() || "sd_xl_base_1.0.safetensors",
@@ -46,10 +55,28 @@ function envModels(): Record<string, string> {
   };
 }
 
-function frameCount(durationSec: number, fps: number): number {
+export type VideoWorkflowFamily = "ltx" | "wan" | "generic";
+
+/** The model family a video graph is built for, inferred from its nodes. */
+export function workflowFamily(workflow: Record<string, unknown>): VideoWorkflowFamily {
+  const classes = Object.values(workflow).map((node) =>
+    String((node as Record<string, unknown> | null)?.class_type ?? ""),
+  );
+  if (classes.some((type) => /ltx/i.test(type))) return "ltx";
+  if (classes.some((type) => /^wan/i.test(type))) return "wan";
+  return "generic";
+}
+
+/**
+ * Frame count a video model accepts:
+ * - Wan (and most others) expect 4n+1 frames;
+ * - LTX-Video expects 8n+1 frames (LTXVImgToVideo length step is 8).
+ * Getting this wrong makes the model reject the graph or return a frozen clip.
+ */
+export function videoFrameCount(durationSec: number, fps: number, family: VideoWorkflowFamily): number {
   const raw = Math.max(9, Math.round(Math.max(0.5, durationSec) * Math.max(1, fps)));
-  // Wan-family models expect 4n+1 frames.
-  return Math.max(9, Math.round((raw - 1) / 4) * 4 + 1);
+  const step = family === "ltx" ? 8 : 4;
+  return Math.max(9, Math.round((raw - 1) / step) * step + 1);
 }
 
 @Injectable()
@@ -118,11 +145,12 @@ export class ComfyUiService {
     const client = this.currentClient();
     const config = this.config();
     if (!client || !config) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
+    const size = capSize(input.width, input.height, Number(process.env.COMFYUI_IMAGE_MAX_EDGE ?? 0));
     const baseValues = this.values(config, {
       prompt: input.prompt,
       negative: input.negativePrompt ?? "",
-      width: input.width,
-      height: input.height,
+      width: size.width,
+      height: size.height,
       seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
     });
 
@@ -148,59 +176,112 @@ export class ComfyUiService {
       }
     }
 
+    if (refs.length && config.img2imgWorkflow) {
+      try {
+        return await this.generateWithReference(
+          client, config.img2imgWorkflow, refs[0], baseValues, input.output, warnings,
+        );
+      } catch (error) {
+        const msg = String((error as Error)?.message ?? error).slice(0, 300);
+        this.logger.warn(`ComfyUI 图生图参考失败，回退普通 T2I: ${msg}`);
+        warnings.push(`图生图参考失败，已回退普通 T2I（可能丢失参考图风格）：${msg}`);
+      }
+    }
+
     const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.t2iWorkflow), baseValues));
     const result = await client.run(prepared.workflow, input.output);
     const allWarnings = [...warnings, ...prepared.warnings];
     return { path: result.path, engine: "comfyui", ...(allWarnings.length ? { warnings: allWarnings } : {}) };
   }
 
-  async generateVideo(input: ComfyVideoInput): Promise<{ path: string; engine: "comfyui-flf2v" | "comfyui-i2v" }> {
+  /**
+   * Reference-guided still via core img2img nodes. Unlike the IPAdapter template
+   * this needs no custom node pack, so a user key image still steers the shot on
+   * a stock ComfyUI install.
+   */
+  private async generateWithReference(
+    client: ComfyUiClient,
+    workflowFile: string,
+    reference: string,
+    baseValues: Record<string, string | number | undefined>,
+    output: string,
+    warnings: string[],
+  ): Promise<{ path: string; engine: "comfyui"; warnings?: string[] }> {
+    const values = { ...baseValues, REF_IMAGE_1: await client.uploadImage(reference) };
+    const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(workflowFile), values));
+    const result = await client.run(prepared.workflow, output);
+    const all = [...warnings, ...prepared.warnings];
+    return { path: result.path, engine: "comfyui", ...(all.length ? { warnings: all } : {}) };
+  }
+
+  async generateVideo(input: ComfyVideoInput): Promise<{ path: string; engine: "comfyui-flf2v" | "comfyui-i2v"; warnings?: string[] }> {
     const client = this.currentClient();
     const config = this.config();
     if (!client || !config) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
     if (!input.firstFrame) throw new Error("本地视频生成需要首帧（角色锚点/分镜图）");
-    if (!config.i2vWorkflow && !config.flf2vWorkflow) {
-      throw new Error("未找到 ComfyUI I2V 工作流：请设置 COMFYUI_I2V_WORKFLOW 或把 i2v-wan.json 放进工作流目录");
+    const candidates = this.videoCandidates(config, Boolean(input.lastFrame));
+    if (!candidates.length) {
+      throw new Error("未找到 ComfyUI I2V 工作流（或 FLF2V）：请设置 COMFYUI_I2V_WORKFLOW/COMFYUI_FLF2V_WORKFLOW，或把 i2v-*.json / flf2v-*.json 放进工作流目录");
     }
 
     const first = await client.uploadImage(input.firstFrame);
     const last = input.lastFrame ? await client.uploadImage(input.lastFrame) : undefined;
-    const values = this.values(config, {
-      prompt: input.prompt,
-      negative: input.negativePrompt ?? "",
-      width: input.width,
-      height: input.height,
-      fps: input.fps,
-      frames: frameCount(input.durationSec, input.fps),
-      seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
-      FIRST_FRAME: first,
-      LAST_FRAME: last,
-    });
+    const warnings: string[] = [];
+    const failures: string[] = [];
+    const outDir = path.dirname(input.output);
+    const rawBase = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-comfy`);
 
-    let engine: "comfyui-flf2v" | "comfyui-i2v" = "comfyui-i2v";
-    let result: Awaited<ReturnType<ComfyUiClient["run"]>> | undefined;
-    if (last && config.flf2vWorkflow) {
+    for (const workflowFile of candidates) {
       try {
-        const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.flf2vWorkflow), values));
-        result = await client.run(prepared.workflow, input.output);
-        engine = "comfyui-flf2v";
+        const template = loadWorkflow(workflowFile);
+        const family = workflowFamily(template);
+        const wantsLast = Boolean(last) && JSON.stringify(template).includes("__LAST_FRAME__");
+        const values = this.values(config, {
+          prompt: input.prompt,
+          negative: input.negativePrompt ?? "",
+          width: input.width,
+          height: input.height,
+          fps: input.fps,
+          frames: videoFrameCount(input.durationSec, input.fps, family),
+          seed: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
+          FIRST_FRAME: first,
+          LAST_FRAME: wantsLast ? last : undefined,
+        }, family);
+        const prepared = await this.prepare(client, fillWorkflow(template, values));
+        const result = await client.run(prepared.workflow, rawBase);
+        const video = await this.toMp4(result.files, result.path, input.output, input.fps);
+        warnings.push(...prepared.warnings);
+        return {
+          path: video,
+          engine: wantsLast ? "comfyui-flf2v" : "comfyui-i2v",
+          ...(warnings.length ? { warnings } : {}),
+        };
       } catch (error) {
-        this.logger.warn(
-          `ComfyUI 首尾帧工作流失败，回退 I2V: ${String((error as Error)?.message ?? error).slice(0, 300)}`,
-        );
+        const msg = String((error as Error)?.message ?? error).slice(0, 300);
+        failures.push(`${path.basename(workflowFile)}: ${msg}`);
+        this.logger.warn(`ComfyUI 视频工作流 ${path.basename(workflowFile)} 失败: ${msg}`);
       }
     }
-    if (!result) {
-      if (!config.i2vWorkflow) {
-        throw new Error("首尾帧工作流失败且未配置 I2V 工作流，无法生成视频");
-      }
-      const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.i2vWorkflow), values));
-      result = await client.run(prepared.workflow, input.output);
-      engine = "comfyui-i2v";
-    }
+    throw new Error(`所有 ComfyUI 视频工作流均失败：${failures.join("；")}`.slice(0, 1_600));
+  }
 
-    const video = await this.toMp4(result.files, result.path, input.output, input.fps);
-    return { path: video, engine };
+  /**
+   * Ordered video workflows to try. Configured templates win; otherwise the
+   * LTX templates come before Wan because LTX runs on modest/CPU hardware and
+   * Wan needs a much larger GPU. Missing files are skipped.
+   */
+  private videoCandidates(config: ComfyUiConfig, hasLastFrame: boolean): string[] {
+    const defaults = hasLastFrame
+      ? ["flf2v-ltx.json", "flf2v-wan.json", "i2v-ltx.json", "i2v-wan.json"]
+      : ["i2v-ltx.json", "i2v-wan.json"];
+    const configured = hasLastFrame
+      ? [config.flf2vWorkflow, config.i2vWorkflow]
+      : [config.i2vWorkflow];
+    const all = [
+      ...configured,
+      ...defaults.map((name) => path.join(config.workflowDir, name)),
+    ];
+    return [...new Set(all.filter((file): file is string => typeof file === "string" && fs.existsSync(file)))];
   }
 
   private values(
@@ -216,18 +297,33 @@ export class ComfyUiService {
       FIRST_FRAME?: string;
       LAST_FRAME?: string;
     },
+    family: VideoWorkflowFamily = "generic",
   ): Record<string, string | number | undefined> {
+    const models = envModels();
+    if (family === "ltx") {
+      // LTX-Video is a single checkpoint (VAE included) driven by a T5 text
+      // encoder. Reusing the SD checkpoint/umT5 defaults here loads the wrong
+      // weights and decodes to black frames.
+      models.CHECKPOINT = String(process.env.COMFYUI_LTX_CHECKPOINT ?? "").trim() || "ltx-video-2b-v0.9.5.safetensors";
+      models.CLIP = String(process.env.COMFYUI_LTX_CLIP ?? "").trim()
+        || String(process.env.COMFYUI_CLIP ?? "").trim()
+        || "t5xxl_fp16.safetensors";
+    }
+    const size = capSize(input.width, input.height, Number(process.env.COMFYUI_VIDEO_MAX_EDGE ?? 0));
+    // LTX patchifies at 32 px; Wan and SD at 8 px.
+    const align = family === "ltx" ? 32 : 8;
     return {
-      ...envModels(),
+      ...models,
       PROMPT: input.prompt,
       NEGATIVE: input.negative,
-      WIDTH: Math.max(64, Math.round(input.width / 8) * 8),
-      HEIGHT: Math.max(64, Math.round(input.height / 8) * 8),
+      WIDTH: Math.max(64, Math.round(size.width / align) * align),
+      HEIGHT: Math.max(64, Math.round(size.height / align) * align),
       SEED: input.seed,
       STEPS: config.steps,
       CFG: config.cfg,
       FPS: input.fps ?? 24,
       FRAMES: input.frames ?? 49,
+      DENOISE: Math.max(0.1, Math.min(1, Number(process.env.COMFYUI_IMG2IMG_DENOISE) || 0.62)),
       PREFIX: `openreel_${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`,
       FIRST_FRAME: input.FIRST_FRAME,
       LAST_FRAME: input.LAST_FRAME,

@@ -1158,23 +1158,24 @@ function ExportButton({
   const [open, setOpen] = useState(false);
   return (
     <div className="relative">
-      <div className="flex items-stretch overflow-hidden rounded-[8px] shadow-sm">
+      <div className={`inline-flex items-stretch rounded-full shadow-[0_1px_2px_rgba(0,0,0,0.12),0_6px_18px_rgba(0,113,227,0.22)] ${exporting ? "opacity-45 pointer-events-none" : ""}`}>
         <button
           type="button"
           aria-label="导出"
           disabled={exporting}
           onClick={() => setOpen((value) => !value)}
-          className="flex items-center bg-accent px-[18px] py-[9px] text-[13px] font-semibold text-white transition-colors hover:bg-accent/90 disabled:opacity-60"
+          className="lg-btn lg-btn--primary lg-btn--sm !rounded-r-none !rounded-l-full !shadow-none !border-0 active:!scale-100 disabled:!opacity-100"
         >
           {exporting ? `${progress ?? 0}%` : "导出"}
         </button>
+        <div className="w-px self-stretch bg-white/25" aria-hidden />
         <button
           type="button"
           aria-label="导出选项"
           aria-expanded={open}
           disabled={exporting}
           onClick={() => setOpen((value) => !value)}
-          className="flex items-center justify-center border-l border-white/25 bg-accent px-2 text-white transition-colors hover:bg-accent/90 disabled:opacity-60"
+          className="lg-btn lg-btn--primary lg-btn--sm !rounded-l-none !rounded-r-full !shadow-none !border-0 !px-2.5 active:!scale-100 disabled:!opacity-100"
         >
           <Icon name="chevron.down" size={12} ariaHidden />
         </button>
@@ -1244,7 +1245,7 @@ function TimelineResizeHandle({
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
-      className="group absolute left-0 top-0 z-20 h-3 w-full cursor-row-resize outline-none"
+      className="group absolute left-0 top-0 z-20 h-3 w-full cursor-row-resize outline-hidden"
     >
       <span className="absolute inset-x-0 top-0 h-px bg-border transition-colors group-hover:bg-accent group-focus-visible:bg-accent" />
       <span className="absolute left-1/2 top-1 h-1 w-16 -translate-x-1/2 rounded-full bg-fg-muted/25 opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100" />
@@ -1288,7 +1289,7 @@ function PanelResizeHandle({
       onPointerDown={onPointerDown}
       onDoubleClick={onDoubleClick}
       onKeyDown={onKeyDown}
-      className="group relative cursor-col-resize bg-border/70 outline-none transition-colors hover:bg-accent/35 focus-visible:bg-accent/35 focus-visible:ring-2 focus-visible:ring-accent"
+      className="group relative cursor-col-resize bg-border/70 outline-hidden transition-colors hover:bg-accent/35 focus-visible:bg-accent/35 focus-visible:ring-2 focus-visible:ring-accent"
       style={{ gridColumn, gridRow }}
     >
       <span

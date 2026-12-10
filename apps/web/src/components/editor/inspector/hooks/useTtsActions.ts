@@ -2,7 +2,8 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import { useProjectStore } from "../../../../stores/project-store";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
 import { refillVoiceoverTrack } from "../../../../services/track-refill";
-import type { ElevenLabsVoice } from "../tts-types";
+import { deleteUpload } from "../../../../services/server-ai/uploads";
+import type { ElevenLabsVoice, TtsAudioFile } from "../tts-types";
 
 interface UseTtsActionsOptions {
   selectedVoice: string;
@@ -12,10 +13,22 @@ interface UseTtsActionsOptions {
   allVoices: ElevenLabsVoice[];
   favoriteVoices: Array<{ voiceId: string; name: string; previewUrl?: string }>;
   generateWithElevenLabs: (text: string, voiceId: string, signal?: AbortSignal) => Promise<Blob>;
+  /** Preferred local indexTTS2 synthesis; falls back to ElevenLabs when absent. */
+  generateWithLocalTts?: (text: string, voiceId: string, signal?: AbortSignal) => Promise<Blob | TtsAudioFile>;
   enhanceViaLlm: (text: string, signal?: AbortSignal) => Promise<string>;
   setText: (text: string) => void;
   setError: (error: string | null) => void;
   setEnhancedPreview: (preview: string | null) => void;
+  /** Keep the source text after saving/adding to the timeline (long scripts). */
+  clearTextOnSave?: boolean;
+  /** Let a background job keep polling after the panel unmounts. */
+  abortOnUnmount?: boolean;
+}
+
+/** Match the file extension to the audio the server actually returned. */
+function audioFileMeta(blob: Blob): { ext: string; mime: string } {
+  if (/mpeg|mp3/i.test(blob.type || "")) return { ext: "mp3", mime: "audio/mpeg" };
+  return { ext: "wav", mime: "audio/wav" };
 }
 
 interface UseTtsActionsReturn {
@@ -34,7 +47,9 @@ interface UseTtsActionsReturn {
   saveToMedia: () => Promise<void>;
   addToTimeline: () => Promise<void>;
   downloadAudio: () => void;
-  setGeneratedAudio: (blob: Blob | null) => void;
+  /** Discard the draft audio, removing its server DB row/file when present. */
+  deleteGeneratedAudio: () => Promise<void>;
+  setGeneratedAudio: (blob: Blob | null, uploadId?: string | null) => void;
 }
 
 export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsReturn {
@@ -46,13 +61,17 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     allVoices,
     favoriteVoices,
     generateWithElevenLabs,
+    generateWithLocalTts,
     enhanceViaLlm,
     setText,
     setError,
     setEnhancedPreview,
+    clearTextOnSave = true,
+    abortOnUnmount = true,
   } = options;
 
   const importMedia = useProjectStore((state) => state.importMedia);
+  const forceSave = useProjectStore((state) => state.forceSave);
   const project = useProjectStore((state) => state.project);
 
   // Audio state lives in Zustand store so it survives tab switches
@@ -92,21 +111,22 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     }
   }, [audioUrl]);
 
-  // Pause audio and abort in-flight requests on unmount
+  // Pause audio and abort in-flight requests on unmount. Long background
+  // jobs opt out so their result still lands in the Zustand audio store.
   useEffect(() => {
     return () => {
       if (audioRef.current) {
         audioRef.current.pause();
       }
-      if (generateAbortRef.current) {
+      if (abortOnUnmount && generateAbortRef.current) {
         generateAbortRef.current.abort();
       }
     };
-  }, []);
+  }, [abortOnUnmount]);
 
-  const setGeneratedAudio = useCallback((blob: Blob | null) => {
+  const setGeneratedAudio = useCallback((blob: Blob | null, uploadId?: string | null) => {
     if (blob) {
-      storeSetAudio(blob);
+      storeSetAudio(blob, uploadId);
     } else {
       storeClearAudio();
     }
@@ -160,9 +180,13 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     try {
       const finalText = (enhanceText && enhancedPreview) ? enhancedPreview : text.trim();
 
-      const blob = await generateWithElevenLabs(finalText, selectedVoice, controller.signal);
+      // Local indexTTS2 is the project standard; ElevenLabs only fills in when
+      // the local service is unavailable.
+      const synthesize = generateWithLocalTts ?? generateWithElevenLabs;
+      const result = await synthesize(finalText, selectedVoice, controller.signal);
+      const { blob, uploadId } = result instanceof Blob ? { blob: result, uploadId: undefined } : result;
 
-      storeSetAudio(blob);
+      storeSetAudio(blob, uploadId);
 
       if (audioRef.current) {
         const url = useTtsAudioStore.getState().audioUrl;
@@ -174,7 +198,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [text, enhancedPreview, enhanceText, selectedVoice, generateWithElevenLabs, setError, storeSetAudio]);
+  }, [text, enhancedPreview, enhanceText, selectedVoice, generateWithElevenLabs, generateWithLocalTts, setError, storeSetAudio]);
 
   const togglePlayback = useCallback(() => {
     if (!audioRef.current || !audioUrl) return;
@@ -197,9 +221,10 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
     const voiceName = getSelectedVoiceName();
     const timestamp = Date.now();
-    const fileName = `${voiceName}_${timestamp}.wav`;
+    const { ext, mime } = audioFileMeta(generatedAudio);
+    const fileName = `${voiceName}_${timestamp}.${ext}`;
 
-    const file = new File([generatedAudio], fileName, { type: "audio/wav" });
+    const file = new File([generatedAudio], fileName, { type: mime });
     const importResult = await importMedia(file);
 
     if (!importResult.success || !importResult.actionId) {
@@ -222,16 +247,18 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
     try {
       await importToMediaAssets();
+      // Flush the project now instead of waiting for the autosave interval.
+      await forceSave();
       storeClearAudio();
-      setText("");
-      setSuccessMsg("已保存到媒体资源");
+      if (clearTextOnSave) setText("");
+      setSuccessMsg("已保存到项目媒体库");
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存到媒体失败");
     } finally {
       setIsGenerating(false);
     }
-  }, [generatedAudio, project, importToMediaAssets, setError, storeClearAudio, setText]);
+  }, [generatedAudio, project, importToMediaAssets, forceSave, setError, storeClearAudio, setText, clearTextOnSave]);
 
   const addToTimeline = useCallback(async () => {
     if (!generatedAudio || !project) return;
@@ -242,13 +269,14 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     try {
       const result = await refillVoiceoverTrack({
         blob: generatedAudio,
-        filename: `${getSelectedVoiceName()}_${Date.now()}.wav`,
+        filename: `${getSelectedVoiceName()}_${Date.now()}.${audioFileMeta(generatedAudio).ext}`,
       });
       if (!result.success) {
         throw new Error(result.error || "添加到时间轴失败");
       }
+      await forceSave();
       storeClearAudio();
-      setText("");
+      if (clearTextOnSave) setText("");
       setSuccessMsg("已回填到配音轨");
       setTimeout(() => setSuccessMsg(null), 3000);
     } catch (err) {
@@ -256,7 +284,18 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [generatedAudio, project, getSelectedVoiceName, setText, setError, storeClearAudio]);
+  }, [generatedAudio, project, getSelectedVoiceName, forceSave, setText, setError, storeClearAudio, clearTextOnSave]);
+
+  const deleteGeneratedAudio = useCallback(async (): Promise<void> => {
+    const uploadId = useTtsAudioStore.getState().uploadId;
+    storeClearAudio();
+    if (!uploadId) return;
+    try {
+      await deleteUpload(uploadId);
+    } catch (err) {
+      console.warn("[TTS] Failed to delete the server draft:", err);
+    }
+  }, [storeClearAudio]);
 
   const downloadAudio = useCallback(() => {
     if (!generatedAudio) return;
@@ -264,7 +303,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
     const voiceName = getSelectedVoiceName();
     const timestamp = Date.now();
-    const fileName = `${voiceName}_${timestamp}.wav`;
+    const fileName = `${voiceName}_${timestamp}.${audioFileMeta(generatedAudio).ext}`;
 
     const url = URL.createObjectURL(generatedAudio);
     const a = document.createElement("a");
@@ -290,6 +329,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     saveToMedia,
     addToTimeline,
     downloadAudio,
+    deleteGeneratedAudio,
     setGeneratedAudio,
   };
 }

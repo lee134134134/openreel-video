@@ -5,6 +5,7 @@ import {
   getServerUrl,
   setServerUrl as saveServerUrl,
   testServerConnection,
+  describeConnectionError,
   ServerApiError,
   type ServerHealth,
 } from "../services/server-ai/api";
@@ -219,7 +220,7 @@ export const useServerChatStore = create<ServerChatState>()(
             thinking: null,
             error: {
               status,
-              message: status === 401 ? "服务器未配置模型密钥(401)" : error instanceof Error ? error.message : "发送失败",
+              message: status === 401 ? "服务器未配置模型密钥(401)" : describeConnectionError(error),
             },
             messages: state.messages.filter((item) => item.id !== assistantId || item.content.length > 0),
           }));

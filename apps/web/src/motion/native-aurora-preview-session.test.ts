@@ -67,10 +67,14 @@ describe("native aurora preview session", () => {
       throw new Error("expected native Aurora preview listener to be registered");
     }
     const emitPreviewEvent = listener as (event: NativeAuroraPreviewSessionEvent) => void;
+    const sessionId = (startPreviewSession.mock.calls[0]?.[0] as { sessionId: string } | undefined)?.sessionId;
+    if (!sessionId) {
+      throw new Error("expected native Aurora preview session to start");
+    }
 
     emitPreviewEvent({
       kind: "update",
-      sessionId: (startPreviewSession.mock.calls[0]?.[0] as { sessionId: string }).sessionId,
+      sessionId,
       stage: "draft",
       progress: 0.33,
       done: false,

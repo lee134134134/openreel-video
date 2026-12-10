@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Param, Req, Res, UploadedFile, UseInterceptors, Body, NotFoundException, StreamableFile } from "@nestjs/common";
+import { Controller, Get, Post, Delete, Param, Query, Req, Res, UploadedFile, UseInterceptors, Body, NotFoundException, StreamableFile } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
 import type { Request, Response } from "express";
 import * as fs from "node:fs";
@@ -23,8 +23,35 @@ export class FilesController {
     const safeName = (filename || file.originalname || "media.bin").replace(/[^\w.\- ]+/g, "_");
     const abs = path.join(dir, `${Date.now()}-${safeName}`);
     fs.writeFileSync(abs, file.buffer);
-    const row = this.storage.register(path.relative(this.storage.uploadDir(), abs), safeName, kind || "media", file.size);
-    return { ...row, url: `/api/files/uploads/${path.basename(abs)}` };
+    const row = this.storage.register(abs, safeName, kind || "media", file.size);
+    return {
+      id: row.id,
+      filename: row.filename,
+      kind: row.kind,
+      byteSize: row.byteSize,
+      createdAt: row.createdAt,
+      url: `/api/files/uploads/${path.basename(abs)}`,
+    };
+  }
+
+  /** Registry of uploaded/generated media stored in SQLite. */
+  @Get("uploads")
+  list(@Query("kind") kind?: string): unknown {
+    return this.storage.list(kind).map((row) => ({
+      id: row.id,
+      filename: row.filename,
+      kind: row.kind,
+      byteSize: row.byteSize,
+      createdAt: row.createdAt,
+      url: `/api/files/uploads/${encodeURIComponent(path.basename(row.path))}`,
+    }));
+  }
+
+  /** Remove a registry entry and its file (e.g. an unsaved TTS draft). */
+  @Delete("uploads/:id")
+  remove(@Param("id") id: string): unknown {
+    const row = this.storage.remove(id);
+    return { ok: true, id: row.id, filename: row.filename };
   }
 
   /** Serve generated/uploaded files: /api/files/<relpath-under-dataDir> */

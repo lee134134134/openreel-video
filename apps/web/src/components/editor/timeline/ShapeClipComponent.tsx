@@ -312,7 +312,7 @@ export const ShapeClipComponent: React.FC<ShapeClipComponentProps> = ({
           <div className="w-full h-full flex items-center gap-1 px-3">
             <IconComponent
               size={12}
-              className={`text-${colorClass}-400 flex-shrink-0`}
+              className={`text-${colorClass}-400 shrink-0`}
             />
             <span
               className={`text-[10px] font-medium text-${colorClass}-200 truncate`}

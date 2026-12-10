@@ -105,7 +105,7 @@ export const TemplatesTab: React.FC = () => {
           placeholder="搜索模板…"
           value={searchQuery}
           onChange={setSearchQuery}
-          className="w-full pl-8 pr-3 py-2 text-xs bg-background-secondary border border-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-none focus:border-primary/50"
+          className="w-full pl-8 pr-3 py-2 text-xs bg-background-secondary border border-border rounded-lg text-text-primary placeholder:text-text-muted focus:outline-hidden focus:border-primary/50"
         />
       </div>
 

@@ -525,7 +525,7 @@ export function ShapeContentsSection({
                       setRenamingId(null);
                     }
                   }}
-                  className="min-w-0 flex-1 rounded-[5px] border border-accent bg-bg-1 px-1.5 py-0.5 text-[12px] text-fg-2 outline-none"
+                  className="min-w-0 flex-1 rounded-[5px] border border-accent bg-bg-1 px-1.5 py-0.5 text-[12px] text-fg-2 outline-hidden"
                 />
               ) : (
                 <button
@@ -705,7 +705,7 @@ function GroupDetail({
           onChange={(event) =>
             onMergeMode(group, event.target.value as MotionShapeMergeMode)
           }
-          className="w-full cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-none"
+          className="w-full cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-hidden"
         >
           {MERGE_MODE_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
@@ -725,7 +725,7 @@ function GroupDetail({
                 event.target.value as MotionShapeModifierType,
               )
             }
-            className="min-w-0 flex-1 cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-none"
+            className="min-w-0 flex-1 cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-hidden"
           >
             {MOTION_SHAPE_MODIFIER_TYPES.map((type) => (
               <option key={type} value={type}>
@@ -899,7 +899,7 @@ function PathDetail({
           onChange={(event) =>
             onPatch(item, { shapeType: event.target.value as ShapeType })
           }
-          className="w-full cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-none"
+          className="w-full cursor-pointer rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[13px] font-medium text-fg-2 outline-hidden"
         >
           {PATH_SHAPE_TYPES.map((type) => (
             <option key={type} value={type}>

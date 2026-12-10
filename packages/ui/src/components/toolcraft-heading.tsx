@@ -21,7 +21,7 @@ export function ToolcraftHeading({
     Component,
     {
       className: cn(
-        "font-semibold tracking-normal",
+        "font-semibold tracking-[-0.014em]",
         headingLevelClassName[level],
         headingColorClassName[color] ?? headingColorClassName.primary,
         className,

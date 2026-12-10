@@ -49,12 +49,12 @@ function DockRegion({
 }): JSX.Element {
   return (
     <div
-      className={`relative flex min-h-0 min-w-0 flex-col overflow-hidden ${className ?? "bg-bg-1"}`}
+      className={`lg-glass relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[18px] border border-border ${className ?? ""}`}
       style={{ gridArea: area }}
     >
-      <div className="flex h-7 shrink-0 items-center gap-1.5 border-b border-border bg-bg-1 px-3 text-[11px] font-medium uppercase tracking-wide text-fg-2">
+      <div className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border/70 px-3 text-fg-2">
         <Icon name={icon} size={12} className="text-fg-muted" />
-        <Text type="supporting" color="secondary" weight="medium" className="text-[11px] uppercase tracking-wide">
+        <Text type="supporting" color="secondary" weight="semibold" className="text-[11px] tracking-tight">
           {label}
         </Text>
       </div>
@@ -78,7 +78,7 @@ function ColumnHandle({
       role="separator"
       aria-orientation="vertical"
       onPointerDown={onPointerDown}
-      className={`absolute top-0 ${position} z-10 h-full w-1.5 cursor-col-resize bg-border transition-colors hover:bg-accent/40`}
+      className={`absolute top-0 ${position} z-10 h-full w-1.5 cursor-col-resize bg-transparent transition-colors hover:bg-accent/30`}
     />
   );
 }
@@ -93,7 +93,7 @@ function RowHandle({
       role="separator"
       aria-orientation="horizontal"
       onPointerDown={onPointerDown}
-      className="absolute left-0 top-0 z-10 h-1.5 w-full cursor-row-resize bg-border transition-colors hover:bg-accent/40"
+      className="absolute left-0 top-0 z-10 h-1.5 w-full cursor-row-resize bg-transparent transition-colors hover:bg-accent/30"
     />
   );
 }
@@ -152,7 +152,7 @@ export function EditPage(): JSX.Element {
 
   return (
     <div
-      className="grid h-full min-h-0 w-full gap-px overflow-hidden bg-border"
+      className="lg-ambient grid h-full min-h-0 w-full gap-2 overflow-hidden bg-bg p-2"
       style={gridStyle}
       data-testid="desktop-edit-page"
     >
@@ -161,7 +161,7 @@ export function EditPage(): JSX.Element {
         <ColumnHandle edge="right" onPointerDown={mediaW.onHandlePointerDown} />
       </DockRegion>
 
-      <DockRegion label="预览" name="Viewer" area="stage" icon="play.fill" className="bg-stage-bg">
+      <DockRegion label="预览" name="Viewer" area="stage" icon="play.fill">
         <Suspense fallback={<PanelLoading />}>
           <Preview />
         </Suspense>
@@ -174,7 +174,7 @@ export function EditPage(): JSX.Element {
 
       {chatVisible ? (
         <div
-          className="relative flex min-h-0 min-w-0 flex-col overflow-hidden bg-bg-1"
+          className="lg-glass relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-[18px] border border-border"
           style={{ gridArea: "chat" }}
         >
           <PanelErrorBoundary name="AI 编辑器">
@@ -188,7 +188,7 @@ export function EditPage(): JSX.Element {
         </div>
       ) : null}
 
-      <DockRegion label="时间线" name="Timeline" area="timeline" icon="rectangle.split.3x1" className="bg-tl-bg">
+      <DockRegion label="时间线" name="Timeline" area="timeline" icon="rectangle.split.3x1">
         <Suspense fallback={<PanelLoading />}>
           <Timeline />
         </Suspense>

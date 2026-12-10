@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { AI_PROVIDER_DEFAULTS, useAIConnectionStore, type AIProvider } from "../../../stores/ai-connection-store";
 import { autoConnectServerModel } from "../../../services/agent/server-llm-transport";
 
-const inputClass = "mt-1.5 w-full rounded-md border border-border bg-bg-2 px-3 py-2 text-sm text-fg focus:outline-none focus:ring-1 focus:ring-accent disabled:opacity-50";
+const inputClass = "mt-1.5 w-full rounded-md border border-border bg-bg-2 px-3 py-2 text-sm text-fg focus:outline-hidden focus:ring-1 focus:ring-accent disabled:opacity-50";
 export function AIConnectionPanel({ disabled = false }: { disabled?: boolean }) {
   const connection = useAIConnectionStore();
   const [searching, setSearching] = useState(false);

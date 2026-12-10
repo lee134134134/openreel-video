@@ -1,0 +1,25 @@
+# Intel Mac (no NVIDIA GPU) override.
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.intel-mac.yml --profile comfy up -d --build
+services:
+  server:
+    environment:
+      VIDEOGEN_RESOLUTION: ${VIDEOGEN_RESOLUTION:-720}
+      COMFYUI_IMAGE_MAX_EDGE: ${COMFYUI_IMAGE_MAX_EDGE:-512}
+      COMFYUI_VIDEO_MAX_EDGE: ${COMFYUI_VIDEO_MAX_EDGE:-512}
+      COMFYUI_VIDEO_MAX_SEC: ${COMFYUI_VIDEO_MAX_SEC:-4}
+      COMFYUI_STEPS: ${COMFYUI_STEPS:-10}
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}
+
+  indextts2:
+    platform: linux/amd64
+    environment:
+      INDEXTTS2_DEVICE: cpu
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}
+
+  comfyui:
+    platform: linux/amd64
+    environment:
+      CLI_ARGS: "--listen 0.0.0.0 --port 8188 --cpu --disable-auto-launch"

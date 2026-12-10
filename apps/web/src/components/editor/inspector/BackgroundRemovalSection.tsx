@@ -299,7 +299,7 @@ export const BackgroundRemovalSection: React.FC<
           />
 
           <div className="flex items-start gap-2 p-2 bg-primary/10 rounded border border-primary/20">
-            <Info size={14} className="text-primary flex-shrink-0 mt-0.5" />
+            <Info size={14} className="text-primary shrink-0 mt-0.5" />
             <Text type="supporting" color="secondary" className="text-[9px]">
               Background removal is processed in real-time. For best results,
               export your video after previewing.

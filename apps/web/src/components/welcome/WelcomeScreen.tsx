@@ -10,7 +10,6 @@ import {
 } from "@/icons/lucide-compat";
 import { ToolcraftSwitchControl } from "@openreel/ui";
 import { ToolcraftButton as Button } from "@openreel/ui";
-import { ToolcraftClickableCard as ClickableCard } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
 import { useProjectStore } from "../../stores/project-store";
 import { useUIStore } from "../../stores/ui-store";
@@ -202,8 +201,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
 
   if (viewMode === "templates") {
     return (
-      <div className="fixed inset-0 z-50 bg-background flex flex-col">
-        <header className="flex items-center justify-between px-6 py-4 border-b border-border">
+      <div className="lg-ambient fixed inset-0 z-50 flex flex-col bg-background">
+        <header className="lg-glass-thin flex items-center justify-between border-b border-border px-5 py-3">
           <Button
             label="返回"
             variant="ghost"
@@ -225,8 +224,8 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
 
   if (viewMode === "recent") {
     return (
-      <div className="fixed inset-0 z-50 bg-background flex flex-col">
-        <header className="flex items-center justify-between px-6 py-4 border-b border-border">
+      <div className="lg-ambient fixed inset-0 z-50 flex flex-col bg-background">
+        <header className="lg-glass-thin flex items-center justify-between border-b border-border px-5 py-3">
           <Button
             label="返回"
             variant="ghost"
@@ -250,82 +249,68 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
 
   return (
     <div className="lg-ambient fixed inset-0 z-50 overflow-y-auto bg-background">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(0,113,227,0.04),transparent_60%)]" />
-
       <div className="relative flex min-h-full flex-col items-center px-6 py-10">
         <div className="my-auto w-full max-w-3xl">
-          <div className="flex flex-col items-center text-center mb-12">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="w-12 h-12 text-primary">
-                <OpenVideoLogo className="w-full h-full" />
+          <div className="mb-14 flex flex-col items-center text-center">
+            <div className="mb-7 flex items-center gap-3">
+              <div className="h-11 w-11 text-primary">
+                <OpenVideoLogo className="h-full w-full" />
               </div>
-              <Text type="body" color="primary" weight="semibold" className="text-xl text-text-primary tracking-tight">
+              <span className="text-[15px] font-semibold tracking-tight text-text-primary">
                 Open Video
-              </Text>
+              </span>
             </div>
 
-            <Text type="body" color="primary" weight="bold" className="text-4xl sm:text-5xl text-text-primary tracking-tight mb-3">
+            <h1 className="lg-display mb-4 max-w-xl text-[42px] text-text-primary sm:text-[56px]">
               一句话出成片
-            </Text>
-            <Text type="supporting" color="secondary" className="text-xl text-text-secondary mb-8">
+            </h1>
+            <p className="lg-body mb-9 max-w-lg text-[19px] text-text-secondary">
               描述你的想法，AI 即刻生成专业视频。
-            </Text>
-            <Text type="supporting" color="secondary" className="text-base text-text-muted max-w-md">
+            </p>
+            <p className="text-[14px] tracking-tight text-text-muted">
               选择一个画幅开始创作，随时可以更改。
-            </Text>
+            </p>
           </div>
 
-          <div className="mb-6 grid grid-cols-1 gap-4 sm:mb-8 sm:grid-cols-3">
+          <div className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
             {FORMAT_OPTIONS.map((option) => {
               const Icon = option.icon;
 
               return (
-                <ClickableCard
+                <button
                   key={option.id}
-                  label={`新建${option.label}项目`}
+                  type="button"
+                  aria-label={`新建${option.label}项目`}
                   onClick={() => handleCreateProject(option)}
-                  padding={6}
-                  variant="muted"
-                  className="
-                    group relative flex flex-col items-center rounded-2xl
-                    border border-border bg-background-secondary p-6
-                    transition-all duration-200
-                    hover:-translate-y-0.5 hover:border-primary/40 hover:bg-background-tertiary hover:shadow-sm
-                    active:translate-y-0 active:scale-[0.99] active:border-primary active:bg-selected
-                  "
+                  className="lg-card group flex flex-col items-center p-6 text-center"
                 >
                   <div className="relative z-10 flex flex-col items-center">
-                    <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-xl bg-background-tertiary transition-colors duration-200 group-hover:bg-primary/10 group-active:bg-primary">
+                    <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-[18px] bg-background-tertiary transition-colors duration-300 group-hover:bg-primary/10">
                       <Icon
                         size={28}
-                        className="text-text-muted transition-colors group-hover:text-primary group-active:text-white"
+                        className="text-text-muted transition-colors duration-300 group-hover:text-primary"
                       />
                     </div>
 
-                    <Text
-                      type="body"
-                      color="primary"
-                      weight="semibold"
-                      className="mb-1 text-lg text-text-primary transition-colors group-hover:text-primary group-active:text-primary"
-                    >
+                    <span className="mb-1 text-[17px] font-semibold tracking-tight text-text-primary transition-colors group-hover:text-primary">
                       {option.label}
-                    </Text>
-                    <Text type="supporting" color="secondary" className="mb-3 text-sm text-text-muted">
+                    </span>
+                    <span className="mb-3 text-[13px] text-text-muted">
                       {option.description}
-                    </Text>
-                    <span className="rounded border border-border bg-background px-2 py-1 text-xs font-mono text-text-muted/70">
+                    </span>
+                    <span className="rounded-full border border-border bg-background px-2.5 py-1 font-mono text-[10.5px] tabular-nums text-text-muted/80">
                       {option.dimensions}
                     </span>
 
-                    <span className="mt-4 inline-flex items-center gap-1 text-sm font-semibold text-primary">
+                    <span className="mt-5 inline-flex items-center gap-1 text-[12px] font-semibold text-primary">
                       开始创作
                       <ArrowRight
                         size={14}
-                        className="transition-transform duration-200 group-hover:translate-x-1 group-active:translate-x-1.5"
+                        className="transition-transform duration-300 group-hover:translate-x-1"
                       />
                     </span>
                   </div>
-                </ClickableCard>
+                </button>
               );
             })}
           </div>
@@ -369,13 +354,9 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
 
           <span className="text-text-muted/30">·</span>
 
-          <Text type="supporting" color="secondary" className="text-xs text-text-muted/60">
-            按{" "}
-            <kbd className="px-1.5 py-0.5 bg-background-tertiary border border-border rounded text-text-muted font-mono text-[10px]">
-              Esc
-            </kbd>{" "}
-            跳过
-          </Text>
+          <span className="text-[11px] text-text-muted/70">
+            按 <kbd>Esc</kbd> 跳过
+          </span>
         </div>
       </div>
     </div>

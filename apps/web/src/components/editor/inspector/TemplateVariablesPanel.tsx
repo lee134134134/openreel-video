@@ -96,7 +96,7 @@ const TextPlaceholderInput: React.FC<PlaceholderInputProps> = ({
         onChange={handleChange}
         maxLength={maxLength}
         rows={Math.min(4, Math.ceil((text.length || 20) / 40))}
-        inputClassName="w-full px-2 py-1.5 text-[11px] text-fg bg-bg-2 border border-border rounded-lg focus:border-primary focus:outline-none resize-none"
+        inputClassName="w-full px-2 py-1.5 text-[11px] text-fg bg-bg-2 border border-border rounded-lg focus:border-primary focus:outline-hidden resize-none"
         placeholder={placeholder.defaultValue || "输入文本…"}
       />
 
@@ -298,7 +298,7 @@ const SubtitlePlaceholderInput: React.FC<PlaceholderInputProps> = ({
         isLabelHidden
         value={text}
         onChange={handleChange}
-        className="w-full px-2 py-1.5 text-[11px] text-fg bg-bg-2 border border-border rounded-lg focus:border-primary focus:outline-none"
+        className="w-full px-2 py-1.5 text-[11px] text-fg bg-bg-2 border border-border rounded-lg focus:border-primary focus:outline-hidden"
         placeholder={placeholder.defaultValue || "输入字幕文本…"}
       />
     </div>

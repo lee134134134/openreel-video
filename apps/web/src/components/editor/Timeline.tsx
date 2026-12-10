@@ -969,10 +969,10 @@ export const Timeline: React.FC = () => {
   return (
     <div
       data-tour="timeline"
-      className="h-full bg-tl-bg flex flex-col min-h-0 relative overflow-hidden"
+      className="h-full flex flex-col min-h-0 relative overflow-hidden"
     >
       {/* ── Timeline toolbar (mock: 48px line-icon tools + emerald zoom slider) ── */}
-      <div className="flex items-center h-12 px-4 gap-4 bg-bg-1 border-b border-border shrink-0 relative z-50">
+      <div className="relative z-50 flex h-11 shrink-0 items-center gap-3 border-b border-border px-3">
         <TLTool onClick={undo} disabled={!canUndo()} title="撤销 (⌘Z)">
           <Undo2 size={16} aria-hidden />
         </TLTool>
@@ -1104,7 +1104,7 @@ export const Timeline: React.FC = () => {
                   onChange={(event) => setTrackLayerQuery(event.currentTarget.value)}
                   placeholder="搜索轨道"
                   aria-label="搜索轨道图层"
-                  className="h-8 w-full rounded-md border border-border bg-bg-1 px-2.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent"
+                  className="h-8 w-full rounded-md border border-border bg-bg-1 px-2.5 text-[11px] text-fg outline-hidden placeholder:text-fg-muted focus:border-accent"
                 />
                 <div
                   className="flex gap-1 overflow-x-auto pb-0.5"
@@ -1182,7 +1182,7 @@ export const Timeline: React.FC = () => {
                                   finishTrackRename(false);
                                 }
                               }}
-                              className="h-7 min-w-0 flex-1 rounded-md border border-accent bg-bg-1 px-2 text-[11px] font-medium text-fg outline-none"
+                              className="h-7 min-w-0 flex-1 rounded-md border border-accent bg-bg-1 px-2 text-[11px] font-medium text-fg outline-hidden"
                             />
                           ) : (
                             <span

@@ -186,7 +186,7 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
                 value={voiceSearch}
                 onChange={setVoiceSearch}
                 placeholder="按名称、口音、性别搜索…"
-                className="flex-1 bg-transparent text-[10px] text-fg placeholder:text-fg-3 focus:outline-none"
+                className="flex-1 bg-transparent text-[10px] text-fg placeholder:text-fg-3 focus:outline-hidden"
                 hasAutoFocus
               />
               {isLoadingVoices && <Loader2 size={12} className="animate-spin text-fg-3" />}

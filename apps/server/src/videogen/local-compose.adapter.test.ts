@@ -64,7 +64,7 @@ describe("local compose adapter", () => {
       const evaluator = new VideoEvalService(settings, new E2eOpencodeClient({ baseUrl: "http://localhost:9", apiKey: "", model: "" }));
       const service = new VideogenService(sqlite, registry, storage, settings, render, tts, evaluator);
       const plan: VideogenPlan = {
-        options: { title: "e2e", aspectRatio: "1:1", fps: 24, resolution: 720, ttsVoiceId: "mock" },
+        options: { title: "e2e", aspectRatio: "1:1", fps: 24, resolution: 720, ttsVoiceId: "default" },
         scenes: [0, 1].map((index) => ({ index, narration: `场景${index}`, durationSec: 2, visualPrompt: "card" })),
         estimatedDurationSec: 4,
       };

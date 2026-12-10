@@ -30,5 +30,3 @@ self.onmessage = (event: MessageEvent<DriftRequest>) => {
     });
   }
 };
-
-export {};

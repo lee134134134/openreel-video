@@ -63,6 +63,9 @@ export interface AdaptArticleInput {
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;
   language?: string;
+  /** Ordered key images (upload URLs). One per scene = verbatim keyframes. */
+  keyImages?: string[];
+  keyImageMode?: "auto" | "keyframe" | "reference";
 }
 
 /** Article → screenplay + shot list + locked prompts (server LLM, local fallback). */
@@ -229,6 +232,11 @@ export function uploadSourceFile(file: File): Promise<UploadDTO> {
   const body = new FormData();
   body.append("file", file);
   return apiRequest<UploadDTO>("/uploads", { method: "POST", body });
+}
+
+/** Describe an uploaded image with the server's vision free model. */
+export function describeImage(url: string): Promise<{ description: string; model?: string }> {
+  return apiRequest<{ description: string; model?: string }>("/llm/vision", jsonPost({ url }));
 }
 
 function jsonPost(body: unknown): RequestInit {

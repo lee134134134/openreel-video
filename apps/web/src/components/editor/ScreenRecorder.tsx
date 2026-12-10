@@ -150,7 +150,7 @@ export const ScreenRecorder: React.FC<ScreenRecorderProps> = ({
             <Card variant="muted" padding={4} className="flex items-start gap-3 border border-error/30 bg-error/10">
               <AlertCircle
                 size={20}
-                className="text-error flex-shrink-0 mt-0.5"
+                className="text-error shrink-0 mt-0.5"
                 aria-hidden
               />
               <div>
@@ -168,7 +168,7 @@ export const ScreenRecorder: React.FC<ScreenRecorderProps> = ({
             <Card variant="muted" padding={4} className="flex items-start gap-3 border border-error/30 bg-error/10">
               <AlertCircle
                 size={20}
-                className="text-error flex-shrink-0 mt-0.5"
+                className="text-error shrink-0 mt-0.5"
                 aria-hidden
               />
               <div>

@@ -142,7 +142,7 @@ const ToastItem = React.forwardRef<HTMLDivElement, ToastItemProps>(
             damping: 25,
             delay: 0.1,
           }}
-          className={`flex-shrink-0 mt-0.5 ${config.icon}`}
+          className={`shrink-0 mt-0.5 ${config.icon}`}
         >
           {ICONS[notification.type]}
         </motion.div>
@@ -177,7 +177,7 @@ const ToastItem = React.forwardRef<HTMLDivElement, ToastItemProps>(
             whileTap={{ scale: 0.9 }}
             onClick={() => onRemove(notification.id)}
             className={`
-              flex-shrink-0 p-1.5 rounded-lg
+              shrink-0 p-1.5 rounded-lg
               transition-colors duration-150
               ${
                 isDark

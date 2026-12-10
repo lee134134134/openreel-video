@@ -26,6 +26,10 @@ export async function uploadForSharing(
   filename: string,
   onProgress?: UploadProgressCallback,
 ): Promise<ShareResult> {
+  if (!OPENREEL_CLOUD_URL) {
+    return Promise.reject(new Error("未配置分享云服务（VITE_OPENREEL_CLOUD_URL）"));
+  }
+
   const formData = new FormData();
   formData.append("file", blob, filename);
 
@@ -75,6 +79,7 @@ export async function uploadForSharing(
 }
 
 export async function getShareInfo(shareId: string): Promise<ShareInfo | null> {
+  if (!OPENREEL_CLOUD_URL) return null;
   try {
     const response = await fetch(`${OPENREEL_CLOUD_URL}/shares/${shareId}`);
 
@@ -100,6 +105,7 @@ export async function getShareInfo(shareId: string): Promise<ShareInfo | null> {
 }
 
 export function getShareDownloadUrl(shareId: string): string {
+  if (!OPENREEL_CLOUD_URL) return "";
   return `${OPENREEL_CLOUD_URL}/shares/${shareId}/download`;
 }
 
@@ -130,6 +136,7 @@ export function isShareExpired(expiresAt: number): boolean {
 }
 
 export async function checkShareHealth(): Promise<boolean> {
+  if (!OPENREEL_CLOUD_URL) return false;
   try {
     const response = await fetch(`${OPENREEL_CLOUD_URL}/health`);
     return response.ok;

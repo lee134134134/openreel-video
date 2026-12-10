@@ -361,7 +361,7 @@ const KeyframeItem: React.FC<{
     >
       <DiamondIcon
         size={12}
-        className="text-primary fill-primary flex-shrink-0"
+        className="text-primary fill-primary shrink-0"
         aria-hidden
       />
       <div className="flex-1 min-w-0">

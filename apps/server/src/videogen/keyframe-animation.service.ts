@@ -7,6 +7,7 @@ import { ComfyUiService } from "./comfyui/service";
 import { generateVideoClip, readVideoGenConfig } from "./video-generation.client";
 import { isLocalOnly } from "./local-mode";
 import { ParallaxMotionService } from "./parallax-motion.service";
+import { isBlackMedia } from "./media-quality";
 
 export interface AnimateKeyframesInput {
   /** One or more keyframe images in order (first is required). */
@@ -70,6 +71,9 @@ export class KeyframeAnimationService {
     }
 
     const first = keyframes[0];
+    if (await isBlackMedia(this.settings.settings.ffmpegPath, first)) {
+      throw new Error(`关键帧图片接近全黑，无法生成有效视频: ${first}`);
+    }
     const last = keyframes.length > 1 ? keyframes[keyframes.length - 1] : undefined;
     const fps = clampInt(input.fps, 24, 8, 60);
     const durationSec = Math.max(0.5, Number(input.durationSec) || Math.max(2, keyframes.length - 1));
@@ -96,6 +100,9 @@ export class KeyframeAnimationService {
           seed: input.seed,
           output,
         });
+        if (await isBlackMedia(this.settings.settings.ffmpegPath, result.path)) {
+          throw new Error("ComfyUI 视频输出为黑屏");
+        }
         return { output: result.path, engine: result.engine, framesUsed: keyframes.length, fps, durationSec, warnings };
       } catch (error) {
         const msg = String((error as Error)?.message ?? error).slice(0, 400);

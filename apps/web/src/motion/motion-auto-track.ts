@@ -1,4 +1,7 @@
-import { trackOpticalFlowStep, type OpticalFlowPoint } from "@openreel/core";
+import {
+  MotionOpticalFlowWorkerClient,
+  type OpticalFlowPoint,
+} from "@openreel/core";
 
 export interface AutoTrackFrame {
   readonly time: number;
@@ -28,6 +31,7 @@ export async function autoTrackVideoFeature(
   video.playsInline = true;
   video.preload = "auto";
   video.src = objectUrl;
+  const tracker = new MotionOpticalFlowWorkerClient();
 
   try {
     const ready = await waitForVideoReady(video);
@@ -71,10 +75,15 @@ export async function autoTrackVideoFeature(
       ctx.drawImage(video, 0, 0, analysisWidth, analysisHeight);
       const image = ctx.getImageData(0, 0, analysisWidth, analysisHeight);
       if (previousImage) {
-        const sample = trackOpticalFlowStep(previousImage, image, analysisPosition, {
-          blockRadius: 7,
-          searchRadius: 18,
-        });
+        const sample = await tracker.trackStep(
+          previousImage,
+          image,
+          analysisPosition,
+          {
+            blockRadius: 7,
+            searchRadius: 18,
+          },
+        );
         analysisPosition = { x: sample.x, y: sample.y };
         results.push({
           time,
@@ -95,6 +104,7 @@ export async function autoTrackVideoFeature(
     }
     return results;
   } finally {
+    tracker.dispose();
     video.removeAttribute("src");
     video.load();
     URL.revokeObjectURL(objectUrl);

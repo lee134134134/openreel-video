@@ -14,6 +14,8 @@ describe("ComfyUI workflow templates", () => {
       "t2i-ref-ipadapter.json",
       "i2v-wan.json",
       "flf2v-wan.json",
+      "i2v-ltx.json",
+      "flf2v-ltx.json",
     ]) {
       const file = path.join(dir, name);
       expect(fs.existsSync(file), `missing ${name}`).toBe(true);
@@ -24,6 +26,18 @@ describe("ComfyUI workflow templates", () => {
       expect(classTypes.length).toBeGreaterThan(5);
       expect(classTypes.some((type) => type === "SaveImage" || type === "SaveWEBM")).toBe(true);
       expect(JSON.stringify(workflow)).toContain("__PROMPT__");
+    }
+  });
+
+  it("wires SaveWEBM with its real `images` input, not a stale `blocks` key", () => {
+    for (const name of ["i2v-wan.json", "flf2v-wan.json", "i2v-ltx.json", "flf2v-ltx.json"]) {
+      const workflow = loadWorkflow(path.join(dir, name));
+      for (const node of Object.values(workflow)) {
+        const item = node as { class_type?: string; inputs?: Record<string, unknown> };
+        if (item.class_type !== "SaveWEBM") continue;
+        expect(item.inputs, `${name} SaveWEBM inputs`).toHaveProperty("images");
+        expect(item.inputs, `${name} SaveWEBM inputs`).not.toHaveProperty("blocks");
+      }
     }
   });
 

@@ -15,6 +15,7 @@ export interface ComfyUiConfig {
   workflowDir: string;
   t2iWorkflow: string;
   refWorkflow?: string;
+  img2imgWorkflow?: string;
   i2vWorkflow?: string;
   flf2vWorkflow?: string;
   timeoutMs: number;
@@ -72,6 +73,8 @@ export function readComfyUiConfig(
     workflowDir,
     t2iWorkflow: workflowPath(workflowDir, env.COMFYUI_T2I_WORKFLOW, "t2i-sdxl.json"),
     refWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_REF_WORKFLOW, "t2i-ref-ipadapter.json"),
+    // Core-node image-to-image reference path: works without the IPAdapter plugin.
+    img2imgWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_IMG2IMG_WORKFLOW, "t2i-img2img.json"),
     i2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_I2V_WORKFLOW, "i2v-wan.json"),
     flf2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_FLF2V_WORKFLOW, "flf2v-wan.json"),
     timeoutMs: clamp(Number(env.COMFYUI_TIMEOUT_MS) || 1_200_000, 10_000, 7_200_000),

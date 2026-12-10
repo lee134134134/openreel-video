@@ -1,5 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import path from "path";
 import { stripFfmpegPlugin } from "./vite-plugins/strip-ffmpeg";
 import { pruneFontsPlugin } from "./vite-plugins/prune-fonts";
@@ -30,17 +31,23 @@ function desktopHtmlPlugin() {
 
 export default defineConfig({
   base: isDesktop ? "./" : "/",
-  plugins: [react(), desktopHtmlPlugin(), stripFfmpegPlugin(isDesktop), pruneFontsPlugin(isDesktop)],
+  plugins: [
+    react(),
+    tailwindcss(),
+    desktopHtmlPlugin(),
+    stripFfmpegPlugin(isDesktop),
+    pruneFontsPlugin(isDesktop),
+  ],
   assetsInclude: ["**/*.wasm"],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {
-      react: path.resolve(__dirname, "./node_modules/react"),
-      "react-dom": path.resolve(__dirname, "./node_modules/react-dom"),
-      "@": path.resolve(__dirname, "./src"),
-      "@openreel/core": path.resolve(__dirname, "../../packages/core/src"),
-      "@openreel/agent": path.resolve(__dirname, "../../packages/agent/src"),
-      "@openreel/ui": path.resolve(__dirname, "../../packages/ui/src"),
+      react: path.resolve(import.meta.dirname, "./node_modules/react"),
+      "react-dom": path.resolve(import.meta.dirname, "./node_modules/react-dom"),
+      "@": path.resolve(import.meta.dirname, "./src"),
+      "@openreel/core": path.resolve(import.meta.dirname, "../../packages/core/src"),
+      "@openreel/agent": path.resolve(import.meta.dirname, "../../packages/agent/src"),
+      "@openreel/ui": path.resolve(import.meta.dirname, "../../packages/ui/src"),
     },
   },
   worker: { format: "es" },
@@ -49,13 +56,15 @@ export default defineConfig({
   },
   build: {
     target: "esnext",
-    rollupOptions: {
+    rolldownOptions: {
       output: {
-        manualChunks: (id) => {
-          if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) return "react";
-          if (id.includes("node_modules/zustand")) return "zustand";
-          if (id.includes("node_modules/three")) return "three";
-          if (id.includes("node_modules/@radix-ui")) return "radix";
+        codeSplitting: {
+          groups: [
+            { name: "react", test: /node_modules[\\/](react|react-dom)[\\/]/ },
+            { name: "zustand", test: /node_modules[\\/]zustand[\\/]/ },
+            { name: "three", test: /node_modules[\\/]three[\\/]/ },
+            { name: "radix", test: /node_modules[\\/]@radix-ui[\\/]/ },
+          ],
         },
       },
     },

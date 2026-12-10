@@ -115,7 +115,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
 
         {template.previewVideoUrl && isHovered && (
           <div className="absolute inset-0 flex items-center justify-center">
-            <div className="w-11 h-11 rounded-full bg-background/80 backdrop-blur-sm flex items-center justify-center border border-border">
+            <div className="w-11 h-11 rounded-full bg-background/80 backdrop-blur-xs flex items-center justify-center border border-border">
               <Play
                 size={18}
                 className="text-text-primary ml-0.5"

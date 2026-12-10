@@ -10,6 +10,7 @@ import { fallbackPlan, validatePlan, type ProposePlanInput } from "./proposal.se
 import { extractPlanJson } from "./plan-json";
 import { PromptDirectorService } from "./prompt-director.service";
 import { CINEMATIC_LAW } from "./prompting";
+import { applyKeyImages } from "./key-images";
 
 const MAX_ARTICLE_CHARS = 12_000;
 const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
@@ -102,7 +103,11 @@ export class ScriptService {
         scenes: plan.scenes,
       };
       const directed = await this.director.direct(plan);
-      return { script: { ...script, characters: directed.characters ?? [] }, plan: directed };
+      const withImages = applyKeyImages(directed, input.keyImages, input.keyImageMode);
+      return {
+        script: { ...script, characters: withImages.characters ?? [], scenes: withImages.scenes },
+        plan: withImages,
+      };
     } catch (error) {
       this.logger.warn(
         `文章改编失败，使用离线分镜兜底: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
@@ -131,7 +136,8 @@ export class ScriptService {
       characters: plan.characters ?? [],
       scenes: plan.scenes,
     };
-    return { script, plan: this.withScriptTitle(plan, script.title) };
+    const finalPlan = applyKeyImages(this.withScriptTitle(plan, script.title), input.keyImages, input.keyImageMode);
+    return { script: { ...script, scenes: finalPlan.scenes }, plan: finalPlan };
   }
 
   private withScriptTitle(plan: VideogenPlan, title: string): VideogenPlan {

@@ -78,7 +78,7 @@ export function ModelPicker({ onSelect }: Props) {
               </div>
               <Text type="supporting" color="secondary" className="mt-0.5 text-xs text-text-muted leading-relaxed">{m.description}</Text>
             </div>
-            <ChevronRight className="mt-0.5 h-4 w-4 flex-shrink-0 text-text-muted" />
+            <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-text-muted" />
           </Button>
         ))}
       </div>

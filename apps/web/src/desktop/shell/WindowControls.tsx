@@ -14,7 +14,7 @@ export function WindowControls({ platform }: { platform: string }): JSX.Element 
         icon={<Icon name="minus" size={14} />}
         variant="ghost"
         size="lg"
-        className="grid h-10 w-11 place-items-center text-fg-2 hover:bg-hover"
+        className="grid h-12 w-12 place-items-center rounded-none text-fg-2 transition-colors hover:bg-hover hover:text-fg"
         onClick={() => void api.minimize()}
       />
       <IconButton
@@ -22,7 +22,7 @@ export function WindowControls({ platform }: { platform: string }): JSX.Element 
         icon={<Icon name="square.on.square" size={13} />}
         variant="ghost"
         size="lg"
-        className="grid h-10 w-11 place-items-center text-fg-2 hover:bg-hover"
+        className="grid h-12 w-12 place-items-center rounded-none text-fg-2 transition-colors hover:bg-hover hover:text-fg"
         onClick={() => void api.toggleMaximize()}
       />
       <IconButton
@@ -30,7 +30,7 @@ export function WindowControls({ platform }: { platform: string }): JSX.Element 
         icon={<Icon name="xmark" size={14} />}
         variant="ghost"
         size="lg"
-        className="grid h-10 w-11 place-items-center text-fg-2 hover:bg-red-600 hover:text-white"
+        className="grid h-12 w-12 place-items-center rounded-none text-fg-2 transition-colors hover:bg-[#ff3b30] hover:text-white"
         onClick={() => void api.close()}
       />
     </div>

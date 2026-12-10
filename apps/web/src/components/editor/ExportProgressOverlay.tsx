@@ -14,7 +14,7 @@ export function ExportProgressOverlay({ progress, phase, width, height }: Props)
   const compact = minimal || height < 180 || width < 320;
   const stage = phase ? phase.replace(/\.{3}$/, "").replace(/^./, (letter) => letter.toUpperCase()) : "Preparing";
   return (
-    <div data-export-overlay className={`absolute inset-0 z-50 flex min-h-0 min-w-0 items-center justify-center bg-bg-1/85 backdrop-blur-sm ${minimal ? "p-1" : "p-3"}`}>
+    <div data-export-overlay className={`absolute inset-0 z-50 flex min-h-0 min-w-0 items-center justify-center bg-bg-1/85 backdrop-blur-xs ${minimal ? "p-1" : "p-3"}`}>
       <div data-export-card className={`relative max-h-full w-full min-w-0 max-w-[360px] overflow-y-auto rounded-xl border border-border bg-bg-1 text-fg shadow-xl ${minimal ? "px-2 py-1" : compact ? "p-3" : "p-4"}`}>
         <div role="status" aria-live="polite" className={`flex min-w-0 items-center ${minimal ? "gap-2" : "gap-3"}`}>
           {!minimal && <span className={`flex shrink-0 items-center justify-center rounded-full bg-accent-soft text-accent ${compact ? "h-7 w-7" : "h-9 w-9"}`}><Loader2 size={compact ? 16 : 19} className="animate-spin" aria-hidden /></span>}

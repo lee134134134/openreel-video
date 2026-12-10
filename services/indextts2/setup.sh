@@ -13,10 +13,13 @@ if [ ! -d .venv ]; then
 fi
 source .venv/bin/activate
 pip install --upgrade pip >/dev/null
-pip install fastapi "uvicorn[standard]" pydantic >/dev/null
+# Host-side helper only: HTTP service for the macOS say fallback + model
+# management. The real indexTTS2 model runs in Docker (see README).
+pip install fastapi "uvicorn[standard]" pydantic huggingface-hub python-dotenv >/dev/null
 
 # Mark ready for OpenReel adapter discovery.
 touch .ready
 
-echo "indexTTS2 service ready."
-echo "Start: .venv/bin/python serve.py --host 127.0.0.1 --port 8787"
+echo "indexTTS2 helper environment ready."
+echo "Real model: docker compose up -d --build  (see README)"
+echo "Fallback:   .venv/bin/python serve.py --host 127.0.0.1 --port 8787"

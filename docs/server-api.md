@@ -78,10 +78,20 @@ image/video/BGM/TTS path.
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /api/tts/adapters | Registered adapters `[{id,label}]` |
-| POST | /api/tts/synthesize | {text, voiceId?, adapterId?, speed?, emotion?, styleDegree?} → {audioPath, url, durationSec, voiceId} |
+| GET | /api/tts/voices | Voices grouped by adapter |
+| POST | /api/tts/synthesize | {text, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?} → {audioPath, url, durationSec, voiceId} |
+| POST | /api/tts/speak | {text? or markdown?, voiceId?, speed?, bgmMood?, bgmVolume?, format?} → {audioPath, url, durationSec, voiceId, text, chars} |
+| POST | /api/tts/script | {markdown, minChars?, style?, concurrency?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?} |
+| POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?} → {id, chars}; long synthesis runs in the background |
+| GET | /api/tts/jobs/:id | {id, status, chars, elapsedSec, durationSec, url, error} |
 
 `emotion` is a style hint (e.g. neutral / calm / gentle / serious / friendly) or a free-form Chinese instruction (≤40 chars) for indexTTS2.
+`promptWav` optionally supplies a reference sample for zero-shot voice cloning.
 Adapters: `indextts2` (default, local) and `mock` (safety fallback). Passing `adapterId` selects one explicitly; otherwise the default is `indextts2` with mock fallback.
+
+`/tts/script` rewrites a Markdown document into a spoken script with the server-side LLM pool. Sections are rewritten in parallel, then expanded until `minChars` (default 25000) is reached.
+
+Long scripts are split into sentence-aligned chunks before synthesis; chunks are content-cached and concatenated (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_CONCURRENCY`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
 
 ## Render queue (FFmpeg)
 

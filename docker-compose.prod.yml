@@ -1,0 +1,18 @@
+# Production override: run images published by .github/workflows/docker.yml
+# instead of building from source.
+#
+#   export OPENREEL_IMAGE_PREFIX=ghcr.io/<owner>
+#   export OPENREEL_IMAGE_TAG=latest
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build
+#
+# OPENREEL_IMAGE_PREFIX has no default on purpose: it must point at the registry
+# namespace that owns the openreel-{web,server,indextts2} images.
+services:
+  web:
+    image: ${OPENREEL_IMAGE_PREFIX:?set OPENREEL_IMAGE_PREFIX (e.g. ghcr.io/your-org)}/openreel-web:${OPENREEL_IMAGE_TAG:-latest}
+
+  server:
+    image: ${OPENREEL_IMAGE_PREFIX}/openreel-server:${OPENREEL_IMAGE_TAG:-latest}
+
+  indextts2:
+    image: ${OPENREEL_IMAGE_PREFIX}/openreel-indextts2:${OPENREEL_IMAGE_TAG:-latest}

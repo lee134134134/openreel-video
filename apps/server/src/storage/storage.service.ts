@@ -47,6 +47,18 @@ export class StorageService {
     return row;
   }
 
+  /** Delete a registry row together with its physical file. */
+  remove(id: string): UploadRow {
+    const row = this.get(id);
+    try {
+      fs.rmSync(row.path, { force: true });
+    } catch {
+      // The DB row must go even when the file was already removed.
+    }
+    this.sqlite.get().prepare("DELETE FROM uploads WHERE id = ?").run(id);
+    return row;
+  }
+
   get(id: string): UploadRow {
     const row = this.sqlite.get().prepare("SELECT * FROM uploads WHERE id = ?").get(id) as
       | Record<string, unknown>

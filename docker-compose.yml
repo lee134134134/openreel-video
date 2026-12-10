@@ -1,0 +1,105 @@
+name: openreel
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        VITE_OPENREEL_SERVER_URL: ${VITE_OPENREEL_SERVER_URL:-/api}
+    ports:
+      - "${WEB_PORT:-5174}:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      dockerfile: apps/server/Dockerfile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      PORT: 4000
+      OPENREEL_DATA_DIR: /data
+      OPENREEL_CORS: ${OPENREEL_CORS:-http://localhost:5174,http://127.0.0.1:5174}
+      OPENREEL_SECRET: ${OPENREEL_SECRET:-change-me}
+      OPENREEL_DISABLE_PUBLISH: ${OPENREEL_DISABLE_PUBLISH:-0}
+      # LLM (opencode-go free pool)
+      OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-https://opencode.ai/inference/go/openai/v1}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:-}
+      OPENCODE_FALLBACK_BASE_URL: ${OPENCODE_FALLBACK_BASE_URL:-}
+      OPENCODE_FALLBACK_API_KEY: ${OPENCODE_FALLBACK_API_KEY:-}
+      OPENCODE_FALLBACK_MODEL: ${OPENCODE_FALLBACK_MODEL:-}
+      # Local generation
+      LOCAL_ONLY: ${LOCAL_ONLY:-0}
+      VIDEOGEN_PROVIDER: ${VIDEOGEN_PROVIDER:-comfyui}
+      VIDEOGEN_RESOLUTION: ${VIDEOGEN_RESOLUTION:-720}
+      # 默认指向本机已安装 ComfyUI（Intel Mac 推荐）；使用 compose comfyui 容器时请设为 http://comfyui:8188
+      COMFYUI_BASE_URL: ${COMFYUI_BASE_URL:-http://host.docker.internal:8188}
+      COMFYUI_ENABLED: ${COMFYUI_ENABLED:-1}
+      COMFYUI_IMAGE_MAX_EDGE: ${COMFYUI_IMAGE_MAX_EDGE:-512}
+      COMFYUI_VIDEO_MAX_EDGE: ${COMFYUI_VIDEO_MAX_EDGE:-512}
+      COMFYUI_VIDEO_MAX_SEC: ${COMFYUI_VIDEO_MAX_SEC:-4}
+      COMFYUI_STEPS: ${COMFYUI_STEPS:-12}
+      COMFYUI_TIMEOUT_MS: ${COMFYUI_TIMEOUT_MS:-900000}
+      # TTS
+      INDEXTTS2_URL: ${INDEXTTS2_URL:-http://indextts2:8787}
+      INDEXTTS2_TIMEOUT_MS: ${INDEXTTS2_TIMEOUT_MS:-7200000}
+      FFMPEG_PATH: ffmpeg
+      FFPROBE_PATH: ffprobe
+    volumes:
+      - openreel_data:/data
+    ports:
+      - "${SERVER_PORT:-4000}:4000"
+    depends_on:
+      indextts2:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    restart: unless-stopped
+
+  indextts2:
+    build:
+      context: ./services/indextts2
+      dockerfile: Dockerfile
+    image: openreel-indextts2:local
+    environment:
+      INDEXTTS2_ENGINE: ${INDEXTTS2_ENGINE:-index}
+      INDEXTTS2_DEVICE: ${INDEXTTS2_DEVICE:-cpu}
+      INDEXTTS2_MODEL_DIR: /models
+      INDEXTTS2_CFG_PATH: /models/config.yaml
+      INDEXTTS2_LANG: ${INDEXTTS2_LANG:-ZH}
+      INDEXTTS2_DEAI: ${INDEXTTS2_DEAI:-1}
+      INDEXTTS2_REF_AUDIO: /samples/reference.wav
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}
+    volumes:
+      - ./services/indextts2/checkpoints:/models:ro
+      - ./services/indextts2/samples:/samples:ro
+    ports:
+      - "${INDEXTTS2_PORT:-8787}:8787"
+    restart: unless-stopped
+
+  # Optional local ComfyUI (CPU). Enable with: --profile comfy
+  # Mount your local models to avoid re-downloading; on Intel Mac CPU it is slow but works.
+  comfyui:
+    profiles: ["comfy"]
+    image: ${COMFYUI_IMAGE:-yanwk/comfyui-boot:cpu}
+    environment:
+      CLI_ARGS: "--listen 0.0.0.0 --port 8188 --cpu"
+    volumes:
+      - ${COMFYUI_MODELS_DIR:-./.comfyui-models}:/root/ComfyUI/models
+      - ./apps/server/comfy-workflows:/root/ComfyUI/user/default/workflows:ro
+    ports:
+      - "${COMFYUI_PORT:-8188}:8188"
+    restart: unless-stopped
+
+volumes:
+  openreel_data:

@@ -22,7 +22,7 @@ export function PreviewTimecode({ position, duration, frameRate, disabled = fals
     <input aria-label="播放头时间码" aria-describedby={id} title={`跳转到指定帧 · ${frameRate} fps · HH:MM:SS:FF（非丢帧）。也可直接输入秒数。`}
       disabled={disabled} value={editing ? draft : formatFrameTimecode(position, frameRate)}
       aria-invalid={error} spellCheck={false}
-      className="w-[104px] rounded border border-transparent bg-transparent px-1 py-2 text-fg-2 outline-none hover:border-border focus:border-accent disabled:opacity-50"
+      className="w-[104px] rounded border border-transparent bg-transparent px-1 py-2 text-fg-2 outline-hidden hover:border-border focus:border-accent disabled:opacity-50"
       onFocus={() => { cancel.current = false; setError(false); setDraft(formatFrameTimecode(position, frameRate)); setEditing(true); useTimelineStore.getState().pause(); }}
       onChange={(event) => { setDraft(event.currentTarget.value); setError(false); }}
       onBlur={() => {

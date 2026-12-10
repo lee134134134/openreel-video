@@ -614,7 +614,7 @@ function VisualEffectPreview({
       type="button"
       aria-label={`预览并添加${def.label}`}
       onClick={() => onSelect(def)}
-      className="group min-w-0 rounded-[9px] border border-border bg-bg-2 p-1.5 text-left transition-colors hover:border-accent/60 hover:bg-bg-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      className="group min-w-0 rounded-[9px] border border-border bg-bg-2 p-1.5 text-left transition-colors hover:border-accent/60 hover:bg-bg-3 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-accent"
     >
       <span className="relative block h-[66px] overflow-hidden rounded-[7px] bg-[linear-gradient(135deg,#22d3ee,#8b5cf6_52%,#fb7185)]">
         <span className="absolute inset-0 grid place-items-center text-lg font-black tracking-tight text-white/95">
@@ -706,7 +706,7 @@ const EffectTypeSelector: React.FC<{
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="搜索视觉效果"
                   aria-label="Search visual effects"
-                  className="h-8 w-full rounded-[7px] border border-border bg-bg-2 pl-8 pr-2.5 text-xs text-fg outline-none placeholder:text-fg-4 focus:border-accent"
+                  className="h-8 w-full rounded-[7px] border border-border bg-bg-2 pl-8 pr-2.5 text-xs text-fg outline-hidden placeholder:text-fg-4 focus:border-accent"
                 />
               </label>
               <div className="max-h-[390px] space-y-3 overflow-y-auto pr-1">

@@ -247,7 +247,7 @@ export class OpencodeClient {
   ): Promise<LlmChatResult> {
     const body = this.requestBody(account, req, false, model);
     for (let attempt = 0; ; attempt++) {
-      const response = await this.post(account, "/chat/completions", body);
+      const response = await this.post(account, "/chat/completions", body, req.timeoutMs);
       if (!response.ok) {
         const error = await responseError(response);
         const retryable = response.status === 429 || response.status >= 500;
@@ -287,7 +287,7 @@ export class OpencodeClient {
       const route = this.routes[index];
       const account = this.accounts[route.accountIndex];
       const body = this.requestBody(account, req, true, route.model);
-      const response = await this.post(account, "/chat/completions", body);
+      const response = await this.post(account, "/chat/completions", body, req.timeoutMs);
       if (!response.ok) {
         const error = await responseError(response);
         const next = this.advanceRoute(index, error);
@@ -521,7 +521,7 @@ export class OpencodeClient {
     // The protocol uses camelCase; OpenAI-compatible gateways (NVIDIA NIM in
     // particular) reject unknown fields instead of ignoring them. Reasoning
     // effort is only sent to the OpenCode gateway that advertises it.
-    const { maxTokens, messages, reasoningEffort, ...rest } = req;
+    const { maxTokens, messages, reasoningEffort, timeoutMs: _timeoutMs, ...rest } = req;
     const opencode = /opencode\.ai/i.test(account.baseUrl);
     return {
       ...rest,
@@ -533,9 +533,17 @@ export class OpencodeClient {
     };
   }
 
-  private async post(account: OpencodeAccountConfig, pathname: string, body: unknown): Promise<Response> {
+  private async post(
+    account: OpencodeAccountConfig,
+    pathname: string,
+    body: unknown,
+    timeoutOverrideMs?: number,
+  ): Promise<Response> {
     const abort = new AbortController();
-    const timeout = setTimeout(() => abort.abort(), timeoutMs());
+    const timeout = setTimeout(
+      () => abort.abort(),
+      timeoutOverrideMs && timeoutOverrideMs > 0 ? timeoutOverrideMs : timeoutMs(),
+    );
     try {
       return await fetch(`${account.baseUrl}${pathname}`, {
         method: "POST",

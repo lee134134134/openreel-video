@@ -1,5 +1,6 @@
-import { useCallback, useEffect, type JSX } from "react";
-import { Plus, Settings, Sparkles, X } from "@/icons/lucide-compat";
+import { useCallback, useEffect, useState, type JSX } from "react";
+import { Plus, Settings, Sparkles, X, AudioLines, Radio } from "@/icons/lucide-compat";
+
 import {
   ToolcraftIconButton as IconButton,
   ToolcraftPopover,
@@ -13,10 +14,15 @@ import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { ServerUnreachableBanner } from "./ServerUnreachableBanner";
 import { ServerChatThread } from "./ServerChatThread";
 import { ServerChatComposer } from "./ServerChatComposer";
+import { TextToSpeechPanel } from "../inspector/TextToSpeechPanel";
+import { OralStudioPanel } from "./OralStudioPanel";
 import { createAgentSession } from "../../../services/server-ai/agents";
 import { toast } from "../../../stores/notification-store";
 
+type StudioTab = "chat" | "tts" | "oral";
+
 export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Element {
+  const [tab, setTab] = useState<StudioTab>("chat");
   const health = useServerChatStore((state) => state.health);
   const checking = useServerChatStore((state) => state.checkingHealth);
   const checkHealth = useServerChatStore((state) => state.checkHealth);
@@ -86,9 +92,33 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
           {onClose && <IconButton label="关闭" icon={<X size={14} aria-hidden />} size="sm" variant="ghost" onClick={onClose} />}
         </div>
       </header>
+      <div className="shrink-0 border-b border-border/70 px-2.5 py-1.5">
+        <div className="flex min-w-0 items-center gap-1 rounded-[10px] bg-bg-2/60 p-0.5">
+          {([
+            { id: "chat", label: "视频创作", icon: <Sparkles size={12} aria-hidden /> },
+            { id: "tts", label: "文字转语音", icon: <AudioLines size={12} aria-hidden /> },
+            { id: "oral", label: "口播", icon: <Radio size={12} aria-hidden /> },
+          ] as const).map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setTab(item.id)}
+              aria-pressed={tab === item.id}
+              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[11px] font-medium tracking-[-0.01em] transition-all duration-150 ${
+                tab === item.id
+                  ? "bg-bg-elev text-fg shadow-[0_1px_2px_rgba(0,0,0,0.10),inset_0_0_0_1px_rgba(0,0,0,0.04)]"
+                  : "text-fg-3 hover:text-fg-2"
+              }`}
+            >
+              {item.icon}<span className="truncate">{item.label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
       <ServerUnreachableBanner />
-      <ServerChatThread />
-      <ServerChatComposer />
+      {tab === "chat" && (<><ServerChatThread /><ServerChatComposer /></>)}
+      {tab === "tts" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
+      {tab === "oral" && <div className="min-h-0 flex-1 overflow-hidden"><OralStudioPanel /></div>}
     </div>
   );
 }

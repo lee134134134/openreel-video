@@ -20,6 +20,7 @@ export class TemplateCloudService {
   }
 
   async listTemplates(): Promise<CloudTemplate[]> {
+    if (!this.apiUrl) return [];
     try {
       const response = await fetch(`${this.apiUrl}/templates`);
       if (!response.ok) {
@@ -34,6 +35,7 @@ export class TemplateCloudService {
   }
 
   async getTemplate(id: string): Promise<Template | null> {
+    if (!this.apiUrl) return null;
     try {
       const response = await fetch(`${this.apiUrl}/templates/${id}`);
       if (!response.ok) {
@@ -50,6 +52,9 @@ export class TemplateCloudService {
   async uploadTemplate(
     template: Template,
   ): Promise<{ success: boolean; error?: string }> {
+    if (!this.apiUrl) {
+      return { success: false, error: "未配置模板云服务（VITE_OPENREEL_CLOUD_URL）" };
+    }
     try {
       const response = await fetch(`${this.apiUrl}/templates`, {
         method: "POST",
@@ -78,6 +83,9 @@ export class TemplateCloudService {
   async deleteTemplate(
     id: string,
   ): Promise<{ success: boolean; error?: string }> {
+    if (!this.apiUrl) {
+      return { success: false, error: "未配置模板云服务（VITE_OPENREEL_CLOUD_URL）" };
+    }
     try {
       const response = await fetch(`${this.apiUrl}/templates/${id}`, {
         method: "DELETE",
@@ -100,6 +108,7 @@ export class TemplateCloudService {
   }
 
   async checkHealth(): Promise<boolean> {
+    if (!this.apiUrl) return false;
     try {
       const response = await fetch(`${this.apiUrl}/health`);
       return response.ok;
@@ -109,6 +118,7 @@ export class TemplateCloudService {
   }
 
   async listScriptableTemplates(): Promise<ScriptableTemplate[]> {
+    if (!this.apiUrl) return [];
     try {
       const response = await fetch(`${this.apiUrl}/templates/scriptable`);
       if (!response.ok) {
@@ -123,6 +133,7 @@ export class TemplateCloudService {
   }
 
   async getScriptableTemplate(id: string): Promise<ScriptableTemplate | null> {
+    if (!this.apiUrl) return null;
     try {
       const response = await fetch(`${this.apiUrl}/templates/scriptable/${id}`);
       if (!response.ok) {

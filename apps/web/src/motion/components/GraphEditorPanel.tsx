@@ -1014,7 +1014,7 @@ export function GraphEditorPanel({
                         }))
                       }
                       placeholder="value + wiggle(2, 20)"
-                      className="w-full resize-y rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 font-mono text-[12px] leading-relaxed text-fg-2 outline-none focus:border-border-strong"
+                      className="w-full resize-y rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 font-mono text-[12px] leading-relaxed text-fg-2 outline-hidden focus:border-border-strong"
                     />
                   </Field>
 
@@ -1046,7 +1046,7 @@ export function GraphEditorPanel({
                           setReferenceLayerId(event.target.value);
                           setReferenceProperty("");
                         }}
-                        className="w-full cursor-pointer appearance-none truncate rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[12px] font-medium text-fg-2 outline-none"
+                        className="w-full cursor-pointer appearance-none truncate rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[12px] font-medium text-fg-2 outline-hidden"
                       >
                         {composition.layers.map((layer) => (
                           <option key={layer.id} value={layer.id}>
@@ -1062,7 +1062,7 @@ export function GraphEditorPanel({
                         onChange={(event) =>
                           setReferenceProperty(event.target.value)
                         }
-                        className="w-full cursor-pointer appearance-none truncate rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[12px] font-medium text-fg-2 outline-none"
+                        className="w-full cursor-pointer appearance-none truncate rounded-[7px] border border-border bg-bg-1 px-2.5 py-2 text-[12px] font-medium text-fg-2 outline-hidden"
                       >
                         {referencePropertyOptions.map((item) => (
                           <option key={item.property} value={item.property}>
@@ -1439,8 +1439,8 @@ function KeyframeGraphPoint({
       data-roving={point.roving ? "true" : "false"}
       className={
         draggable
-          ? "cursor-grab outline-none active:cursor-grabbing"
-          : "cursor-pointer outline-none"
+          ? "cursor-grab outline-hidden active:cursor-grabbing"
+          : "cursor-pointer outline-hidden"
       }
       onPointerDown={
         draggable ? (event) => onDragStart(point.id, event) : undefined
@@ -1501,7 +1501,7 @@ function SpeedGraphPoint({
       role="button"
       tabIndex={0}
       data-testid={`speed-point-${point.id}`}
-      className="cursor-pointer outline-none"
+      className="cursor-pointer outline-hidden"
       onClick={() => onSeek(layerStartTime + point.time)}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -1596,7 +1596,7 @@ function BezierHandleGrips({
       <circle
         role="button"
         data-testid={`bezier-grip-in-${segment.from.id}`}
-        className="cursor-grab outline-none active:cursor-grabbing"
+        className="cursor-grab outline-hidden active:cursor-grabbing"
         cx={inPoint.x}
         cy={inPoint.y}
         r={5}
@@ -1611,7 +1611,7 @@ function BezierHandleGrips({
       <circle
         role="button"
         data-testid={`bezier-grip-out-${segment.from.id}`}
-        className="cursor-grab outline-none active:cursor-grabbing"
+        className="cursor-grab outline-hidden active:cursor-grabbing"
         cx={outPoint.x}
         cy={outPoint.y}
         r={5}

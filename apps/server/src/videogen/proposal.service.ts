@@ -4,6 +4,7 @@ const ALLOWED_EMOTIONS = ["neutral", "calm", "gentle", "serious", "friendly"] as
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveSkillPrompt } from "../llm/skills";
 import { PromptDirectorService } from "./prompt-director.service";
+import { applyKeyImages, type KeyImageMode } from "./key-images";
 
 export interface ProposePlanInput {
   brief: string;
@@ -13,6 +14,9 @@ export interface ProposePlanInput {
   language?: string;
   /** Creative skills to load for this plan. Defaults to the director skill. */
   skills?: string[];
+  /** User key images (absolute paths or /api/files URLs) attached to scenes. */
+  keyImages?: string[];
+  keyImageMode?: KeyImageMode;
 }
 
 const RATIOS: VideogenAspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
@@ -371,7 +375,9 @@ export class ProposalService {
   async proposePlan(input: ProposePlanInput | GenerateVideogenPlanArgs): Promise<VideogenPlan> {
     const request: ProposePlanInput = { ...input, brief: String(input.brief ?? "").trim() };
     if (!request.brief) throw new Error("brief 不能为空");
-    if (!hasOpencodeCredentials(this.client)) return this.direct(fallbackPlan(request));
+    const withKeyImages = (plan: VideogenPlan): VideogenPlan =>
+      applyKeyImages(plan, request.keyImages, request.keyImageMode);
+    if (!hasOpencodeCredentials(this.client)) return withKeyImages(await this.direct(fallbackPlan(request)));
     try {
       const result = await this.client.complete({
         // Empty model lets the client use the auto-discovered free model of
@@ -395,10 +401,10 @@ export class ProposalService {
           })() }) },
         ],
       });
-      return this.direct(validatePlan(parsePlanResponse(result.content, request), request));
+      return withKeyImages(await this.direct(validatePlan(parsePlanResponse(result.content, request), request)));
     } catch (err) {
       this.logger.warn(`LLM plan failed, using deterministic fallback: ${String((err as Error)?.message ?? err)}`);
-      return this.direct(fallbackPlan(request));
+      return withKeyImages(await this.direct(fallbackPlan(request)));
     }
   }
 
