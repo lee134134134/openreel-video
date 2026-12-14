@@ -1,13 +1,21 @@
-import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
 import * as path from "node:path";
 import type { PluginContext, TtsAdapter, TtsClipResult, TtsSynthesisOptions, TtsVoice } from "@openreel/plugin-sdk";
-import { probeAudioDuration, run } from "../render/ffmpeg.utils";
-import { mapPool } from "../common/async-pool";
+import { run } from "../render/ffmpeg.utils";
 import type { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { chunkCacheKey, splitTtsChunks } from "./tts-chunking";
+import type { TtsChunkCache } from "./tts-chunk-cache";
+import type { TtsSegmentLedger, TtsSegmentPlanEntry } from "./tts-segment-ledger";
+import { segmentKeyForCacheKey } from "./tts-segment-ledger";
+import {
+  describeIssues,
+  inspectAudio,
+  qualityRetries,
+  validateMergedAudio,
+  validateSegment,
+} from "./tts-quality";
 
 export function indexTts2Url(): string {
   return process.env.INDEXTTS2_URL || "http://127.0.0.1:8787";
@@ -31,10 +39,15 @@ export function indexTts2Available(): boolean {
  * This keeps the integration local-first and low-risk; when service is unavailable,
  * adapter selection falls back to other configured local/cloud adapters.
  *
- * Long scripts (15k+ chars) are synthesized as sentence-aligned chunks: one
- * giant model call is slow, memory-hungry and all-or-nothing. Chunks are
- * content-cached, retried individually (the service answers 429 while busy)
- * and concatenated with a final loudness pass.
+ * Long scripts (15k+ chars) are synthesized as sentence-aligned chunks. Each
+ * chunk is:
+ *   1. synthesized,
+ *   2. encoded to MP3 (48 kHz mono, the pipeline's working format),
+ *   3. machine-checked (decodes, audible, duration fits the text),
+ *   4. only then cached in SQLite and used as the base for the next segment.
+ * The next segment never starts before the previous one passed the gate.
+ * Finally the validated MP3 segments are merged into one MP3 with a single
+ * loudness pass, so joins cannot leave audible steps.
  */
 function envInt(name: string, fallback: number, min: number, max: number): number {
   const raw = Number(process.env[name]);
@@ -46,12 +59,6 @@ function chunkChars(): number {
   // Larger chunks amortize the per-request reference-audio encoding and keep
   // prosody continuous; smaller ones lower memory and retry cost.
   return envInt("INDEXTTS2_CHUNK_CHARS", 800, 60, 4000);
-}
-
-function chunkConcurrency(): number {
-  // The bundled service serializes generation behind one lock (429 while
-  // busy), so parallel requests only help when it runs multiple workers.
-  return envInt("INDEXTTS2_CONCURRENCY", 1, 1, 8);
 }
 
 function chunkRetries(): number {
@@ -67,49 +74,174 @@ function cacheMaxEntries(): number {
 }
 
 function cacheMaxBytes(): number {
-  // WAV chunks are large (~18 MB per 800 spoken chars); cap by size too.
   return envInt("INDEXTTS2_CACHE_MAX_MB", 1_024, 0, 1_000_000) * 1024 * 1024;
+}
+
+/**
+ * Per-voice reference wav, e.g.
+ * INDEXTTS2_VOICE_MAP="女声1=/samples/voices/女声1.wav,男声2=/samples/voices/男声2.wav".
+ * The path is what the TTS service can see (inside Docker that is /samples/...).
+ * Priority: request promptWav > this map > INDEXTTS2_PROMPT_WAV.
+ */
+function voicePromptWav(voiceId: string | undefined): string | undefined {
+  if (!voiceId) return undefined;
+  for (const entry of (process.env.INDEXTTS2_VOICE_MAP || "").split(",")) {
+    const eq = entry.indexOf("=");
+    if (eq <= 0) continue;
+    if (entry.slice(0, eq).trim() !== voiceId) continue;
+    const wav = entry.slice(eq + 1).trim();
+    if (wav) return wav;
+  }
+  return undefined;
+}
+
+/**
+ * Per-voice emotion, e.g. INDEXTTS2_VOICE_EMOTIONS="女声1=gentle,男声1=warm".
+ * Falls back to INDEXTTS2_EMOTION when the voice is not listed.
+ */
+function voiceEmotion(voiceId: string | undefined): string | undefined {
+  if (!voiceId) return undefined;
+  for (const entry of (process.env.INDEXTTS2_VOICE_EMOTIONS || "").split(",")) {
+    const eq = entry.indexOf("=");
+    if (eq <= 0) continue;
+    if (entry.slice(0, eq).trim() !== voiceId) continue;
+    const emotion = entry.slice(eq + 1).trim();
+    if (emotion) return emotion;
+  }
+  return undefined;
+}
+
+const MP3_BITRATE = "192k";
+/** Bump when the encoded segment format changes so old cache entries miss. */
+const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v2";
+
+function envClamped(name: string, fallback: number, min: number, max: number): number {
+  const raw = Number(process.env[name]);
+  if (!Number.isFinite(raw)) return fallback;
+  return Math.max(min, Math.min(max, raw));
+}
+
+/**
+ * Edge-silence trim applied to every synthesized segment before the quality
+ * gate. Keeping ~100 ms of padding preserves natural onsets/decays; the
+ * threshold is the level below which audio counts as silence.
+ *
+ * Tuning knobs:
+ * - INDEXTTS2_TRIM_SILENCE=0 disables trimming
+ * - INDEXTTS2_TRIM_SILENCE_DB (default -45 dB, range -80..-20)
+ * - INDEXTTS2_TRIM_SILENCE_KEEP_MS (default 100 ms, range 0..1000)
+ */
+export function silenceTrimFilter(): string | undefined {
+  if (String(process.env.INDEXTTS2_TRIM_SILENCE ?? "1").toLowerCase() === "0") return undefined;
+  const thresholdDb = envClamped("INDEXTTS2_TRIM_SILENCE_DB", -45, -80, -20);
+  const keepSec = envClamped("INDEXTTS2_TRIM_SILENCE_KEEP_MS", 100, 0, 1000) / 1000;
+  const onePass = [
+    "silenceremove=start_periods=1",
+    "start_duration=0",
+    `start_threshold=${thresholdDb}dB`,
+    `start_silence=${keepSec.toFixed(3)}`,
+    "detection=peak",
+  ].join(":");
+  // Trim the head, reverse, trim the (original) tail, reverse back.
+  return `${onePass},areverse,${onePass},areverse`;
+}
+
+/**
+ * Cache identity: the encoded format plus the silence-trim settings. Changing
+ * the threshold must miss the cache, otherwise a resume would replay segments
+ * trimmed with the old value.
+ */
+function cacheIdentity(): string {
+  return `${CACHE_FORMAT_VERSION}|trim=${silenceTrimFilter() ?? "off"}`;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-function cacheDir(outDir: string): string {
-  return path.join(outDir, ".tts-cache");
-}
-
-function cacheFile(outDir: string, key: string): string {
-  const hash = crypto.createHash("sha1").update(key).digest("hex");
-  return path.join(cacheDir(outDir), `${hash}.wav`);
-}
-
-/** Keep the content cache bounded by count and total size; oldest first. */
-function pruneCache(dir: string, maxEntries: number, maxBytes: number): void {
-  if (maxEntries <= 0 || maxBytes <= 0) return;
-  try {
-    const entries = fs
-      .readdirSync(dir)
-      .filter((name) => name.endsWith(".wav"))
-      .map((name) => {
-        const full = path.join(dir, name);
-        const stat = fs.statSync(full);
-        return { full, at: stat.mtimeMs, size: stat.size };
-      })
-      .sort((a, b) => b.at - a.at);
-    let bytes = 0;
-    entries.forEach((entry, index) => {
-      bytes += entry.size;
-      if (index >= maxEntries || bytes > maxBytes) {
-        fs.rmSync(entry.full, { force: true });
-      }
-    });
-  } catch {
-    // A cache miss is always safe.
+/** The TTS service dropped the connection (crash / restart / OOM kill). */
+class TtsServiceRestartError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TtsServiceRestartError";
   }
+}
+
+/** The caller aborted the job (user pressed 中断). Never retried or split. */
+export class TtsAbortedError extends Error {
+  constructor(message = "配音已中断") {
+    super(message);
+    this.name = "TtsAbortedError";
+  }
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) throw new TtsAbortedError();
+}
+
+/** Sleep that rejects immediately when the job is aborted. */
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) return Promise.reject(new TtsAbortedError());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new TtsAbortedError());
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+interface SynthesisState {
+  /** Current per-request text cap; lowered when the service dies on a chunk. */
+  maxChars: number;
+  done: number;
+  total: number;
+  onProgress?: (done: number, total: number) => void;
+  /** Durable segment ledger + job id; absent for one-off syntheses/tests. */
+  ledger?: TtsSegmentLedger;
+  jobId?: string;
+  /** Segments already registered in the ledger (top-level plan + splits). */
+  seen: Set<string>;
+  nextPosition: number;
+}
+
+/** One validated MP3 segment on disk plus its measured duration. */
+interface SynthesizedPart {
+  file: string;
+  durationSec: number;
+}
+
+interface IndexTts2AdapterOptions {
+  /** Durable segment cache; omitted in unit tests and standalone use. */
+  cache?: TtsChunkCache;
+  /** Durable per-segment job ledger; omitted in unit tests and standalone use. */
+  ledger?: TtsSegmentLedger;
+  /** Machine-wide mutex shared with ComfyUI/FastMetal; omitted in tests. */
+  gpuLock?: GpuResourceLockService;
 }
 
 function clampStyleDegree(value: number | undefined): number {
   if (typeof value !== "number" || !Number.isFinite(value)) return 0.55;
-  return Math.max(0.5, Math.min(0.6, value));
+  // The service maps this to the model's emo_alpha (0..1 after EMO_GAIN), so
+  // the adapter allows the full useful range; the API clamps to 0.3..0.9.
+  return Math.max(0, Math.min(1, value));
+}
+
+/**
+ * Default speaking rate when the caller does not pass one.
+ *
+ * IndexTTS on CPU tends to speak a little fast for Chinese narration, so the
+ * default is slightly slower than real time. `INDEXTTS2_SPEED` overrides it
+ * (0.8 = noticeably slower, 1.0 = model default, >1 = faster). Keep the range
+ * conservative: extreme values hurt prosody and make generation longer.
+ */
+function defaultSpeed(): number {
+  const raw = Number(process.env.INDEXTTS2_SPEED);
+  if (!Number.isFinite(raw) || raw <= 0) return 0.86;
+  return Math.max(0.5, Math.min(1.5, raw));
 }
 
 function ttsTimeoutMs(): number {
@@ -136,11 +268,16 @@ function postJsonBinary(
   target: string,
   payload: unknown,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<{ status: number; body: Buffer }> {
   const url = new URL(target);
   const client = url.protocol === "https:" ? https : http;
   const data = Buffer.from(JSON.stringify(payload), "utf8");
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new TtsAbortedError());
+      return;
+    }
     const req = client.request(
       url,
       {
@@ -163,18 +300,30 @@ function postJsonBinary(
       req.destroy(new Error(`indexTTS2 请求超时（${Math.round(timeoutMs / 1000)}s）`));
     }, timeoutMs);
     timer.unref?.();
-    req.on("close", () => clearTimeout(timer));
+    const onAbort = (): void => {
+      req.destroy(new TtsAbortedError());
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    req.on("close", () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    });
     req.on("error", (err) => {
       clearTimeout(timer);
-      reject(err);
+      signal?.removeEventListener("abort", onAbort);
+      reject(signal?.aborted ? new TtsAbortedError() : err);
     });
     req.end(data);
   });
 }
 
-interface IndexTts2AdapterOptions {
-  /** Machine-wide mutex shared with ComfyUI/FastMetal; omitted in unit tests. */
-  gpuLock?: GpuResourceLockService;
+/** MP3 magic check for a cache hit (ID3 tag or MPEG frame sync). */
+function looksLikeMp3(buffer: Buffer): boolean {
+  return (
+    buffer.length > 2 &&
+    ((buffer[0] === 0x49 && buffer[1] === 0x44 && buffer[2] === 0x33) ||
+      (buffer[0] === 0xff && (buffer[1] & 0xe0) === 0xe0))
+  );
 }
 
 export class IndexTts2Adapter implements TtsAdapter {
@@ -190,6 +339,15 @@ export class IndexTts2Adapter implements TtsAdapter {
       .filter(Boolean);
     if (configured.length > 0) {
       return configured.map((id) => ({ id, label: id }));
+    }
+    // No explicit list: the voice map keys are the available voices, so
+    // configuring three reference wavs is enough to expose all three.
+    const mapped = (process.env.INDEXTTS2_VOICE_MAP || "")
+      .split(",")
+      .map((entry) => entry.slice(0, Math.max(0, entry.indexOf("="))).trim())
+      .filter(Boolean);
+    if (mapped.length > 0) {
+      return mapped.map((id) => ({ id, label: id }));
     }
     return [{ id: "default", label: "默认音色（口语化自然）" }];
   }
@@ -210,6 +368,7 @@ export class IndexTts2Adapter implements TtsAdapter {
       priority: 4,
     });
     try {
+      if (options.signal?.aborted) throw new TtsAbortedError();
       return await this.synthesizeInner(text, options, out, ctx);
     } finally {
       lease.release();
@@ -222,35 +381,106 @@ export class IndexTts2Adapter implements TtsAdapter {
     out: { dir: string; basename: string },
     _ctx: PluginContext,
   ): Promise<TtsClipResult> {
+    const signal = options.signal;
+    throwIfAborted(signal);
     fs.mkdirSync(out.dir, { recursive: true });
-    const wavPath = path.join(out.dir, `${out.basename}.wav`);
     const chunks = splitTtsChunks(text, { maxChars: chunkChars() });
     if (!chunks.length) throw new Error("indexTTS2: 文本为空");
 
     const payload = {
       voiceId: options.voiceId || "default",
-      speed: options.speed ?? 0.95,
+      speed: options.speed ?? defaultSpeed(),
       // 口语化、松弛自然、轻微日常对话感、语气平实不夸张
-      emotion: options.emotion ?? "neutral",
+      emotion: options.emotion ?? voiceEmotion(options.voiceId) ?? process.env.INDEXTTS2_EMOTION ?? "warm",
       styleDegree: clampStyleDegree(options.styleDegree),
-      // Per-request reference sample wins over the server-wide default.
-      promptWav: options.promptWav ?? process.env.INDEXTTS2_PROMPT_WAV,
+      // Per-request reference sample wins over the voice map, which wins over
+      // the server-wide default. The emotion reference is separate: identity
+      // comes from promptWav, prosody from emotionPromptWav.
+      promptWav: options.promptWav ?? voicePromptWav(options.voiceId) ?? process.env.INDEXTTS2_PROMPT_WAV,
+      emotionPromptWav: options.emotionPromptWav ?? process.env.INDEXTTS2_EMOTION_PROMPT_WAV,
+      // Service-side tuning is part of the output identity: including it makes
+      // the segment cache miss whenever a prosody/emotion knob changes.
+      tuning: {
+        temperature: process.env.INDEXTTS2_TEMPERATURE,
+        topP: process.env.INDEXTTS2_TOP_P,
+        topK: process.env.INDEXTTS2_TOP_K,
+        emoGain: process.env.INDEXTTS2_EMO_GAIN,
+        emoSparsity: process.env.INDEXTTS2_EMO_SPARSITY,
+        emoAlpha: process.env.INDEXTTS2_EMO_ALPHA,
+      },
       style: "口语化、松弛自然、带轻微日常对话感、语气平实不夸张",
     };
 
-    if (cacheEnabled()) pruneCache(cacheDir(out.dir), cacheMaxEntries(), cacheMaxBytes());
+    const cache = this.options.cache;
+    const ledger = this.options.ledger;
+    const jobId = options.jobId;
+    if (cache && cacheEnabled()) cache.prune(cacheMaxEntries(), cacheMaxBytes());
     const workDir = fs.mkdtempSync(path.join(out.dir, `.tts-${out.basename}-`));
     try {
-      const parts = await mapPool(chunks, chunkConcurrency(), (chunk, index) =>
-        synthesizeChunk(chunk, index, payload, workDir, out.dir),
-      );
-      await concatWavs(parts, wavPath);
+      const seen = new Set<string>();
+      if (ledger && jobId) {
+        const plan: TtsSegmentPlanEntry[] = chunks.map((chunk, index) => {
+          const key = segmentKeyForCacheKey(chunkCacheKey(chunk, payload, cacheIdentity()));
+          seen.add(key);
+          return { key, position: index, textChars: chunk.length };
+        });
+        ledger.begin(jobId, plan);
+      }
+      const state: SynthesisState = {
+        maxChars: chunkChars(),
+        done: 0,
+        total: chunks.length,
+        onProgress: options.onProgress,
+        ledger,
+        jobId,
+        seen,
+        nextPosition: chunks.length,
+      };
+      const parts: SynthesizedPart[] = [];
+      for (const chunk of chunks) {
+        // Sequential on purpose: the next segment starts only after this one
+        // was machine-checked (and cached when it passed). An abort stops
+        // here, so finished segments stay cached for the next resume.
+        throwIfAborted(signal);
+        parts.push(...(await synthesizeAdaptive(chunk, payload, workDir, state, cache, signal)));
+      }
+
+      throwIfAborted(signal);
+      const mp3Path = path.join(out.dir, `${out.basename}.mp3`);
+      const merged = await concatValidated(parts, mp3Path);
+
+      let audioPath = mp3Path;
+      if (options.format === "wav") {
+        // Explicit WAV request (e.g. a DAW hand-off): the pipeline itself
+        // still produced and merged MP3 segments. Convert to a .part file and
+        // only publish the WAV after a successful encode.
+        const wavPath = path.join(out.dir, `${out.basename}.wav`);
+        const wavPart = partPath(wavPath);
+        try {
+          const convert = await run(
+            ["-y", "-hide_banner", "-i", mp3Path, "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le", wavPart],
+            { command: process.env.FFMPEG_PATH || "ffmpeg", timeoutSec: 600 },
+          );
+          if (convert.code !== 0 || !fs.existsSync(wavPart)) {
+            throw new Error(`indexTTS2 合并音频转 WAV 失败: ${convert.stderr.slice(-300)}`);
+          }
+          fs.renameSync(wavPart, wavPath);
+        } finally {
+          fs.rmSync(wavPart, { force: true });
+        }
+        fs.rmSync(mp3Path, { force: true });
+        audioPath = wavPath;
+      }
+
+      return {
+        audioPath,
+        durationSec: merged.inspection.durationSec,
+        voiceId: options.voiceId || "default",
+        text,
+      };
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true });
     }
-
-    const durationSec = await probeAudioDuration(wavPath).catch(() => Math.max(1.5, text.length / 6));
-    return { audioPath: wavPath, durationSec, voiceId: options.voiceId || "default", text };
   }
 }
 
@@ -258,86 +488,291 @@ export class IndexTts2Adapter implements TtsAdapter {
  * is still generating the previous segment. */
 async function requestChunk(
   payload: Record<string, unknown>,
+  signal?: AbortSignal,
 ): Promise<{ status: number; body: Buffer }> {
   const retries = chunkRetries();
   for (let attempt = 0; ; attempt++) {
+    throwIfAborted(signal);
     let res: { status: number; body: Buffer };
     try {
-      res = await postJsonBinary(`${indexTts2Url()}/tts`, payload, ttsTimeoutMs());
+      res = await postJsonBinary(`${indexTts2Url()}/tts`, payload, ttsTimeoutMs(), signal);
     } catch (err) {
+      if (signal?.aborted || err instanceof TtsAbortedError) throw new TtsAbortedError();
       const detail = errorDetail(err).slice(0, 300);
       if (/超时|timeout/i.test(detail)) {
         throw new Error(
           `indexTTS2 合成超时（${indexTts2Url()}，上限 ${Math.round(ttsTimeoutMs() / 1000)}s）: ${detail}`,
         );
       }
-      throw new Error(
-        `indexTTS2 服务不可达（${indexTts2Url()}），请先启动本地 indexTTS2 服务: ${detail}`,
-      );
+      if (/socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed/i.test(detail)) {
+        const healthy = await waitForService(120_000, signal);
+        if (!healthy) {
+          throw new Error(
+            `indexTTS2 服务不可达（${indexTts2Url()}），请检查本地 indexTTS2 服务（容器可能因内存不足被重启）: ${detail}`,
+          );
+        }
+        // The service restarted under us: let the caller retry a smaller chunk.
+        throw new TtsServiceRestartError(`indexTTS2 服务在合成中断开（可能因内存不足被重启）: ${detail}`);
+      }
+      throw new Error(`indexTTS2 服务不可达（${indexTts2Url()}），请检查本地 indexTTS2 服务: ${detail}`);
     }
     if (res.status === 429 && attempt < retries) {
-      await sleep(Math.min(30_000, 1_500 * 2 ** attempt));
+      await sleepAbortable(Math.min(30_000, 1_500 * 2 ** attempt), signal);
       continue;
     }
     return res;
   }
 }
 
-async function synthesizeChunk(
+/** Wait until the local TTS service answers /health again (container restart). */
+async function waitForService(maxWaitMs: number, signal?: AbortSignal): Promise<boolean> {
+  const deadline = Date.now() + maxWaitMs;
+  while (Date.now() < deadline) {
+    throwIfAborted(signal);
+    try {
+      const res = await fetch(`${indexTts2Url()}/health`, { signal: AbortSignal.timeout(2_000) });
+      if (res.ok) return true;
+    } catch {
+      // Service still restarting.
+    }
+    await sleepAbortable(2_000, signal);
+  }
+  return false;
+}
+
+/**
+ * Synthesize one chunk, shrinking it when the local service dies on it.
+ *
+ * indexTTS2 memory grows with input length; on a small Docker VM a long chunk
+ * can get the container OOM-killed. Instead of failing the whole multi-hour
+ * job, halve the chunk cap and continue: every finished sub-chunk lands in the
+ * cache, so all completed work is kept.
+ */
+async function synthesizeAdaptive(
   chunk: string,
-  index: number,
   payload: Record<string, unknown>,
   workDir: string,
-  cacheRoot: string,
-): Promise<string> {
-  const cachePath = cacheFile(cacheRoot, chunkCacheKey(chunk, payload));
-  const wavPath = path.join(workDir, `chunk-${index}.wav`);
-  if (cacheEnabled()) {
-    try {
-      if (fs.existsSync(cachePath)) {
-        // Copy out of the cache: pruning may delete it while this job runs.
-        fs.copyFileSync(cachePath, wavPath);
-        return wavPath;
+  state: SynthesisState,
+  cache: TtsChunkCache | undefined,
+  signal?: AbortSignal,
+): Promise<SynthesizedPart[]> {
+  throwIfAborted(signal);
+  if (chunk.length > state.maxChars) {
+    const pieces = splitTtsChunks(chunk, { maxChars: state.maxChars, minChars: 0 });
+    if (pieces.length > 1) {
+      // This chunk was already counted once in total; its pieces replace it.
+      // Without this the next progress report would show done > total.
+      state.total += pieces.length - 1;
+      const out: SynthesizedPart[] = [];
+      for (const piece of pieces) {
+        out.push(...(await synthesizeAdaptive(piece, payload, workDir, state, cache, signal)));
       }
-    } catch {
-      // Treat a racing prune as a cache miss.
+      return out;
+    }
+  }
+  try {
+    const part = await synthesizeChunk(chunk, payload, workDir, state, cache, signal);
+    state.done += 1;
+    state.onProgress?.(state.done, state.total);
+    return [part];
+  } catch (err) {
+    if (err instanceof TtsAbortedError || signal?.aborted) throw new TtsAbortedError();
+    if (!(err instanceof TtsServiceRestartError) || chunk.length <= 40) throw err;
+    const next = Math.max(40, Math.floor(chunk.length / 2));
+    state.maxChars = Math.min(state.maxChars, next);
+    const pieces = splitTtsChunks(chunk, { maxChars: next, minChars: 0 });
+    if (pieces.length < 2) throw err;
+    state.total += pieces.length - 1;
+    const out: SynthesizedPart[] = [];
+    for (const piece of pieces) {
+      out.push(...(await synthesizeAdaptive(piece, payload, workDir, state, cache, signal)));
+    }
+    return out;
+  }
+}
+
+/**
+ * Synthesize + validate one segment.
+ *
+ * A segment is only cached (and only returned to the merge step) after the
+ * machine check passed. A failed check is retried a few times; persistent
+ * silence/truncation fails the job with the measured reasons instead of
+ * silently shipping broken audio.
+ */
+async function synthesizeChunk(
+  chunk: string,
+  payload: Record<string, unknown>,
+  workDir: string,
+  state: SynthesisState,
+  cache: TtsChunkCache | undefined,
+  signal?: AbortSignal,
+): Promise<SynthesizedPart> {
+  throwIfAborted(signal);
+  const cacheKey = chunkCacheKey(chunk, payload, cacheIdentity());
+  const key = segmentKeyForCacheKey(cacheKey);
+  const tag = key.slice(0, 12);
+  const mp3Path = path.join(workDir, `chunk-${tag}.mp3`);
+
+  // Register first-seen segments (top-level plan was registered up front;
+  // adaptive OOM splits appear later) so the ledger has an ordered plan.
+  if (state.ledger && state.jobId && !state.seen.has(key)) {
+    state.seen.add(key);
+    state.ledger.begin(state.jobId, [{ key, position: state.nextPosition, textChars: chunk.length }]);
+    state.nextPosition += 1;
+  }
+
+  if (cacheEnabled() && cache) {
+    const hit = cache.get(cacheKey);
+    if (hit && hit.durationSec > 0 && looksLikeMp3(hit.audio)) {
+      fs.writeFileSync(mp3Path, hit.audio);
+      if (state.ledger && state.jobId) {
+        state.ledger.done(state.jobId, key, {
+          cacheKey,
+          durationSec: hit.durationSec,
+          meanVolumeDb: hit.meanVolumeDb,
+          maxVolumeDb: hit.maxVolumeDb,
+          source: "cache",
+        });
+      }
+      return { file: mp3Path, durationSec: hit.durationSec };
     }
   }
 
-  const res = await requestChunk({ ...payload, text: chunk });
-  if (res.status === 429) {
-    throw new Error("indexTTS2 配音服务正忙（上一段仍在生成），请稍后重试或缩短文本");
-  }
-  if (res.status < 200 || res.status >= 300) {
-    throw new Error(`indexTTS2 合成失败 (${res.status}): ${res.body.toString("utf8").slice(0, 400)}`);
-  }
+  const retries = qualityRetries();
+  let lastIssues = "";
+  try {
+    for (let attempt = 0; attempt <= retries; attempt += 1) {
+      throwIfAborted(signal);
+      if (state.ledger && state.jobId) state.ledger.running(state.jobId, key, attempt + 1);
+      const res = await requestChunk({ ...payload, text: chunk }, signal);
+      throwIfAborted(signal);
+      if (res.status === 429) {
+        throw new Error("indexTTS2 配音服务正忙（上一段仍在生成），请稍后重试或缩短文本");
+      }
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`indexTTS2 合成失败 (${res.status}): ${res.body.toString("utf8").slice(0, 400)}`);
+      }
 
-  const rawPath = path.join(workDir, `chunk-${index}.raw.wav`);
-  fs.writeFileSync(rawPath, res.body);
-  const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
-  const convert = await run(
-    ["-y", "-i", rawPath, "-ac", "1", "-ar", "48000", wavPath],
-    { command: ffmpegPath, timeoutSec: 60 },
-  );
-  fs.rmSync(rawPath, { force: true });
-  if (convert.code !== 0 || !fs.existsSync(wavPath)) {
-    throw new Error(`indexTTS2 语音转码失败: ${convert.stderr.slice(-300)}`);
-  }
+      await encodeChunkToMp3(res.body, mp3Path, workDir, tag);
+      throwIfAborted(signal);
+      let check;
+      try {
+        check = validateSegment(await inspectAudio(mp3Path), {
+          textChars: chunk.length,
+          format: { codec: "mp3", sampleRate: 48_000, channels: 1 },
+        });
+      } catch (err) {
+        // Undecodable output is a broken segment too: retry it like a failed
+        // quality check instead of failing the whole script immediately.
+        lastIssues = String((err as Error)?.message ?? err).slice(0, 300);
+        fs.rmSync(mp3Path, { force: true });
+        if (attempt < retries) await sleepAbortable(500 * (attempt + 1), signal);
+        continue;
+      }
+      if (check.ok) {
+        if (cacheEnabled() && cache) {
+          cache.put({
+            key: cacheKey,
+            format: "mp3",
+            audio: fs.readFileSync(mp3Path),
+            durationSec: check.inspection.durationSec,
+            textChars: chunk.length,
+            meanVolumeDb: check.inspection.meanVolumeDb,
+            maxVolumeDb: check.inspection.maxVolumeDb,
+            checks: {
+              warnings: check.warnings,
+              integratedLufs: check.inspection.integratedLufs,
+              truePeakDb: check.inspection.truePeakDb,
+              loudnessRange: check.inspection.loudnessRange,
+              leadingSilenceSec: check.inspection.leadingSilenceSec,
+              trailingSilenceSec: check.inspection.trailingSilenceSec,
+            },
+          });
+        }
+        if (state.ledger && state.jobId) {
+          state.ledger.done(state.jobId, key, {
+            cacheKey,
+            durationSec: check.inspection.durationSec,
+            meanVolumeDb: check.inspection.meanVolumeDb,
+            maxVolumeDb: check.inspection.maxVolumeDb,
+            source: "synthesized",
+            issues: {
+              warnings: check.warnings,
+              integratedLufs: check.inspection.integratedLufs,
+              truePeakDb: check.inspection.truePeakDb,
+              leadingSilenceSec: check.inspection.leadingSilenceSec,
+              trailingSilenceSec: check.inspection.trailingSilenceSec,
+            },
+          });
+        }
+        return { file: mp3Path, durationSec: check.inspection.durationSec };
+      }
 
-  if (cacheEnabled()) {
-    fs.mkdirSync(cacheDir(cacheRoot), { recursive: true });
-    fs.copyFileSync(wavPath, cachePath);
+      lastIssues = describeIssues(check);
+      fs.rmSync(mp3Path, { force: true });
+      if (attempt < retries) await sleepAbortable(500 * (attempt + 1), signal);
+    }
+  } catch (err) {
+    if (!(err instanceof TtsAbortedError) && !signal?.aborted && state.ledger && state.jobId) {
+      state.ledger.failed(state.jobId, key, String((err as Error)?.message ?? err), { issues: lastIssues });
+    }
+    throw err;
   }
-  return wavPath;
+  const message = `indexTTS2 第 ${Math.min(state.done + 1, state.total)}/${state.total} 段语音质量不合格（已重试 ${retries} 次）: ${lastIssues}`;
+  if (state.ledger && state.jobId) state.ledger.failed(state.jobId, key, message, { issues: lastIssues });
+  throw new Error(message);
 }
 
-/** Concatenate chunk WAVs and level the whole clip once, so per-chunk
- * loudness normalization cannot leave audible steps at the joins. */
-async function concatWavs(inputs: string[], output: string): Promise<void> {
-  if (inputs.length === 1) {
-    fs.copyFileSync(inputs[0], output);
-    return;
+/** Decode the service response and encode one segment as MP3 48 kHz mono. */
+async function encodeChunkToMp3(body: Buffer, mp3Path: string, workDir: string, tag: string): Promise<void> {
+  const rawPath = path.join(workDir, `chunk-${tag}.raw`);
+  fs.writeFileSync(rawPath, body);
+  const ffmpegPath = process.env.FFMPEG_PATH || "ffmpeg";
+  try {
+    const args = ["-y", "-hide_banner", "-i", rawPath, "-ac", "1", "-ar", "48000"];
+    const trim = silenceTrimFilter();
+    if (trim) args.push("-af", trim);
+    args.push("-c:a", "libmp3lame", "-b:a", MP3_BITRATE, mp3Path);
+    const convert = await run(args, { command: ffmpegPath, timeoutSec: 120 });
+    if (convert.code !== 0 || !fs.existsSync(mp3Path)) {
+      throw new Error(`indexTTS2 语音转码失败: ${convert.stderr.slice(-300)}`);
+    }
+  } finally {
+    fs.rmSync(rawPath, { force: true });
   }
+}
+
+/** Temp sibling that keeps the real extension, so ffmpeg can still infer the
+ * muxer from the file name: foo.mp3 → foo.part.mp3. */
+function partPath(output: string): string {
+  const ext = path.extname(output);
+  return ext ? `${output.slice(0, -ext.length)}.part${ext}` : `${output}.part`;
+}
+
+/** Concatenate validated segments into a temp file, validate, then rename into
+ * place. A crash mid-merge leaves only the `.part` file, never a truncated MP3
+ * at the final path that a resume could mistake for finished audio. */
+async function concatValidated(
+  inputs: SynthesizedPart[],
+  output: string,
+): Promise<ReturnType<typeof validateMergedAudio>> {
+  const part = partPath(output);
+  try {
+    await concatMp3s(inputs.map((input) => input.file), part);
+    const expectedSec = inputs.reduce((sum, input) => sum + input.durationSec, 0);
+    const merged = validateMergedAudio(await inspectAudio(part), expectedSec);
+    if (!merged.ok) throw new Error(`indexTTS2 合并音频质量不合格: ${describeIssues(merged)}`);
+    fs.renameSync(part, output);
+    return merged;
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
+}
+
+/** Concatenate validated MP3 segments and level the whole clip once, so
+ * per-segment loudness differences cannot leave audible steps at the joins. */
+async function concatMp3s(inputs: string[], output: string): Promise<void> {
+  if (!inputs.length) throw new Error("indexTTS2 没有可合并的语音分段");
   const listPath = `${output}.concat.txt`;
   fs.writeFileSync(
     listPath,
@@ -348,7 +783,7 @@ async function concatWavs(inputs: string[], output: string): Promise<void> {
     const res = await run(
       [
         "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", listPath,
-        "-ar", "48000", "-ac", "1", "-c:a", "pcm_s16le",
+        "-ar", "48000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", MP3_BITRATE,
         "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", output,
       ],
       { command: ffmpegPath, timeoutSec: 600 },

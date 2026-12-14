@@ -1,0 +1,97 @@
+# Video Pipeline Skill
+
+整条本地 AI 视频流水线的**编排契约与运行档位**：免费模型只做结构化编排，
+固定脚本/工作流负责执行；同一时刻只允许一个重型模型驻留。目标机是
+Apple Mac mini M4（24GB 统一内存），本机 Intel 档位仅用于开发兼容。
+
+配套技能：[`skills/ppt-design`](../ppt-design/skill.md)（分镜 Schema、校验器、ComfyUI 最小闭环）。
+
+## 编排契约（轻模型只做轻活）
+
+| 层 | 允许做 | 禁止做 |
+| --- | --- | --- |
+| opencode-go 免费模型 | 拆稿、分镜 JSON、生图 Prompt、TTS 分段、参数注入、失败后修 JSON | 自由拼 shell、猜 ComfyUI 节点图、临时发明节点 ID |
+| `validator.mjs` | 字数压缩、自动分页、版式回退、风格后缀 | 调用模型 |
+| ComfyUI 固定工作流 | 按 `mapping.json` 注入参数后执行 | 由 LLM 动态改图 |
+| FFmpeg / 前端 | 排版、卡片、zoompan、音画合成 | 生成内容 |
+
+唯一允许改节点绑定的地方是 `skills/ppt-design/comfy/mapping.json`；工作流模板在
+`apps/server/comfy-workflows/`。模型输出必须先过 Schema，再过程序化 validator。
+
+## 运行档位（pipeline.config.json）
+
+| 项 | `m4-24gb`（目标） | `intel-32gb`（本机） |
+| --- | --- | --- |
+| ComfyUI 启动 | `--force-fp16 --lowvram --use-pytorch-cross-attention` | `--cpu` |
+| 内存预算 | 24 GB（预留 5 GB，重型模型 1 个） | 32 GB（预留 8 GB） |
+| 出图 | ≤1280×720，8 steps，euler | ≤768×768 |
+| 视频片段 | ≤832×480，≤4s，24fps | ≤512×512 |
+| TTS | indexTTS2 · speed 0.86 · emotion warm · mp3 | 同左 |
+| 成片 | 默认 720p，上限 1080p | 同左 |
+| 运镜 | zoom 100%~106%，平移 ≤5%，入场 0.35~0.5s | 同左 |
+
+档位按 `platform + arch + 内存` 自动匹配，也可 `--profile` 指定。
+**严禁** TensorRT / Tela 等 CUDA 强依赖插件；配置里 `forbiddenAccelerators` 会在体检时报告。
+
+## 串行资源调度
+
+固定顺序：`text → tts → comfyui → ffmpeg`。
+
+- 一次只提交一个 ComfyUI 任务，等它完成取回结果后再提交下一个
+  （`render-blank.mjs` 默认持有 `comfy/.render.lock`，并发调用会被拒绝）。
+- TTS 全部段落完成后再进出图；出图完成后再进 FFmpeg。
+- M4 上用 `skills/video-pipeline/scripts/start-comfyui-mps.sh` 启动 ComfyUI
+  （固定 `--force-fp16 --lowvram --use-pytorch-cross-attention`；Intel 仍用根目录
+  `scripts/start-comfyui.sh`）。
+- 失败重试用 `retry` 配置：3 次，指数退避 2s/8s/20s，JSON 解析失败先修复再重试。
+- 分镜状态、音频时长、资产路径写入 `state.file`（版本号绑定），支持单页局部重跑。
+
+## 环境体检
+
+```bash
+# 当前机器
+node skills/video-pipeline/scripts/doctor.mjs
+
+# M4 部署验收：警告也计入失败
+node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict
+
+# 机器可读
+node skills/video-pipeline/scripts/doctor.mjs --json
+```
+
+检查项：Node 版本、平台/架构/内存、ComfyUI 可达性与设备、启动参数、Checkpoint、
+视频模型、核心/可选节点、indexTTS2、FFmpeg、磁盘、本地 skills、ComfyUI 目录。
+**只读**，不下载、不启动、不修改。
+
+## 依赖按需更新
+
+组件清单在 `pipeline.config.json` 的 `components`（ComfyUI 自定义节点 + 模型文件）。
+
+```bash
+# 只看已装/缺失
+node skills/video-pipeline/scripts/bootstrap.mjs --check
+
+# 预览将要执行的命令（默认，不修改任何东西）
+node skills/video-pipeline/scripts/bootstrap.mjs
+
+# 确认后真正安装/更新
+node skills/video-pipeline/scripts/bootstrap.mjs --yes
+node skills/video-pipeline/scripts/bootstrap.mjs --only model-vae-ft-mse --yes
+```
+
+安全约束：默认只预览；`--yes` 才执行；git/curl 以参数数组调用，不拼 shell；
+目标必须位于 `${COMFYUI_DIR}` 内；下载前检查磁盘余量；安装节点后需重启 ComfyUI。
+Skill 本身随仓库版本更新（`git pull`），不单独下载。
+
+## 质量口径
+
+- **语言**：indexTTS2 逐句合成，语速 0.86、情感 warm；参考音色只在首次编码后复用缓存。
+  `/health` 的 `fallback` 非空说明当前是应急引擎（如 `macos-say`），音质不达标。
+- **画面**：ComfyUI 只出图/短镜头，文字、卡片、运镜全部在渲染层完成；提示词严禁文字。
+- **成片**：720p 起步，1080p 上限；静态镜头用 100%~106% 缓动推拉，避免「PPT 式静态视频」。
+
+## 已知限制
+
+- 本机是 Intel x86_64 + CPU，**无法验证 MPS**；`m4-24gb` 档位的设备/启动参数检查要在 M4 上跑 `--strict` 验收。
+- ComfyUI 运行实例若不是目标启动参数，体检会判失败（M4 档位）。
+- 自动下载需要显式 `--yes`，不会在主流程里悄悄拉模型。

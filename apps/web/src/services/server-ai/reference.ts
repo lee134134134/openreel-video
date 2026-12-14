@@ -1,0 +1,83 @@
+import type { VideogenPlan } from "@openreel/plugin-sdk";
+import { apiRequest } from "./api";
+
+export interface ReferenceRhythmBeat {
+  index: number;
+  startSec: number;
+  durationSec: number;
+  role: string;
+  beat: string;
+  camera?: string;
+  tension: number;
+}
+
+export interface ReferenceCameraMove {
+  atSec?: number;
+  move: string;
+  purpose?: string;
+}
+
+export interface ReferenceAnalysis {
+  id: string;
+  title: string;
+  summary: string;
+  hook: string;
+  pacing: "fast" | "medium" | "slow";
+  rhythm: ReferenceRhythmBeat[];
+  cameraMoves: ReferenceCameraMove[];
+  retentionTricks: string[];
+  tags: string[];
+  sourceKind: "text" | "video";
+  sourceRef?: string;
+  durationSec?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AnalyzeReferenceRequest {
+  title?: string;
+  text?: string;
+  videoPath?: string;
+  tags?: string[];
+}
+
+export interface RemixRequest {
+  analysisId: string;
+  topic: string;
+  title?: string;
+  sceneCount?: number;
+  aspectRatio?: "16:9" | "9:16" | "1:1" | "4:5";
+}
+
+export async function listReferenceAnalyses(query?: string): Promise<ReferenceAnalysis[]> {
+  const q = query?.trim();
+  const payload = await apiRequest<{ ok: boolean; items: ReferenceAnalysis[] }>(
+    `/reference/analyses${q ? `?q=${encodeURIComponent(q)}` : ""}`,
+  );
+  return payload.items ?? [];
+}
+
+export async function analyzeReference(input: AnalyzeReferenceRequest): Promise<ReferenceAnalysis> {
+  return apiRequest<ReferenceAnalysis>("/reference/analyses", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function deleteReferenceAnalysis(id: string): Promise<void> {
+  await apiRequest<{ ok: boolean }>(`/reference/analyses/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function remixReferencePlan(input: RemixRequest): Promise<VideogenPlan> {
+  return apiRequest<VideogenPlan>("/reference/remix/plan", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export async function remixReferenceJob(input: RemixRequest): Promise<{ plan: VideogenPlan; job: { id: string } }> {
+  return apiRequest<{ plan: VideogenPlan; job: { id: string } }>("/reference/remix/jobs", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}

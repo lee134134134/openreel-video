@@ -136,7 +136,8 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
         const unsubscribe = subscribeVideogenEvents(jobId, (event) => {
           void applyEvent(jobId, event, set, get);
         }, (error) => {
-          subscriptions.delete(jobId);
+          // Keep the subscription: the stream keeps reconnecting and will
+          // resume the task in place once the server is back.
           set((state) => ({ errors: { ...state.errors, [jobId]: error.message } }));
         });
         subscriptions.set(jobId, unsubscribe);
@@ -173,7 +174,8 @@ async function applyEvent(
   delete patch.jobId;
   set((state) => ({
     jobs: { ...state.jobs, [jobId]: { ...current, ...patch, id: jobId, updatedAt: new Date().toISOString() } },
-    errors: event.state === "done" ? omit(state.errors, jobId) : state.errors,
+    // Any event proves the stream is alive again: clear the reconnect warning.
+    errors: omit(state.errors, jobId),
   }));
 }
 

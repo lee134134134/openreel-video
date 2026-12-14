@@ -1,0 +1,161 @@
+{
+  "version": "1.0",
+  "defaultProfile": "auto",
+  "profiles": {
+    "m4-24gb": {
+      "label": "Apple Mac mini M4 · 24GB 统一内存（目标机）",
+      "match": { "platform": "darwin", "arch": "arm64", "minMemoryGb": 16 },
+      "budget": { "memoryGb": 24, "reserveGb": 5, "maxHeavyModels": 1 },
+      "comfyui": {
+        "baseUrl": "http://127.0.0.1:8188",
+        "dirEnv": "COMFYUI_DIR",
+        "defaultDir": "~/ComfyUI",
+        "startupArgs": ["--force-fp16", "--lowvram", "--use-pytorch-cross-attention"],
+        "forbiddenArgs": ["--cpu", "--force-fp32"],
+        "forbiddenAccelerators": ["tensorrt", "tela"],
+        "image": { "maxWidth": 1280, "maxHeight": 720, "steps": 8, "sampler": "euler" },
+        "video": { "maxWidth": 832, "maxHeight": 480, "maxSeconds": 4, "fps": 24, "steps": 8 }
+      },
+      "tts": {
+        "provider": "indextts2",
+        "baseUrl": "http://127.0.0.1:8787",
+        "speed": 0.86,
+        "emotion": "warm",
+        "format": "mp3",
+        "segmentBy": "sentence"
+      },
+      "render": {
+        "resolution": [1280, 720],
+        "maxResolution": [1920, 1080],
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "transitionMs": 250
+      },
+      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
+      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
+      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "recommendedModels": {
+        "image": ["Flux Schnell（量化）", "SDXL Lightning（4-step）", "SD 1.5（轻量兜底）"],
+        "video": ["LTX-Video 2B（量化）", "Wan 2.1 1.3B（量化）"]
+      }
+    },
+    "intel-32gb": {
+      "label": "Intel Mac · 32GB · CPU（本机开发/兼容档）",
+      "match": { "platform": "darwin", "arch": "x64", "minMemoryGb": 16 },
+      "budget": { "memoryGb": 32, "reserveGb": 8, "maxHeavyModels": 1 },
+      "comfyui": {
+        "baseUrl": "http://127.0.0.1:8188",
+        "dirEnv": "COMFYUI_DIR",
+        "defaultDir": "~/ComfyUI-openreel",
+        "startupArgs": ["--cpu"],
+        "forbiddenArgs": [],
+        "forbiddenAccelerators": [],
+        "image": { "maxWidth": 768, "maxHeight": 768, "steps": 8, "sampler": "euler" },
+        "video": { "maxWidth": 512, "maxHeight": 512, "maxSeconds": 4, "fps": 24, "steps": 8 }
+      },
+      "tts": {
+        "provider": "indextts2",
+        "baseUrl": "http://127.0.0.1:8787",
+        "speed": 0.86,
+        "emotion": "warm",
+        "format": "mp3",
+        "segmentBy": "sentence"
+      },
+      "render": {
+        "resolution": [1280, 720],
+        "maxResolution": [1920, 1080],
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "transitionMs": 250
+      },
+      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
+      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
+      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "recommendedModels": {
+        "image": ["SD 1.5 / Realistic Vision（CPU 可用）"],
+        "video": ["LTX-Video 2B（CPU 慢，仅短片）"]
+      }
+    }
+  },
+  "orchestration": {
+    "planner": "opencode-go free model",
+    "allowedOutputs": [
+      "deck-json",
+      "comfy-params-json",
+      "tts-segments-json",
+      "ffmpeg-args"
+    ],
+    "forbidden": [
+      "free-form-shell",
+      "comfyui-node-graph-guessing",
+      "dynamic-node-id-invention"
+    ],
+    "contracts": {
+      "deckSchema": "skills/ppt-design/slide-schema.json",
+      "deckValidator": "skills/ppt-design/validator.mjs",
+      "comfyMapping": "skills/ppt-design/comfy/mapping.json",
+      "comfyWorkflows": "apps/server/comfy-workflows"
+    }
+  },
+  "checks": {
+    "requiredNodes": ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"],
+    "optionalNodes": ["VHS_VideoCombine", "IPAdapterApply"],
+    "modelFamilies": {
+      "image": ["sdxl", "flux", "realistic", "v1-5", "sd15", "sd-1.5"],
+      "video": ["ltx", "wan"]
+    },
+    "minFreeDiskGb": 20,
+    "minNodeMajor": 20
+  },
+  "skills": [
+    { "id": "ppt-design", "path": "skills/ppt-design", "entry": "validator.mjs", "version": "1.0" },
+    { "id": "video-pipeline", "path": "skills/video-pipeline", "entry": "scripts/doctor.mjs", "version": "1.0" }
+  ],
+  "components": [
+    {
+      "id": "comfy-video-helper",
+      "kind": "comfy-node",
+      "required": false,
+      "source": "https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git",
+      "target": "${COMFYUI_DIR}/custom_nodes/ComfyUI-VideoHelperSuite",
+      "note": "视频帧合成/封装节点（可选）"
+    },
+    {
+      "id": "comfy-animatediff-evolved",
+      "kind": "comfy-node",
+      "required": false,
+      "source": "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved.git",
+      "target": "${COMFYUI_DIR}/custom_nodes/ComfyUI-AnimateDiff-Evolved",
+      "note": "轻量补帧实验（可选）"
+    },
+    {
+      "id": "model-realistic-vision-v6",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/SG161222/Realistic_Vision_V6.0_B1_noVAE/resolve/main/Realistic_Vision_V6.0_NV_B1_fp16.safetensors",
+      "target": "${COMFYUI_DIR}/models/checkpoints/Realistic_Vision_V6.0_NV_B1_fp16.safetensors",
+      "sizeHintGb": 2,
+      "note": "SD1.5 写实出图兜底"
+    },
+    {
+      "id": "model-vae-ft-mse",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/stabilityai/sd-vae-ft-mse-original/resolve/main/vae-ft-mse-840000-ema-pruned.safetensors",
+      "target": "${COMFYUI_DIR}/models/vae/vae-ft-mse-840000-ema-pruned.safetensors",
+      "sizeHintGb": 0.4,
+      "note": "配套 VAE"
+    },
+    {
+      "id": "model-animatediff-lightning",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/ByteDance/AnimateDiff-Lightning/resolve/main/animatediff_lightning_4step_diffusers.safetensors",
+      "target": "${COMFYUI_DIR}/models/animatediff_models/animatediff_lightning_4step_diffusers.safetensors",
+      "sizeHintGb": 1.8,
+      "note": "4-step 轻量运动模块（实验）"
+    }
+  ]
+}

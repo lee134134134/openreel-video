@@ -3,6 +3,7 @@ import {
   isFreeModel,
   OPENCODE_GO_URL,
   OPENCODE_PERSONAL_URL,
+  orderFreeModels,
   pickFreeModel,
   resolveOpencodeAccounts,
   type ResolvedOpencodeAccounts,
@@ -123,5 +124,59 @@ describe("opencode free model discovery", () => {
     expect(resolved.primary.baseUrl).toBe(OPENCODE_PERSONAL_URL);
     expect(resolved.primary.model).toBe("deepseek-v4.1-flash-free");
     expect(resolved.fallback?.baseUrl).toBe(OPENCODE_GO_URL);
+  });
+
+  it("prioritizes subq and iceman free models by default and keeps the rest as fallback", () => {
+    expect(
+      orderFreeModels([
+        "hy4-flash-free",
+        "iceman-contributor-free",
+        "subq-savant-1.4-free",
+        "iceman-free",
+      ]),
+    ).toEqual([
+      "subq-savant-1.4-free",
+      "iceman-contributor-free",
+      "iceman-free",
+      "hy4-flash-free",
+    ]);
+  });
+
+  it("honors OPENCODE_PREFERRED_MODELS ordering", () => {
+    const previous = process.env.OPENCODE_PREFERRED_MODELS;
+    process.env.OPENCODE_PREFERRED_MODELS = "iceman,subq";
+    try {
+      expect(orderFreeModels(["subq-savant-1.4-free", "iceman-free"])).toEqual([
+        "iceman-free",
+        "subq-savant-1.4-free",
+      ]);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODE_PREFERRED_MODELS;
+      else process.env.OPENCODE_PREFERRED_MODELS = previous;
+    }
+  });
+
+  it("auto-connects the preferred subq/iceman free models as the primary model", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      data: [{ id: "hy4-flash-free" }, { id: "iceman-free" }, { id: "subq-savant-1.4-free" }],
+    }), { status: 200 })));
+
+    const resolved = await resolveOpencodeAccounts({
+      baseUrl: OPENCODE_GO_URL,
+      apiKey: "test-key",
+      model: "hy4",
+    });
+
+    expect(resolved.primary.model).toBe("subq-savant-1.4-free");
+    expect(resolved.primary.freeModels).toEqual([
+      "subq-savant-1.4-free",
+      "iceman-free",
+      "hy4-flash-free",
+    ]);
+    expect(resolved.freeModels.slice(0, 3)).toEqual([
+      "subq-savant-1.4-free",
+      "iceman-free",
+      "hy4-flash-free",
+    ]);
   });
 });

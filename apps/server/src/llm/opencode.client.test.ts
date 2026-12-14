@@ -194,6 +194,53 @@ describe("OpencodeClient complete", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("rotates to the next free model when a completion is empty", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(jsonResponse(completion("")))
+      .mockResolvedValueOnce(jsonResponse(completion("口播稿正文")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pooled = new OpencodeClient({
+      baseUrl: "https://gateway.test/v1",
+      apiKey: "secret",
+      model: "model-a-free",
+      freeModels: ["model-a-free"],
+      fallback: {
+        baseUrl: "https://gateway.test/v1",
+        apiKey: "secret-2",
+        model: "model-b-free",
+        freeModels: ["model-b-free"],
+      },
+    });
+
+    await expect(pooled.complete(request)).resolves.toMatchObject({ content: "口播稿正文" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body));
+    expect(secondBody.model).toBe("model-b-free");
+  });
+
+  it("fails with a clear error when every free model returns empty content", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockImplementation(async () => jsonResponse(completion("")));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const pooled = new OpencodeClient({
+      baseUrl: "https://gateway.test/v1",
+      apiKey: "secret",
+      model: "model-a-free",
+      freeModels: ["model-a-free"],
+      fallback: {
+        baseUrl: "https://gateway.test/v1",
+        apiKey: "secret-2",
+        model: "model-b-free",
+        freeModels: ["model-b-free"],
+      },
+    });
+
+    await expect(pooled.complete(request)).rejects.toMatchObject({ status: 502 });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it("caps a quota-horizon Retry-After so a monthly 429 fails fast instead of wedging", async () => {
     // Gateway reports the reset is ~16 days away; waiting would hang forever.
     const fetchMock = vi
@@ -273,6 +320,73 @@ describe("OpencodeClient request body", () => {
       { type: "text", text: "这是什么" },
       { type: "image_url", image_url: { url: "https://example.test/a.png" } },
     ]);
+  });
+
+  it("folds tool history into text for the opencode.ai gateway (Responses translation rejects tool items)", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(completion("ok")));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = new OpencodeClient({
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      apiKey: "secret",
+      model: "test-model",
+    });
+
+    await gateway.complete({
+      ...request,
+      messages: [
+        { role: "user", content: "把字幕加上" },
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: "call_1", type: "function", function: { name: "add_caption", arguments: "{\"text\":\"hi\"}" } }],
+        },
+        { role: "tool", toolCallId: "call_1", name: "add_caption", content: "{\"ok\":true}" },
+      ],
+    });
+
+    const init = (fetchMock.mock.calls[0]?.[1] ?? {}) as RequestInit;
+    const body = JSON.parse(String(init.body));
+    expect(body.messages[1]).toEqual({
+      role: "assistant",
+      content: "[tool_call add_caption id=call_1] {\"text\":\"hi\"}",
+    });
+    expect(body.messages[2]).toEqual({
+      role: "user",
+      content: "[tool_result add_caption id=call_1] {\"ok\":true}",
+    });
+    expect(JSON.stringify(body.messages)).not.toContain("tool_calls");
+    expect(JSON.stringify(body.messages)).not.toContain("\"role\":\"tool\"");
+  });
+
+  it("flattens raw proxied chat tool messages for the opencode.ai gateway", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(completion("ok")));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = new OpencodeClient({
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      apiKey: "secret",
+      model: "test-model",
+    });
+
+    await gateway.chatRaw({
+      messages: [
+        { role: "user", content: "hi" },
+        {
+          role: "assistant",
+          content: "let me look",
+          tool_calls: [{ id: "call_1", type: "function", function: { name: "lookup", arguments: "{}" } }],
+        },
+        { role: "tool", tool_call_id: "call_1", name: "lookup", content: [{ type: "text", text: "found" }] },
+      ],
+    });
+
+    const init = (fetchMock.mock.calls[0]?.[1] ?? {}) as RequestInit;
+    const body = JSON.parse(String(init.body));
+    expect(body.messages[1]).toEqual({
+      role: "assistant",
+      content: "let me look\n[tool_call lookup id=call_1] {}",
+    });
+    expect(body.messages[2]).toEqual({ role: "user", content: "[tool_result lookup id=call_1] found" });
+    expect(JSON.stringify(body.messages)).not.toContain("tool_calls");
   });
 });
 
@@ -435,6 +549,21 @@ describe("OpencodeClient account failover", () => {
       url: "https://free.test/v1/chat/completions",
       auth: "Bearer person-key",
       model: "free-model",
+    });
+  });
+
+  it("fails over on a 401 auth error instead of retrying the same account", async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response("invalid api key", { status: 401 }))
+      .mockImplementation(() => Promise.resolve(jsonResponse(completion("from personal"))));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(failoverClient().complete(request)).resolves.toMatchObject({ content: "from personal" });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(lastCall(fetchMock)).toMatchObject({
+      url: "https://free.test/v1/chat/completions",
+      auth: "Bearer person-key",
     });
   });
 

@@ -1,4 +1,5 @@
 import type { BlendMode } from "./types";
+import { perfRecord } from "../perf";
 
 export interface RGBColor {
   r: number;
@@ -96,10 +97,12 @@ export class CompositeEngine {
     }
 
     const result = await createImageBitmap(this.canvas);
+    const processingTime = performance.now() - startTime;
+    perfRecord("compositor.canvas2d", processingTime);
 
     return {
       image: result,
-      processingTime: performance.now() - startTime,
+      processingTime,
       layerCount,
     };
   }

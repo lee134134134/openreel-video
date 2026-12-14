@@ -13,6 +13,8 @@
     "deploy:preview": "pnpm build && pnpm --filter @openreel/web deploy:preview",
     "test": "pnpm -r test:run",
     "test:watch": "pnpm -r test",
+    "perf": "pnpm --filter @openreel/core perf",
+    "perf:report": "pnpm --filter @openreel/core perf:report",
     "lint": "pnpm -r lint",
     "spell": "cspell --no-progress --gitignore \"apps/**/*.{ts,tsx,js,mjs,cjs,md}\" \"packages/**/*.{ts,tsx,js,mjs,cjs,md}\" \"services/**/*.{ts,tsx,js,mjs,cjs,md,py}\" \"docs/**/*.md\" \"*.md\"",
     "check:mobile-offline": "node scripts/check-mobile-offline.mjs",

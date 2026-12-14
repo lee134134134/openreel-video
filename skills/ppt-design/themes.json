@@ -1,0 +1,117 @@
+{
+  "version": "1.0",
+  "default": "midnight",
+  "themes": {
+    "midnight": {
+      "label": "午夜蓝",
+      "palette": {
+        "background": "#12172B",
+        "surface": "rgba(255, 255, 255, 0.08)",
+        "surfaceStrong": "rgba(255, 255, 255, 0.14)",
+        "textPrimary": "#EEF1F8",
+        "textSecondary": "#A9B3C9",
+        "accent": "#5B8CFF",
+        "accentText": "#0E1220",
+        "hairline": "rgba(255, 255, 255, 0.18)"
+      },
+      "ratio": { "dominant": 60, "secondary": 30, "accent": 10 },
+      "fonts": {
+        "family": "\"Inter\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weightTitle": 600,
+        "weightBody": 400
+      },
+      "typeScale": {
+        "baseHeight": 1080,
+        "title": 72,
+        "body": 32,
+        "detail": 20
+      },
+      "grid": { "margin": 0.08, "gutter": 32, "columns": 12 },
+      "whitespace": { "min": 0.35, "max": 0.45, "target": 0.4 },
+      "motion": {
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "chapterTransition": "cut",
+        "fadeMs": 250
+      },
+      "promptSuffix": "deep midnight-blue gradient backdrop, soft cinematic vignette, subtle cool rim light, generous empty negative space on the left",
+      "negativeSuffix": "text, letters, numbers, words, caption, subtitle, watermark, signature, logo, ui, interface, frame, border, clutter, busy composition"
+    },
+    "charcoal": {
+      "label": "深炭灰",
+      "palette": {
+        "background": "#1C1D21",
+        "surface": "rgba(255, 255, 255, 0.07)",
+        "surfaceStrong": "rgba(255, 255, 255, 0.13)",
+        "textPrimary": "#F1F0EC",
+        "textSecondary": "#A8A6A0",
+        "accent": "#FFB454",
+        "accentText": "#221605",
+        "hairline": "rgba(255, 255, 255, 0.16)"
+      },
+      "ratio": { "dominant": 60, "secondary": 30, "accent": 10 },
+      "fonts": {
+        "family": "\"Inter\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weightTitle": 600,
+        "weightBody": 400
+      },
+      "typeScale": {
+        "baseHeight": 1080,
+        "title": 72,
+        "body": 32,
+        "detail": 20
+      },
+      "grid": { "margin": 0.08, "gutter": 32, "columns": 12 },
+      "whitespace": { "min": 0.35, "max": 0.45, "target": 0.4 },
+      "motion": {
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "chapterTransition": "cut",
+        "fadeMs": 250
+      },
+      "promptSuffix": "dark charcoal studio backdrop, soft directional key light, gentle vignette, generous empty negative space on the left",
+      "negativeSuffix": "text, letters, numbers, words, caption, subtitle, watermark, signature, logo, ui, interface, frame, border, clutter, busy composition"
+    },
+    "warm-umber": {
+      "label": "暖棕灰",
+      "palette": {
+        "background": "#26221C",
+        "surface": "rgba(255, 248, 236, 0.07)",
+        "surfaceStrong": "rgba(255, 248, 236, 0.13)",
+        "textPrimary": "#F3EEE6",
+        "textSecondary": "#B7AC9C",
+        "accent": "#E8654F",
+        "accentText": "#1F0B07",
+        "hairline": "rgba(255, 248, 236, 0.16)"
+      },
+      "ratio": { "dominant": 60, "secondary": 30, "accent": 10 },
+      "fonts": {
+        "family": "\"Inter\", \"Noto Sans SC\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif",
+        "weightTitle": 600,
+        "weightBody": 400
+      },
+      "typeScale": {
+        "baseHeight": 1080,
+        "title": 72,
+        "body": 32,
+        "detail": 20
+      },
+      "grid": { "margin": 0.08, "gutter": 32, "columns": 12 },
+      "whitespace": { "min": 0.35, "max": 0.45, "target": 0.4 },
+      "motion": {
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "easing": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "chapterTransition": "cut",
+        "fadeMs": 250
+      },
+      "promptSuffix": "warm dark umber backdrop, soft window light, subtle film grain, generous empty negative space on the left",
+      "negativeSuffix": "text, letters, numbers, words, caption, subtitle, watermark, signature, logo, ui, interface, frame, border, clutter, busy composition"
+    }
+  }
+}

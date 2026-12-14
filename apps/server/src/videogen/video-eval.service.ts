@@ -5,6 +5,7 @@ import type { VideoEvalReport, VideogenPlan } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { run } from "../render/ffmpeg.utils";
+import { detectSubtitleConflicts } from "../render/subtitle-layout";
 
 /**
  * Automatic self-check that runs right after a videogen job finishes. It uses
@@ -88,6 +89,22 @@ export class VideoEvalService {
     if (durationDrift > 0.35) {
       issues.push(`成片时长与计划偏差较大（计划 ${plannedDuration.toFixed(1)}s / 实际 ${durationSec.toFixed(1)}s）`);
       suggestions.push("按 TTS 实测时长回写镜头 duration，或拆分过长旁白");
+    }
+    // Subtitle layout: bottom-center, safe area, at most two short lines.
+    if (width > 0 && height > 0) {
+      const subtitleIssues = (plan.scenes ?? []).flatMap((scene, index) => {
+        const text = String(scene.subtitle ?? scene.narration ?? "").trim();
+        return detectSubtitleConflicts({ text, width, height }).map(
+          (conflict) => `第 ${index + 1} 镜字幕：${conflict.message}`,
+        );
+      });
+      if (subtitleIssues.length) {
+        issues.push(...subtitleIssues.slice(0, 3));
+        suggestions.push("精简字幕文案或拆分长句：保持下方居中、最多两行");
+        checks.push({ name: "subtitle_layout", passed: false, detail: subtitleIssues.slice(0, 3).join("；") });
+      } else {
+        checks.push({ name: "subtitle_layout", passed: true, detail: "字幕均在安全区且不超过两行" });
+      }
     }
     if (!issues.length) suggestions.push("画面运动、清晰度与音画结构均达标，可直接交付");
 

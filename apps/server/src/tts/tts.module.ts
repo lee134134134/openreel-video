@@ -1,4 +1,5 @@
-import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Res } from "@nestjs/common";
+import type { Response } from "express";
 import type { LlmChatRequest, LlmChatResult } from "@openreel/plugin-sdk";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -6,12 +7,17 @@ import { TtsRegistry } from "../registry/registry.module";
 import { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
+import { SqliteService } from "../database/database.module";
+import { GenerationJobsService } from "../jobs/generation-jobs.service";
 import { LlmModule } from "../llm/llm.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { mapPool } from "../common/async-pool";
 import { MockTtsAdapter } from "./mock-tts.adapter";
-import { IndexTts2Adapter } from "./indextts2.adapter";
+import { IndexTts2Adapter, TtsAbortedError } from "./indextts2.adapter";
+import { ChatTtsAdapter, chatTtsUrl } from "./chattts.adapter";
 import { CosyVoiceAdapter } from "./cosyvoice.adapter";
+import { SqliteTtsChunkCache } from "./tts-chunk-cache";
+import { SqliteTtsSegmentLedger, reconcileTtsLedger } from "./tts-segment-ledger";
 import { builtinTtsContext, resolveTts } from "./adapter-context";
 
 import { toSpokenNarration } from "./spoken-text";
@@ -40,6 +46,8 @@ interface SynthesizeBody {
   styleDegree?: number;
   /** Reference audio for voice cloning (local path, URL or base64). */
   promptWav?: string;
+  /** Separate emotion/prosody reference audio (identity stays promptWav). */
+  emotionPromptWav?: string;
 }
 
 interface SpeakBody extends SynthesizeBody {
@@ -51,7 +59,7 @@ interface SpeakBody extends SynthesizeBody {
   format?: "wav" | "mp3";
 }
 
-type TtsJobStatus = "queued" | "running" | "done" | "failed";
+type TtsJobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
 interface TtsJobRecord {
   id: string;
@@ -67,6 +75,12 @@ interface TtsJobRecord {
   voiceId?: string;
   uploadId?: string;
   error?: string;
+  /** 0..1 across synthesized chunks; absent until the first chunk finishes. */
+  progress?: number;
+  chunkDone?: number;
+  chunkTotal?: number;
+  /** Automatic resume attempts after a network/sleep interruption. */
+  attempts?: number;
   /** Normalized request kept until the job finishes. */
   input?: SpeakBody;
 }
@@ -83,7 +97,18 @@ interface ScriptBody {
   concurrency?: number;
 }
 
+const ORALIZE_JOB_KIND = "oralize_script";
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** How many times a sleep/network-interrupted TTS job resumes by itself. */
+const MAX_TTS_AUTO_RESUME = Math.max(0, Number(process.env.INDEXTTS2_MAX_AUTO_RESUME ?? 3) || 0);
+
+/** Errors that mean "the machine slept / the local service blipped", not "bad input". */
+function isTransientTtsError(message: string): boolean {
+  return /超时|timeout|socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed|服务不可达|连接中断|网络|429|正忙|busy|restart|重启/i.test(
+    message,
+  );
+}
 
 /** One oralization call can take minutes; give it room and retry once. */
 const SCRIPT_TIMEOUT_MS = 300_000;
@@ -107,12 +132,25 @@ function normalizeSpeakText(body: SpeakBody): string {
 }
 
 @Controller("tts")
-export class TtsController {
+export class TtsController implements OnModuleInit {
   constructor(
     private readonly registry: TtsRegistry,
     private readonly storage: StorageService,
     private readonly llm: OpencodeClient,
+    private readonly sqlite: SqliteService,
+    private readonly generationJobs: GenerationJobsService,
   ) {}
+
+  /**
+   * Recover jobs persisted by a previous process. A long CPU synthesis can run
+   * for hours; a server restart must not turn it into a "task not found" error
+   * in the still-open page. Running jobs are re-queued and the UI keeps polling
+   * the same id, so the task stays 进行中 without a page refresh.
+   */
+  onModuleInit(): void {
+    this.restoreJobs();
+    this.resumeOralizeJobs();
+  }
 
   @Get("adapters")
   adapters(): unknown {
@@ -134,6 +172,27 @@ export class TtsController {
     return out;
   }
 
+  @Get("preview/:voiceId")
+  async preview(@Param("voiceId") voiceId: string, @Res() res: Response): Promise<void> {
+    const id = decodeURIComponent(voiceId);
+    // Only ChatTTS voices have cached previews; the service generates the
+    // sample once (tens of seconds on CPU) and serves the wav afterwards.
+    let upstream: globalThis.Response;
+    try {
+      upstream = await fetch(`${chatTtsUrl()}/preview/${encodeURIComponent(id)}`);
+    } catch {
+      res.status(503).json({ error: "ChatTTS 服务不可用" });
+      return;
+    }
+    if (!upstream.ok) {
+      res.status(upstream.status).json({ error: `预览生成失败 (${upstream.status})` });
+      return;
+    }
+    res.setHeader("Content-Type", "audio/wav");
+    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.send(Buffer.from(await upstream.arrayBuffer()));
+  }
+
   @Post("synthesize")
   async synthesize(@Body() body: SynthesizeBody): Promise<unknown> {
     if (!body?.text?.trim()) throw new BadRequestException("text 不能为空");
@@ -144,9 +203,12 @@ export class TtsController {
       const result = await adapter.synthesize(body.text, {
         voiceId: body.voiceId || "default",
         speed: body.speed,
-        emotion: body.emotion ?? "neutral",
-        styleDegree: typeof body.styleDegree === "number" ? Math.max(0.5, Math.min(0.6, body.styleDegree)) : 0.55,
+        // Leave undefined when the caller did not choose: the adapter then
+        // applies the per-voice emotion map before the global default.
+        emotion: body.emotion,
+        styleDegree: typeof body.styleDegree === "number" ? Math.max(0.3, Math.min(0.9, body.styleDegree)) : 0.55,
         promptWav: body.promptWav,
+        emotionPromptWav: body.emotionPromptWav,
       }, { dir, basename: crypto.randomUUID() }, builtinTtsContext);
       const name = path.basename(result.audioPath);
       return {
@@ -166,9 +228,71 @@ export class TtsController {
    *
    * The document is split into ordered sections, each rewritten in parallel,
    * then expanded in further passes until the spoken minimum is reached.
+   * The job (input + result) lives in SQLite, so a restart can resume it.
    */
   @Post("script")
   async script(@Body() body: ScriptBody): Promise<unknown> {
+    const markdown = String(body?.markdown ?? body?.text ?? "").trim();
+    if (!markdown) throw new BadRequestException("markdown 不能为空");
+    const job = this.generationJobs.create(
+      ORALIZE_JOB_KIND,
+      { ...body, markdown, text: undefined },
+      { stage: "生成口播稿" },
+    );
+    return this.runOralizeJob(job.id, body);
+  }
+
+  @Get("script/jobs")
+  listScriptJobs(): unknown {
+    return this.generationJobs.list(ORALIZE_JOB_KIND);
+  }
+
+  @Get("script/jobs/:id")
+  scriptJob(@Param("id") id: string): unknown {
+    const job = this.generationJobs.get(id);
+    if (!job) throw new NotFoundException("口播稿任务不存在或已过期");
+    return job;
+  }
+
+  private resumeOralizeJobs(): void {
+    for (const job of this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND)) {
+      if (!job.input) continue;
+      this.generationJobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+      // Defer: the LLM client is ready, but do not block Nest startup.
+      setTimeout(() => {
+        void this.runOralizeJob(job.id, job.input!).catch((err) => {
+          this.generationJobs.update(job.id, {
+            status: "failed",
+            stage: "失败",
+            error: String((err as Error)?.message ?? err),
+          });
+        });
+      }, 0);
+    }
+  }
+
+  private async runOralizeJob(jobId: string, body: ScriptBody): Promise<unknown> {
+    const existing = this.generationJobs.get(jobId);
+    if (existing?.output) {
+      this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1 });
+      return existing.output;
+    }
+    this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
+    try {
+      const output = await this.generateOralScript(body);
+      this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
+      return output;
+    } catch (err) {
+      this.generationJobs.update(jobId, {
+        status: "failed",
+        stage: "失败",
+        error: String((err as Error)?.message ?? err),
+      });
+      throw err;
+    }
+  }
+
+  private async generateOralScript(body: ScriptBody): Promise<unknown> {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
     if (!hasOpencodeCredentials(this.llm)) {
@@ -198,7 +322,15 @@ export class TtsController {
             style: body.style,
           }),
         });
-        return result.content ?? "";
+        const content = String(result.content ?? "").trim();
+        if (!content) {
+          // A free model can answer with nothing (reasoning-only, filtered or
+          // truncated). Keep the document flowing with the source text
+          // instead of turning the whole script empty.
+          fallbackSections += 1;
+          return toSpokenNarration(section);
+        }
+        return content;
       } catch (err) {
         // One bad section must not lose the whole document.
         fallbackSections += 1;
@@ -303,50 +435,296 @@ export class TtsController {
       input: { ...body, text, markdown: undefined },
     });
     this.pruneJobs();
+    this.persistJobs();
     // One job at a time: the local TTS service serializes generation anyway.
-    this.queue = this.queue.then(() => this.runJob(id)).catch(() => undefined);
+    this.enqueue(id);
     return { id, chars: text.length };
+  }
+
+  /** All known jobs (newest first) so a restored page can see background work. */
+  @Get("jobs")
+  listJobs(): unknown {
+    return [...this.jobs.values()]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 20)
+      .map((job) => this.jobView(job));
   }
 
   @Get("jobs/:id")
   job(@Param("id") id: string): unknown {
     const job = this.jobs.get(id);
     if (!job) throw new NotFoundException("配音任务不存在或已过期");
+    return this.jobView(job);
+  }
+
+  /** Per-segment audit trail persisted in SQLite (quality metrics, status). */
+  @Get("jobs/:id/segments")
+  jobSegments(@Param("id") id: string): unknown {
+    if (!this.jobs.has(id)) throw new NotFoundException("配音任务不存在或已过期");
+    const ledger = new SqliteTtsSegmentLedger(this.sqlite);
+    return { summary: ledger.summary(id), segments: ledger.list(id) };
+  }
+
+  /** Re-run a failed/cancelled job from its retained text; cached chunks are reused. */
+  @Post("jobs/:id/retry")
+  retryJob(@Param("id") id: string): unknown {
+    const job = this.jobs.get(id);
+    if (!job) throw new NotFoundException("配音任务不存在或已过期");
+    if (job.status === "queued" || job.status === "running") return this.jobView(job);
+    if (!job.input) {
+      throw new BadRequestException(
+        "该任务没有保留原始文本，无法重试；请重新提交文本（已完成的分段会从缓存复用，不会从头生成）",
+      );
+    }
+    job.status = "queued";
+    job.error = undefined;
+    job.startedAt = undefined;
+    job.finishedAt = undefined;
+    job.progress = 0;
+    job.chunkDone = undefined;
+    job.chunkTotal = undefined;
+    job.attempts = 0;
+    this.persistJobs();
+    this.enqueue(id);
+    return this.jobView(job);
+  }
+
+  /**
+   * Stop a queued/running job. The in-flight segment is aborted; every
+   * finished, validated segment stays in the SQLite cache, so POST
+   * /tts/jobs/:id/retry resumes without re-synthesizing them.
+   */
+  @Post("jobs/:id/cancel")
+  cancelJob(@Param("id") id: string): unknown {
+    const job = this.jobs.get(id);
+    if (!job) throw new NotFoundException("配音任务不存在或已过期");
+    if (job.status === "done" || job.status === "failed" || job.status === "cancelled") {
+      return this.jobView(job);
+    }
+    this.aborts.get(id)?.abort();
+    job.status = "cancelled";
+    job.error = undefined;
+    job.finishedAt = Date.now();
+    this.persistJobs();
+    return this.jobView(job);
+  }
+
+  private jobView(job: TtsJobRecord): unknown {
     const started = job.startedAt ?? job.createdAt;
+    const elapsedSec = Math.round(((job.finishedAt ?? Date.now()) - started) / 1000);
+    const progress = job.status === "done" ? 1 : (job.progress ?? 0);
+    const etaSec =
+      job.status === "running" && progress > 0.02 && progress < 1
+        ? Math.round((elapsedSec * (1 - progress)) / progress)
+        : undefined;
     return {
       id: job.id,
       status: job.status,
       chars: job.chars,
-      elapsedSec: Math.round(((job.finishedAt ?? Date.now()) - started) / 1000),
+      progress,
+      chunkDone: job.chunkDone,
+      chunkTotal: job.chunkTotal,
+      elapsedSec,
+      etaSec,
       durationSec: job.durationSec,
       url: job.url,
       uploadId: job.uploadId,
       error: job.error,
+      attempts: job.attempts ?? 0,
+      retryable: (job.status === "failed" || job.status === "cancelled") && Boolean(job.input),
+      cancellable: job.status === "queued" || job.status === "running",
+      createdAt: job.createdAt,
+      updatedAt: job.finishedAt ?? job.startedAt ?? job.createdAt,
     };
   }
 
   private readonly jobs = new Map<string, TtsJobRecord>();
+  /** Abort handles for running jobs (user cancel). */
+  private readonly aborts = new Map<string, AbortController>();
   private queue: Promise<void> = Promise.resolve();
+
+  private enqueue(id: string): void {
+    this.queue = this.queue.then(() => this.runJob(id)).catch(() => undefined);
+  }
+
+  private restoreJobs(): void {
+    try {
+      const rows = this.sqlite
+        .get()
+        .prepare("SELECT record FROM tts_jobs ORDER BY created_at ASC")
+        .all() as Array<{ record?: string }>;
+      for (const row of rows) {
+        if (!row.record) continue;
+        const job = JSON.parse(String(row.record)) as TtsJobRecord;
+        if (!job?.id) continue;
+        if (job.status === "running") {
+          // The process died mid-job: requeue instead of leaving a zombie.
+          if (!job.input) continue;
+          job.status = "queued";
+          job.startedAt = undefined;
+          job.finishedAt = undefined;
+          job.error = undefined;
+        } else if (
+          job.status === "failed" &&
+          job.input &&
+          (job.attempts ?? 0) < MAX_TTS_AUTO_RESUME &&
+          isTransientTtsError(job.error ?? "")
+        ) {
+          // Sleep/wake or a TTS container restart can surface as a failed
+          // request. The chunk cache keeps completed work, so resume instead
+          // of making the user press retry.
+          job.status = "queued";
+          job.startedAt = undefined;
+          job.finishedAt = undefined;
+        }
+        if (job.status === "queued" && !job.input) continue;
+        if (job.status === "queued" && job.input) {
+          // Reconcile the segment ledger with the durable chunk cache before
+          // resuming: a crash between cache.put and ledger.done (or a pruned
+          // cache entry) must not cause a double synthesis or a skipped segment.
+          try {
+            const report = reconcileTtsLedger(
+              new SqliteTtsSegmentLedger(this.sqlite),
+              new SqliteTtsChunkCache(this.sqlite),
+              job.id,
+            );
+            if (report.recovered || report.reset || report.relinked) {
+              console.log(
+                `[tts] 任务 ${job.id.slice(0, 8)} 分段对账: 恢复 ${report.recovered} / 重置 ${report.reset} / 重链 ${report.relinked}`,
+              );
+            }
+          } catch (err) {
+            console.warn(`[tts] 分段对账失败（继续续跑）: ${String((err as Error)?.message ?? err)}`);
+          }
+        }
+        this.jobs.set(job.id, job);
+      }
+      this.pruneJobs();
+      // Defer the queue kick-off to a macrotask: the TTS adapters are
+      // registered in TtsModule.onModuleInit, which may run after this hook.
+      const pending = [...this.jobs.values()].filter((job) => job.status === "queued").map((job) => job.id);
+      if (pending.length) setTimeout(() => pending.forEach((id) => this.enqueue(id)), 0);
+      this.persistJobs();
+    } catch (err) {
+      console.warn(`[tts] 恢复配音任务失败: ${String((err as Error)?.message ?? err)}`);
+    }
+  }
+
+  /**
+   * Persist job state to SQLite so a restart can restore in-flight work.
+   * The whole job record is stored as JSON; status/updated_at are duplicated
+   * as columns so the table stays inspectable and prunable.
+   */
+  private persistJobs(): void {
+    try {
+      const db = this.sqlite.get();
+      const now = this.sqlite.now();
+      const upsert = db.prepare(
+        `INSERT INTO tts_jobs (id, status, record, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           status = excluded.status,
+           record = excluded.record,
+           updated_at = excluded.updated_at`,
+      );
+      db.exec("BEGIN");
+      try {
+        for (const job of this.jobs.values()) {
+          upsert.run(
+            job.id,
+            job.status,
+            JSON.stringify(job),
+            new Date(job.createdAt).toISOString(),
+            now,
+          );
+        }
+        const known = new Set([...this.jobs.keys()]);
+        const ids = db.prepare("SELECT id FROM tts_jobs").all() as Array<{ id?: string }>;
+        const remove = db.prepare("DELETE FROM tts_jobs WHERE id = ?");
+        const removeSegments = db.prepare("DELETE FROM tts_job_segments WHERE job_id = ?");
+        for (const row of ids) {
+          if (row.id && !known.has(String(row.id))) {
+            remove.run(String(row.id));
+            // Do not leave ledger rows behind for a pruned job.
+            removeSegments.run(String(row.id));
+          }
+        }
+        db.exec("COMMIT");
+      } catch (err) {
+        db.exec("ROLLBACK");
+        throw err;
+      }
+    } catch (err) {
+      console.warn(`[tts] 保存配音任务状态失败: ${String((err as Error)?.message ?? err)}`);
+    }
+  }
 
   private async runJob(id: string): Promise<void> {
     const job = this.jobs.get(id);
     if (!job || job.status !== "queued" || !job.input) return;
+    const abort = new AbortController();
+    this.aborts.set(id, abort);
     job.status = "running";
     job.startedAt = Date.now();
+    job.attempts = (job.attempts ?? 0) + 1;
+    this.persistJobs();
+    let lastPersist = 0;
     try {
-      const result = await this.synthesizeSpeech(job.input);
+      const result = await this.synthesizeSpeech(job.input, (done, total) => {
+        job.chunkDone = done;
+        job.chunkTotal = total;
+        job.progress = total > 0 ? Math.max(0, Math.min(0.99, done / total)) : undefined;
+        const now = Date.now();
+        // Throttle disk writes: a 25k script is ~30 chunks, each carrying the
+        // full input text in the persisted record.
+        if (done === total || now - lastPersist > 2_000) {
+          lastPersist = now;
+          this.persistJobs();
+        }
+      }, abort.signal, job.id);
       job.status = "done";
+      job.progress = 1;
       job.url = result.url;
       job.audioPath = result.audioPath;
       job.durationSec = result.durationSec;
       job.voiceId = result.voiceId;
       job.uploadId = result.uploadId;
+      job.error = undefined;
     } catch (err) {
-      job.status = "failed";
-      job.error = String((err as Error)?.message ?? err);
+      const message = String((err as Error)?.message ?? err);
+      const aborted = abort.signal.aborted || err instanceof TtsAbortedError;
+      if (aborted) {
+        // User pressed 中断: keep the input and the cached segments so the
+        // job can be resumed without starting over. Do not overwrite a newer
+        // state when the user already re-queued it.
+        if (job.status === "running") {
+          job.status = "cancelled";
+          job.error = undefined;
+          job.finishedAt = Date.now();
+        }
+      } else if (isTransientTtsError(message) && (job.attempts ?? 0) < MAX_TTS_AUTO_RESUME) {
+        // Keep the job queued (not failed): a restart, sleep/wake or TTS
+        // container blip should continue the same long script.
+        job.status = "queued";
+        job.error = `自动续跑（${job.attempts}/${MAX_TTS_AUTO_RESUME}）：${message}`;
+        job.startedAt = undefined;
+        job.finishedAt = undefined;
+        const delay = Math.min(30_000, 2_000 * 2 ** Math.max(0, (job.attempts ?? 1) - 1));
+        setTimeout(() => this.enqueue(id), delay);
+      } else {
+        job.status = "failed";
+        job.error = message;
+        job.finishedAt = Date.now();
+      }
     } finally {
-      job.finishedAt = Date.now();
-      job.input = undefined;
+      this.aborts.delete(id);
+      // Keep the text for failed/queued/cancelled jobs so the UI can resume;
+      // completed chunks are reused from the chunk cache.
+      if (job.status === "done") {
+        job.finishedAt = Date.now();
+        job.input = undefined;
+      }
+      this.persistJobs();
     }
   }
 
@@ -355,7 +733,7 @@ export class TtsController {
     const MAX_JOBS = 20;
     if (this.jobs.size <= MAX_JOBS) return;
     const finished = [...this.jobs.values()]
-      .filter((job) => job.status === "done" || job.status === "failed")
+      .filter((job) => job.status === "done" || job.status === "failed" || job.status === "cancelled")
       .sort((a, b) => a.createdAt - b.createdAt);
     for (const job of finished) {
       if (this.jobs.size <= MAX_JOBS) break;
@@ -363,7 +741,12 @@ export class TtsController {
     }
   }
 
-  private async synthesizeSpeech(body: SpeakBody): Promise<{
+  private async synthesizeSpeech(
+    body: SpeakBody,
+    onProgress?: (done: number, total: number) => void,
+    signal?: AbortSignal,
+    jobId?: string,
+  ): Promise<{
     audioPath: string;
     url: string;
     durationSec: number;
@@ -382,9 +765,17 @@ export class TtsController {
       const voice = await adapter.synthesize(text, {
         voiceId: body.voiceId || "default",
         speed: body.speed,
-        emotion: body.emotion ?? "neutral",
-        styleDegree: typeof body.styleDegree === "number" ? Math.max(0.5, Math.min(0.6, body.styleDegree)) : 0.55,
+        // The narration pipeline is MP3 end-to-end; WAV only on explicit request.
+        format: body.format ?? "mp3",
+        // Undefined lets the adapter pick the per-voice emotion, then the
+        // global default; an explicit request still wins.
+        emotion: body.emotion,
+        styleDegree: typeof body.styleDegree === "number" ? Math.max(0.3, Math.min(0.9, body.styleDegree)) : 0.55,
         promptWav: body.promptWav,
+        emotionPromptWav: body.emotionPromptWav,
+        onProgress,
+        signal,
+        jobId,
       }, { dir, basename: base }, builtinTtsContext);
 
       let finalPath = voice.audioPath;
@@ -407,8 +798,11 @@ export class TtsController {
         }
       }
 
-      if (body.format === "mp3") {
-        const mp3 = finalPath.replace(/\.wav$/i, ".mp3");
+      // The narration pipeline already returns MP3; only adapters that emit
+      // WAV need the extra encode (MP3 is the default format).
+      const wantMp3 = (body.format ?? "mp3") === "mp3";
+      if (wantMp3 && !/\.mp3$/i.test(finalPath)) {
+        const mp3 = finalPath.replace(/\.[a-z0-9]+$/i, ".mp3");
         await run(["-y", "-i", finalPath, "-c:a", "libmp3lame", "-b:a", "192k", mp3], { command: process.env.FFMPEG_PATH || "ffmpeg", timeoutSec: 600 });
         if (fs.existsSync(mp3)) {
           // The intermediate WAV is hundreds of MB for a 25k script.
@@ -451,13 +845,23 @@ export class TtsController {
 export class TtsModule implements OnModuleInit {
   constructor(
     private readonly registry: TtsRegistry,
+    private readonly sqlite: SqliteService,
     private readonly gpuLock: GpuResourceLockService,
   ) {}
 
   onModuleInit(): void {
     // Local TTS first: indexTTS2 default; CosyVoice optional (COSYVOICE_URL).
+    // Segments are validated before they are cached, and the cache lives in
+    // SQLite so a restart keeps every finished segment.
     this.registry.register(new MockTtsAdapter());
-    this.registry.register(new IndexTts2Adapter({ gpuLock: this.gpuLock }));
+    this.registry.register(
+      new IndexTts2Adapter({
+        cache: new SqliteTtsChunkCache(this.sqlite),
+        ledger: new SqliteTtsSegmentLedger(this.sqlite),
+        gpuLock: this.gpuLock,
+      }),
+    );
+    this.registry.register(new ChatTtsAdapter());
     if (process.env.COSYVOICE_URL) {
       this.registry.register(new CosyVoiceAdapter());
     }

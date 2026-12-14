@@ -69,6 +69,19 @@ export function useProjectRecovery() {
     setState((prev) => ({ ...prev, availableSaves: [], showDialog: false }));
   }, []);
 
+  /** Delete one snapshot so the dialog stops re-appearing on every refresh. */
+  const clearSave = useCallback(async (saveId: string) => {
+    await autoSaveManager.clearSave(saveId);
+    setState((prev) => {
+      const availableSaves = prev.availableSaves.filter((save) => save.id !== saveId);
+      return {
+        ...prev,
+        availableSaves,
+        showDialog: availableSaves.length > 0 ? prev.showDialog : false,
+      };
+    });
+  }, []);
+
   return {
     isChecking: state.isChecking,
     availableSaves: state.availableSaves,
@@ -76,5 +89,6 @@ export function useProjectRecovery() {
     recover,
     dismiss,
     clearAll,
+    clearSave,
   };
 }

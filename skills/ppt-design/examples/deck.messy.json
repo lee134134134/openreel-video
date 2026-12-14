@@ -1,0 +1,43 @@
+{
+  "version": "1.0",
+  "theme": "unknown-theme",
+  "slides": [
+    {
+      "id": "slide-1",
+      "layout": "freeform",
+      "title": "这是一个明显超过十二个汉字的超长标题需要被压缩处理",
+      "bullets": [
+        "第一条要点也特别特别长超过了十五个汉字的限制需要处理",
+        "第二条",
+        "第三条",
+        "第四条",
+        "第五条",
+        "第六条"
+      ],
+      "narration": ""
+    },
+    {
+      "id": "s02",
+      "layout": "data_chart",
+      "title": "缺少图表"
+    },
+    {
+      "id": "s03",
+      "layout": "three_cards",
+      "title": "卡片不足",
+      "bullets": ["只有一条"]
+    },
+    {
+      "id": "s04",
+      "layout": "split_left_right",
+      "title": "缺图留白",
+      "bullets": ["留白四成"]
+    },
+    {
+      "id": "s04",
+      "layout": "hero_quote",
+      "title": "金句页",
+      "bullets": ["多余的一条", "再多余的一条"]
+    }
+  ]
+}

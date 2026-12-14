@@ -11,7 +11,7 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LlmError, OpencodeClient, type OpencodeAccountConfig } from "./opencode.client";
-import { isFreeModel, isExcludedModel } from "./opencode-free-models";
+import { isFreeModel, orderFreeModels } from "./opencode-free-models";
 import { StorageService } from "../storage/storage.service";
 
 interface ModelOption {
@@ -155,6 +155,16 @@ export class ModelsController {
       const freeDifference = Number(isFreeModel(right.id)) - Number(isFreeModel(left.id));
       return freeDifference || left.label.localeCompare(right.label);
     });
+    // Preferred free models (subq, iceman) first, in pool order.
+    const rank = new Map(orderFreeModels(all.map((model) => model.id)).map((id, index) => [id, index]));
+    all.sort((left, right) => {
+      const leftRank = rank.get(left.id);
+      const rightRank = rank.get(right.id);
+      if (leftRank === undefined && rightRank === undefined) return 0;
+      if (leftRank === undefined) return 1;
+      if (rightRank === undefined) return -1;
+      return leftRank - rightRank;
+    });
     this.cache = { models: all, expiresAt: Date.now() + MODEL_CACHE_MS };
     return all;
   }
@@ -173,15 +183,15 @@ export class ModelsController {
     const fallback = this.client.fallback;
     // Fetch models from both accounts fresh each time.
     const primaryAdvertised = await this.fetchModels(primary);
-    const primaryFreeModels = primaryAdvertised.map((m) => m.id).filter((id) => isFreeModel(id) && !isExcludedModel(id));
+    const primaryFreeModels = orderFreeModels(primaryAdvertised.map((m) => m.id));
     const knownPrimary = primary.freeModels ?? [];
-    let allFreeModels = [...new Set([...knownPrimary, ...primaryFreeModels])];
+    let allFreeModels = orderFreeModels([...knownPrimary, ...primaryFreeModels]);
     let fallbackFreeModels: string[] = [];
     if (fallback) {
       const fallbackAdvertised = await this.fetchModels(fallback);
-      fallbackFreeModels = fallbackAdvertised.map((m) => m.id).filter((id) => isFreeModel(id) && !isExcludedModel(id));
+      fallbackFreeModels = orderFreeModels(fallbackAdvertised.map((m) => m.id));
       const knownFallback = fallback.freeModels ?? [];
-      allFreeModels = [...new Set([...allFreeModels, ...knownFallback, ...fallbackFreeModels])];
+      allFreeModels = orderFreeModels([...allFreeModels, ...knownFallback, ...fallbackFreeModels]);
     }
     // Prefer the route that actually served the last request; it already
     // survived account/model failover.

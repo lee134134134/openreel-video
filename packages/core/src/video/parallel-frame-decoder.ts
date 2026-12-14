@@ -4,6 +4,7 @@ import type {
   WorkerResponse,
 } from "./decode-worker";
 import { createDecodeWorkerUrl } from "./decode-worker";
+import { resolveWorkerCount } from "../workers/pool-size";
 
 export interface FrameDecodeRequest {
   clipId: string;
@@ -64,10 +65,10 @@ export class ParallelFrameDecoder {
   private requestIdCounter = 0;
   private mediabunnyAvailable = false;
 
-  constructor(private workerCount: number = 4) {
+  constructor(private workerCount: number = resolveWorkerCount(globalThis.navigator?.hardwareConcurrency ?? 4)) {
     this.workerCount = Math.max(
       1,
-      Math.min(workerCount, navigator.hardwareConcurrency || 4),
+      Math.min(workerCount, globalThis.navigator?.hardwareConcurrency || workerCount),
     );
   }
 
@@ -421,7 +422,9 @@ let parallelDecoderInstance: ParallelFrameDecoder | null = null;
 
 export function getParallelFrameDecoder(): ParallelFrameDecoder {
   if (!parallelDecoderInstance) {
-    const workerCount = Math.min(4, navigator.hardwareConcurrency || 4);
+    const workerCount = resolveWorkerCount(globalThis.navigator?.hardwareConcurrency ?? 4, {
+      maxWorkers: 8,
+    });
     parallelDecoderInstance = new ParallelFrameDecoder(workerCount);
   }
   return parallelDecoderInstance;

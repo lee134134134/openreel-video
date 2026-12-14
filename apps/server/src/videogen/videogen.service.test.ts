@@ -123,4 +123,15 @@ describe("VideogenService project scoping", () => {
     expect(job.projectId).toBe("p1");
     expect(service.list("p1").map((item) => item.id)).toContain(job.id);
   });
+
+  it("listRecoverable returns only queued/running jobs", () => {
+    const running = service.create(plan);
+    const queued = service.create(plan);
+    const done = service.create(plan);
+    service.update(running.id, { state: "running" });
+    service.update(queued.id, { state: "queued" });
+    service.update(done.id, { state: "done" });
+
+    expect(service.listRecoverable().map((job) => job.id).sort()).toEqual([running.id, queued.id].sort());
+  });
 });

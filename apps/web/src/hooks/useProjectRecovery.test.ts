@@ -14,6 +14,7 @@ const { autoSaveManager, clearAllStorage } = vi.hoisted(() => ({
       isRecovery: true,
     }]),
     clearAllSaves: vi.fn(async () => {}),
+    clearSave: vi.fn(async () => {}),
   },
   clearAllStorage: vi.fn(async () => {}),
 }));
@@ -36,6 +37,18 @@ describe("Project recovery cleanup", () => {
     await act(async () => { await result.current.clearAll(); });
 
     expect(autoSaveManager.clearAllSaves).toHaveBeenCalledOnce();
+    expect(clearAllStorage).not.toHaveBeenCalled();
+    expect(result.current.availableSaves).toEqual([]);
+    expect(result.current.showDialog).toBe(false);
+  });
+
+  it("removes one deleted snapshot and closes when none remain", async () => {
+    const { result } = renderHook(() => useProjectRecovery());
+    await waitFor(() => expect(result.current.showDialog).toBe(true));
+
+    await act(async () => { await result.current.clearSave("save-1"); });
+
+    expect(autoSaveManager.clearSave).toHaveBeenCalledWith("save-1");
     expect(clearAllStorage).not.toHaveBeenCalled();
     expect(result.current.availableSaves).toEqual([]);
     expect(result.current.showDialog).toBe(false);

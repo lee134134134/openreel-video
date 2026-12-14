@@ -1,6 +1,7 @@
 import type { Effect, Transform } from "../types/timeline";
 import type { Renderer, RenderLayer } from "./renderer-factory";
 import type { BlendMode } from "./types";
+import { perfRecord } from "../perf";
 
 export interface GPUCompositeLayer {
   id: string;
@@ -277,6 +278,7 @@ export class GPUCompositor {
     const result = await this.renderer.endFrame();
 
     const duration = performance.now() - startTime;
+    perfRecord("compositor.gpu", duration);
     this.recordCompositeDuration(duration);
     this.stats.layersComposited = layersComposited;
     this.isDirty = false;

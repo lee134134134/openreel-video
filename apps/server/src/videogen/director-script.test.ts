@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import type { LlmChatResult } from "@openreel/plugin-sdk";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
+import type { GenerationJobsService } from "../jobs/generation-jobs.service";
 import type { OpencodeClient } from "../llm/opencode.client";
 
 function fakeClient(content: string): OpencodeClient {
@@ -64,6 +65,32 @@ describe("PromptDirectorService", () => {
 });
 
 describe("ScriptService", () => {
+  const fakeJobs = (): GenerationJobsService => {
+    const rows = new Map<string, Record<string, unknown>>();
+    return {
+      create: (kind: string, input: unknown, options: Record<string, unknown> = {}) => {
+        const job = {
+          id: "job-1",
+          kind,
+          status: "queued",
+          progress: 0,
+          input,
+          createdAt: "now",
+          updatedAt: "now",
+          ...options,
+        };
+        rows.set(job.id, job);
+        return job;
+      },
+      get: (id: string) => rows.get(id),
+      update: (id: string, patch: Record<string, unknown>) => {
+        const next = { ...(rows.get(id) ?? {}), ...patch };
+        rows.set(id, next);
+        return next;
+      },
+      listRecoverable: () => [],
+    } as unknown as GenerationJobsService;
+  };
   const original = { ...process.env };
   beforeEach(() => {
     delete process.env.OPENCODE_API_KEY;
@@ -76,7 +103,7 @@ describe("ScriptService", () => {
 
   it("adapts an article with a deterministic offline screenplay", async () => {
     const director = new PromptDirectorService(fakeClient(""));
-    const service = new ScriptService(fakeClient(""), director);
+    const service = new ScriptService(fakeClient(""), director, fakeJobs());
     const article = "清晨，老人推开灯塔的铁门。海风很冷。\n傍晚，他点亮了灯。\n船只安全靠岸。";
     const result = await service.adaptArticle({ article, title: "灯塔守望", sceneCount: 3 });
     expect(result.script.title).toBe("灯塔守望");
@@ -101,7 +128,7 @@ describe("ScriptService", () => {
       estimatedDurationSec: 12,
     });
     const director = new PromptDirectorService(fakeClient("{}"));
-    const service = new ScriptService(fakeClient(payload), director);
+    const service = new ScriptService(fakeClient(payload), director, fakeJobs());
     const result = await service.adaptArticle({ article: "灯塔守塔人的故事。他推开门。灯亮了。", sceneCount: 2 });
     expect(result.script.title).toBe("AI 改编短片");
     expect(result.script.characters[0].name).toBe("守塔人");

@@ -35,9 +35,20 @@ export class FFT {
   }
 
   forward(input: Float32Array): { real: Float32Array; imag: Float32Array } {
+    const real = new Float32Array(this.size);
+    const imag = new Float32Array(this.size);
+    this.forwardInto(input, real, imag);
+    return { real, imag };
+  }
+
+  /**
+   * Allocation-free forward transform: writes into caller-owned buffers so
+   * hot loops (noise reduction, beat detection) can reuse them across frames.
+   */
+  forwardInto(input: Float32Array, real: Float32Array, imag: Float32Array): void {
     const n = this.size;
-    const real = new Float32Array(n);
-    const imag = new Float32Array(n);
+    // The bit-reversal pass only writes real[], so imag must be cleared.
+    imag.fill(0);
 
     for (let i = 0; i < n; i++) {
       real[this.reverseTable[i]] = input[i] || 0;
@@ -66,8 +77,6 @@ export class FFT {
         }
       }
     }
-
-    return { real, imag };
   }
 
   inverse(real: Float32Array, imag: Float32Array): Float32Array {
@@ -113,14 +122,17 @@ export class FFT {
   }
 
   getMagnitude(real: Float32Array, imag: Float32Array): Float32Array {
-    const halfSize = this.size / 2;
-    const magnitude = new Float32Array(halfSize);
-
-    for (let i = 0; i < halfSize; i++) {
-      magnitude[i] = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]);
-    }
-
+    const magnitude = new Float32Array(this.size / 2);
+    this.getMagnitudeInto(real, imag, magnitude);
     return magnitude;
+  }
+
+  /** Allocation-free magnitude: writes the half-spectrum into `out`. */
+  getMagnitudeInto(real: Float32Array, imag: Float32Array, out: Float32Array): void {
+    const halfSize = this.size / 2;
+    for (let i = 0; i < halfSize; i++) {
+      out[i] = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]);
+    }
   }
 
   getPower(real: Float32Array, imag: Float32Array): Float32Array {

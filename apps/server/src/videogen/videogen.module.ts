@@ -9,6 +9,8 @@ import { LocalComposeAdapter } from "./local-compose.adapter";
 import { CinematicAdapter } from "./cinematic.adapter";
 import { VideoEvalService } from "./video-eval.service";
 import { ComfyUiService } from "./comfyui/service";
+import { ComfyUiEnvironmentService } from "./comfyui/environment";
+import { ComfyUiInstallerService } from "./comfyui/installer";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
@@ -32,6 +34,8 @@ export class VideogenController {
     private readonly scripts: ScriptService,
     private readonly live: LiveService,
     private readonly keyframeAnimation: KeyframeAnimationService,
+    private readonly comfyEnvironment: ComfyUiEnvironmentService,
+    private readonly comfyInstaller: ComfyUiInstallerService,
     private readonly comfy: ComfyUiService,
   ) {}
 
@@ -44,6 +48,22 @@ export class VideogenController {
   @Post("scripts")
   adaptArticle(@Body() body: AdaptArticleArgs): Promise<unknown> {
     return this.scripts.adaptArticle(body);
+  }
+
+  /** Durable screenplay/storyboard jobs (SQLite-backed, resumed after restart). */
+  @Get("script-jobs")
+  scriptJobs(): unknown {
+    return this.scripts.listJobs();
+  }
+
+  @Get("script-jobs/:id")
+  scriptJob(@Param("id") id: string): unknown {
+    return this.scripts.getJob(id);
+  }
+
+  @Post("script-jobs/:id/retry")
+  retryScriptJob(@Param("id") id: string): unknown {
+    return this.scripts.retry(id);
   }
 
   @Post("jobs")
@@ -235,6 +255,27 @@ export class VideogenController {
     return { ...result, url: `/api/files/${rel.replace(/^\/+/, "")}` };
   }
 
+  /** Read-only ComfyUI environment probe (nodes, custom_nodes dir, Python). */
+  @Get("comfyui/environment")
+  comfyUiEnvironment(): Promise<unknown> {
+    return this.comfyEnvironment.probe();
+  }
+
+  /** Dry-run custom-node install plan; returns a one-time confirmation token. */
+  @Post("comfyui/install/plan")
+  comfyUiInstallPlan(@Body() body: { nodeClasses?: string[]; workflowFile?: string }): Promise<unknown> {
+    return this.comfyInstaller.plan(body ?? {});
+  }
+
+  /** Execute a confirmed plan (whitelisted sources, rollback on failure). */
+  @Post("comfyui/install/execute")
+  comfyUiInstallExecute(@Body() body: { planId?: string; confirmationToken?: string }): Promise<unknown> {
+    return this.comfyInstaller.execute({
+      planId: String(body?.planId ?? ""),
+      confirmationToken: String(body?.confirmationToken ?? ""),
+    });
+  }
+
   /**
    * Animate existing keyframe image(s) into a 24fps video clip.
    * Priority: ComfyUI I2V/FLF2V (local) -> configured VIDEO_* I2V -> local frame interpolation.
@@ -277,6 +318,26 @@ export class VideogenController {
       ...result,
       videoUrl: `/api/files/${rel.replace(/^\/+/, "")}`,
     };
+  }
+
+  /** Audio-driven talking head: presenter frame + narration audio -> lip-synced MP4. */
+  @Post("lipsync")
+  async lipSync(@Body() body: { image: string; audio: string; prompt?: string; fps?: number; outputName?: string }): Promise<unknown> {
+    const image = this.resolveMediaPath(String(body?.image ?? ""));
+    const audio = this.resolveMediaPath(String(body?.audio ?? ""));
+    const outDir = path.join(this.storage.uploadDir(), "lipsync");
+    this.storage.ensureDir(outDir);
+    const name = String(body?.outputName ?? `lipsync-${Date.now()}`).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `lipsync-${Date.now()}`;
+    const output = path.join(outDir, name.endsWith(".mp4") ? name : `${name}.mp4`);
+    const result = await this.comfy.generateLipSync({
+      image,
+      audio,
+      prompt: body?.prompt ? String(body.prompt) : undefined,
+      fps: body?.fps ? Number(body.fps) : undefined,
+      output,
+    });
+    const dataDir = path.dirname(this.storage.uploadDir());
+    return { ...result, videoUrl: `/api/files/${path.relative(dataDir, result.path).replace(/\\/g, "/")}` };
   }
 
   private resolveMediaPath(value: string): string {
@@ -363,6 +424,8 @@ function fmtSrt(sec: number): string {
     LocalComposeAdapter,
     VideoEvalService,
     ComfyUiService,
+    ComfyUiEnvironmentService,
+    ComfyUiInstallerService,
     PromptDirectorService,
     ScriptService,
     LiveService,
@@ -382,6 +445,8 @@ export class VideogenModule implements OnModuleInit {
     private readonly storage: StorageService,
     private readonly evaluator: VideoEvalService,
     private readonly scripts: ScriptService,
+    private readonly comfyEnvironment: ComfyUiEnvironmentService,
+    private readonly comfyInstaller: ComfyUiInstallerService,
   ) {}
 
   onModuleInit(): void {
@@ -400,6 +465,10 @@ export class VideogenModule implements OnModuleInit {
         keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
       }),
     });
+    // Restore jobs interrupted by a server restart before registering tools so
+    // the adapters above are ready when execute() resolves them.
+    this.scripts.resumeAfterRestart();
+    this.videogen.resumeAfterRestart();
     this.tools.register({
       name: "adapt_article_to_video",
       description: "把用户粘贴的文章改编成短片剧本与分镜计划（自动识别角色、锁定形象、生成可直接渲染的提示词），返回后以卡片展示供用户确认",
@@ -481,6 +550,29 @@ export class VideogenModule implements OnModuleInit {
         const revised = await this.proposals.revisePlan(job.plan, feedback);
         return { basedOn: job.id, originalTitle: job.plan?.options?.title, plan: revised };
       },
+    });
+    // Read-only probe + dry-run plan: the agent may inspect and propose, but
+    // never installs anything itself (execute needs a user confirmation token).
+    this.tools.register({
+      name: "probe_comfyui_environment",
+      description: "探查本地 ComfyUI 状态：版本、Python、已装节点、custom_nodes 目录与可写性、口型驱动工作流是否就绪",
+      parameters: { type: "object", properties: {} },
+      execute: async () => this.comfyEnvironment.probe(),
+    });
+    this.tools.register({
+      name: "plan_comfyui_node_install",
+      description: "为缺失的 ComfyUI 节点生成 dry-run 安装计划（不会安装）。真正安装需用户确认后由 /api/videogen/comfyui/install/execute 执行",
+      parameters: {
+        type: "object",
+        properties: {
+          nodeClasses: { type: "array", items: { type: "string" }, description: "缺失的节点类名" },
+          workflowFile: { type: "string", description: "也可以传入工作流 JSON 路径，自动比对缺失节点" },
+        },
+      },
+      execute: async (args) => this.comfyInstaller.plan({
+        nodeClasses: Array.isArray(args.nodeClasses) ? args.nodeClasses.map(String) : undefined,
+        workflowFile: args.workflowFile ? String(args.workflowFile) : undefined,
+      }),
     });
   }
 }

@@ -1,4 +1,5 @@
 import type { CurvePoint } from "../types/effects";
+import { initWasmColorGrade, WasmColorGrade } from "../wasm/color-grade";
 
 export interface ColorWheelValues {
   shadows: { r: number; g: number; b: number };
@@ -300,6 +301,75 @@ export interface CpuGradingStages {
   hsl?: HSLValues;
 }
 
+export function applyLutToPixels(data: Uint8ClampedArray, lut: LUTData): void {
+    const lutSize = lut.size;
+    const lutData = lut.data;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const r = data[i] / 255;
+      const g = data[i + 1] / 255;
+      const b = data[i + 2] / 255;
+
+      const rIdx = r * (lutSize - 1);
+      const gIdx = g * (lutSize - 1);
+      const bIdx = b * (lutSize - 1);
+
+      const r0 = Math.floor(rIdx);
+      const g0 = Math.floor(gIdx);
+      const b0 = Math.floor(bIdx);
+
+      const r1 = Math.min(r0 + 1, lutSize - 1);
+      const g1 = Math.min(g0 + 1, lutSize - 1);
+      const b1 = Math.min(b0 + 1, lutSize - 1);
+
+      const rFrac = rIdx - r0;
+      const gFrac = gIdx - g0;
+      const bFrac = bIdx - b0;
+
+      const getLutValue = (
+        ri: number,
+        gi: number,
+        bi: number,
+        channel: number,
+      ): number => {
+        const idx = (bi * lutSize * lutSize + gi * lutSize + ri) * 3 + channel;
+        return lutData[idx] / 255;
+      };
+
+      const interpolateChannel = (channel: number): number => {
+        const c00 =
+          getLutValue(r0, g0, b0, channel) * (1 - rFrac) +
+          getLutValue(r1, g0, b0, channel) * rFrac;
+        const c01 =
+          getLutValue(r0, g0, b1, channel) * (1 - rFrac) +
+          getLutValue(r1, g0, b1, channel) * rFrac;
+        const c10 =
+          getLutValue(r0, g1, b0, channel) * (1 - rFrac) +
+          getLutValue(r1, g1, b0, channel) * rFrac;
+        const c11 =
+          getLutValue(r0, g1, b1, channel) * (1 - rFrac) +
+          getLutValue(r1, g1, b1, channel) * rFrac;
+        const c0 = c00 * (1 - gFrac) + c10 * gFrac;
+        const c1 = c01 * (1 - gFrac) + c11 * gFrac;
+        return c0 * (1 - bFrac) + c1 * bFrac;
+      };
+
+      const lutR = interpolateChannel(0);
+      const lutG = interpolateChannel(1);
+      const lutB = interpolateChannel(2);
+
+      data[i] = Math.round(
+        (r * (1 - lut.intensity) + lutR * lut.intensity) * 255,
+      );
+      data[i + 1] = Math.round(
+        (g * (1 - lut.intensity) + lutG * lut.intensity) * 255,
+      );
+      data[i + 2] = Math.round(
+        (b * (1 - lut.intensity) + lutB * lut.intensity) * 255,
+      );
+    }
+}
+
 export class ColorGradingEngine {
   private canvas: OffscreenCanvas | null = null;
   private gl: WebGL2RenderingContext | null = null;
@@ -313,6 +383,8 @@ export class ColorGradingEngine {
 
   private _cpuCanvas: OffscreenCanvas | null = null;
   private _cpuCtx: OffscreenCanvasRenderingContext2D | null = null;
+  private colorGradeWasm: WasmColorGrade | null = null;
+  private colorGradeWasmInitStarted = false;
 
   constructor(width: number = 1920, height: number = 1080) {
     this.width = width;
@@ -547,72 +619,8 @@ export class ColorGradingEngine {
   }
 
   private applyLutToData(data: Uint8ClampedArray, lut: LUTData): void {
-    const lutSize = lut.size;
-    const lutData = lut.data;
-
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i] / 255;
-      const g = data[i + 1] / 255;
-      const b = data[i + 2] / 255;
-
-      const rIdx = r * (lutSize - 1);
-      const gIdx = g * (lutSize - 1);
-      const bIdx = b * (lutSize - 1);
-
-      const r0 = Math.floor(rIdx);
-      const g0 = Math.floor(gIdx);
-      const b0 = Math.floor(bIdx);
-
-      const r1 = Math.min(r0 + 1, lutSize - 1);
-      const g1 = Math.min(g0 + 1, lutSize - 1);
-      const b1 = Math.min(b0 + 1, lutSize - 1);
-
-      const rFrac = rIdx - r0;
-      const gFrac = gIdx - g0;
-      const bFrac = bIdx - b0;
-
-      const getLutValue = (
-        ri: number,
-        gi: number,
-        bi: number,
-        channel: number,
-      ): number => {
-        const idx = (bi * lutSize * lutSize + gi * lutSize + ri) * 3 + channel;
-        return lutData[idx] / 255;
-      };
-
-      const interpolateChannel = (channel: number): number => {
-        const c00 =
-          getLutValue(r0, g0, b0, channel) * (1 - rFrac) +
-          getLutValue(r1, g0, b0, channel) * rFrac;
-        const c01 =
-          getLutValue(r0, g0, b1, channel) * (1 - rFrac) +
-          getLutValue(r1, g0, b1, channel) * rFrac;
-        const c10 =
-          getLutValue(r0, g1, b0, channel) * (1 - rFrac) +
-          getLutValue(r1, g1, b0, channel) * rFrac;
-        const c11 =
-          getLutValue(r0, g1, b1, channel) * (1 - rFrac) +
-          getLutValue(r1, g1, b1, channel) * rFrac;
-        const c0 = c00 * (1 - gFrac) + c10 * gFrac;
-        const c1 = c01 * (1 - gFrac) + c11 * gFrac;
-        return c0 * (1 - bFrac) + c1 * bFrac;
-      };
-
-      const lutR = interpolateChannel(0);
-      const lutG = interpolateChannel(1);
-      const lutB = interpolateChannel(2);
-
-      data[i] = Math.round(
-        (r * (1 - lut.intensity) + lutR * lut.intensity) * 255,
-      );
-      data[i + 1] = Math.round(
-        (g * (1 - lut.intensity) + lutG * lut.intensity) * 255,
-      );
-      data[i + 2] = Math.round(
-        (b * (1 - lut.intensity) + lutB * lut.intensity) * 255,
-      );
-    }
+    if (this.colorGradeWasm?.applyLut(data, lut.data, lut.size, lut.intensity)) return;
+    applyLutToPixels(data, lut);
   }
 
   private applyHslToData(data: Uint8ClampedArray, hsl: HSLValues): void {
@@ -937,6 +945,16 @@ export class ColorGradingEngine {
   private ensureInitialized(): void {
     if (!this.initialized) {
       this.initialize();
+    }
+    if (!this.colorGradeWasmInitStarted) {
+      this.colorGradeWasmInitStarted = true;
+      void initWasmColorGrade()
+        .then((available) => {
+          if (available) this.colorGradeWasm = new WasmColorGrade();
+        })
+        .catch(() => {
+          // JS fallback stays in place.
+        });
     }
   }
 

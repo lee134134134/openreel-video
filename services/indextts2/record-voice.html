@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>录制参考音色 · IndexTTS2</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0b0d10;
+      --card: #14181d;
+      --line: #272d35;
+      --fg: #f2f5f8;
+      --muted: #98a2ad;
+      --accent: #63e6be;
+      --danger: #ff6b6b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px;
+      background: radial-gradient(1200px 600px at 50% -10%, #16222a, var(--bg));
+      color: var(--fg);
+      font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .card {
+      width: min(680px, 100%);
+      padding: 32px;
+      border: 1px solid var(--line);
+      border-radius: 24px;
+      background: color-mix(in srgb, var(--card) 92%, transparent);
+      box-shadow: 0 24px 80px rgba(0, 0, 0, .35);
+    }
+    h1 { margin: 0 0 6px; font-size: 26px; letter-spacing: -.02em; }
+    p { margin: 0; color: var(--muted); }
+    .script {
+      margin: 20px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: #0f1317;
+      color: #d8dee5;
+    }
+    .script strong { color: var(--fg); }
+    .stage {
+      display: grid;
+      place-items: center;
+      gap: 10px;
+      min-height: 150px;
+      margin: 8px 0 18px;
+      border: 1px dashed var(--line);
+      border-radius: 18px;
+    }
+    .timer { font: 600 44px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; }
+    .status { color: var(--muted); text-align: center; min-height: 24px; }
+    .meter { width: min(420px, 80%); height: 8px; overflow: hidden; border-radius: 999px; background: #20262d; }
+    .meter > i { display: block; width: 0%; height: 100%; border-radius: inherit; background: var(--accent); transition: width 80ms linear; }
+    .row { display: flex; flex-wrap: wrap; gap: 10px; }
+    button {
+      appearance: none;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      padding: 12px 18px;
+      background: #1b2128;
+      color: var(--fg);
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary { border-color: transparent; background: var(--accent); color: #06231b; }
+    button.danger { border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); color: var(--danger); }
+    button:disabled { opacity: .45; cursor: default; }
+    audio { width: 100%; margin-top: 16px; }
+    .result {
+      display: none;
+      margin-top: 16px;
+      padding: 12px 14px;
+      border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+      border-radius: 12px;
+      background: color-mix(in srgb, var(--accent) 8%, transparent);
+      color: #c8fff1;
+      overflow-wrap: anywhere;
+    }
+    .error { color: var(--danger); }
+    code { color: #d8dee5; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>录制你的声音</h1>
+    <p>安静环境，单人说话，6–10 秒。录完会自动上传，不需要手动保存。</p>
+
+    <div class="script">
+      <strong>可以照这段读：</strong><br />
+      大家好，我是这个视频的配音。今天我们来聊一聊，怎样用更自然的声音做一条短视频。
+    </div>
+
+    <div class="stage">
+      <div class="timer" id="timer">00.0s</div>
+      <div class="meter"><i id="level"></i></div>
+      <div class="status" id="status">准备好后点「开始录音」，会有 3 秒倒计时。</div>
+    </div>
+
+    <div class="row">
+      <button class="primary" id="record">开始录音</button>
+      <button class="danger" id="stop" disabled>停止</button>
+    </div>
+
+    <audio id="playback" controls hidden></audio>
+    <div class="result" id="result"></div>
+
+    <p style="margin-top:18px;font-size:13px">
+      录完后回到对话，我会把它处理成参考音色并重启配音服务。
+    </p>
+  </main>
+
+  <script>
+    const MAX_MS = 10000;
+    const MIN_MS = 3000;
+    const COUNTDOWN_SEC = 3;
+    const $ = (id) => document.getElementById(id);
+    const recordBtn = $("record");
+    const stopBtn = $("stop");
+    const timerEl = $("timer");
+    const statusEl = $("status");
+    const levelEl = $("level");
+    const resultEl = $("result");
+    const playback = $("playback");
+
+    let stream = null;
+    let recorder = null;
+    let chunks = [];
+    let startedAt = 0;
+    let tick = null;
+    let countdown = null;
+    let audioCtx = null;
+    let analyser = null;
+    let meterRaf = 0;
+
+    function setStatus(text, error = false) {
+      statusEl.textContent = text;
+      statusEl.classList.toggle("error", error);
+    }
+
+    function fmt(ms) {
+      return `${(ms / 1000).toFixed(1)}s`;
+    }
+
+    function pickMime() {
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/mp4",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+      ];
+      return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || "";
+    }
+
+    async function openMic() {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+        throw new Error("这个浏览器不支持麦克风录音。");
+      }
+      const preferred = {
+        echoCancellation: false,
+        // Browser noise suppression keeps room hiss out of the cloned voice;
+        // gain control stays off so the level remains the speaker's own.
+        noiseSuppression: true,
+        autoGainControl: false,
+        channelCount: 1,
+      };
+      try {
+        return await navigator.mediaDevices.getUserMedia({ audio: preferred });
+      } catch {
+        return await navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+    }
+
+    function startMeter() {
+      audioCtx = new AudioContext();
+      const source = audioCtx.createMediaStreamSource(stream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      const data = new Uint8Array(analyser.fftSize);
+      const draw = () => {
+        analyser.getByteTimeDomainData(data);
+        let peak = 0;
+        for (const v of data) peak = Math.max(peak, Math.abs(v - 128) / 128);
+        levelEl.style.width = `${Math.min(100, Math.round(peak * 140))}%`;
+        meterRaf = requestAnimationFrame(draw);
+      };
+      draw();
+    }
+
+    function stopMeter() {
+      cancelAnimationFrame(meterRaf);
+      analyser = null;
+      if (audioCtx) void audioCtx.close().catch(() => {});
+      audioCtx = null;
+      levelEl.style.width = "0%";
+    }
+
+    function releaseMic() {
+      stream?.getTracks().forEach((track) => track.stop());
+      stream = null;
+    }
+
+    function clearTimers() {
+      if (tick) clearInterval(tick);
+      if (countdown) clearInterval(countdown);
+      tick = null;
+      countdown = null;
+    }
+
+    async function start() {
+      if (recorder || countdown) return;
+      resultEl.style.display = "none";
+      playback.hidden = true;
+      try {
+        stream = await openMic();
+        startMeter();
+        let remaining = COUNTDOWN_SEC;
+        setStatus(`准备… ${remaining}`);
+        timerEl.textContent = "00.0s";
+        countdown = setInterval(() => {
+          remaining -= 1;
+          if (remaining > 0) {
+            setStatus(`准备… ${remaining}`);
+            return;
+          }
+          clearInterval(countdown);
+          countdown = null;
+          beginCapture();
+        }, 1000);
+      } catch (err) {
+        releaseMic();
+        stopMeter();
+        setStatus(err instanceof Error ? err.message : "无法打开麦克风。", true);
+      }
+    }
+
+    function beginCapture() {
+      const mimeType = pickMime();
+      recorder = new MediaRecorder(stream, {
+        ...(mimeType ? { mimeType } : {}),
+        audioBitsPerSecond: 192000,
+      });
+      chunks = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size) chunks.push(event.data);
+      };
+      recorder.onstop = () => void finish();
+      recorder.start(200);
+      startedAt = performance.now();
+      recordBtn.disabled = true;
+      stopBtn.disabled = false;
+      setStatus("录音中… 请自然地说 6–10 秒");
+      tick = setInterval(() => {
+        const elapsed = performance.now() - startedAt;
+        timerEl.textContent = fmt(elapsed);
+        if (elapsed >= MAX_MS) stop();
+      }, 100);
+    }
+
+    function stop() {
+      if (countdown) {
+        clearTimers();
+        releaseMic();
+        stopMeter();
+        setStatus("已取消。");
+        return;
+      }
+      if (recorder && recorder.state !== "inactive") recorder.stop();
+    }
+
+    async function finish() {
+      clearTimers();
+      const elapsed = performance.now() - startedAt;
+      const type = recorder?.mimeType || chunks[0]?.type || "audio/webm";
+      const blob = new Blob(chunks, { type });
+      recorder = null;
+      chunks = [];
+      releaseMic();
+      stopMeter();
+      recordBtn.disabled = false;
+      stopBtn.disabled = true;
+      timerEl.textContent = fmt(elapsed);
+
+      if (elapsed < MIN_MS || blob.size < 1024) {
+        setStatus("太短了，请至少说 3 秒再停止。", true);
+        return;
+      }
+      playback.src = URL.createObjectURL(blob);
+      playback.hidden = false;
+      setStatus("正在上传…");
+      try {
+        const res = await fetch("/upload", {
+          method: "POST",
+          headers: { "Content-Type": blob.type },
+          body: blob,
+        });
+        if (!res.ok) throw new Error(await res.text());
+        const data = await res.json();
+        resultEl.textContent = `已保存：${data.path}（${(data.bytes / 1024).toFixed(0)} KB）`;
+        resultEl.style.display = "block";
+        setStatus("上传完成。回到对话即可。");
+      } catch (err) {
+        setStatus(`上传失败：${err instanceof Error ? err.message : String(err)}`, true);
+      }
+    }
+
+    recordBtn.addEventListener("click", () => void start());
+    stopBtn.addEventListener("click", stop);
+    window.__voiceRecorder = { start, stop };
+  </script>
+</body>
+</html>

@@ -135,6 +135,47 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 
 </details>
 
+## 技术栈与实现
+
+### 仓库形态
+- **Monorepo**：pnpm workspace（`pnpm@11.7.0`，根 Node `>=18`；`apps/server` 要求 Node `>=22.13`）。
+- **目录**：`apps/*`（应用）、`packages/*`（共享包）、`services/*`（本地 Python 服务）、`plugins/*`（发布连接器插件）、`infra/*`、`docs/*`。
+- **工程工具**：TypeScript（各包版本不完全一致）、Vitest、Playwright（`apps/studio` e2e）、oxlint/eslint、cspell、GitHub Actions（CI / Docker 镜像发布）。
+
+### 前端（Web / Desktop / 其他应用）
+- **`apps/web`（浏览器编辑器）**：React 19 + Vite 8 + TypeScript；Zustand 状态管理；应用内路由（welcome/templates/recent/editor/share）；Tailwind CSS v4 + `@openreel/ui`（Radix UI 组件封装）+ Astryx Design（`@astryxdesign/core` / `theme-neutral`）；动效/可视化用 framer-motion、GSAP、Three.js、`@paper-design/shaders-react`；Markdown 渲染（react-markdown/remark-gfm）；可部署到 Cloudflare Pages（Wrangler）。通过 `VITE_OPENREEL_SERVER_URL`（默认 `/api`）调用后端。
+- **`apps/desktop`（桌面端）**：Electron 33 + electron-builder + tsup。Renderer 复用 `apps/web` 构建产物（`OPENREEL_DESKTOP=1`）；主进程提供自定义协议/导航守卫/单实例/GPU 缓存迁移/崩溃上报/自动更新/菜单与窗口控制/未保存保护；IPC 以 zod schema 契约化；集成 FFmpeg sidecar（分段导出/拼接）、Aurora 预览与序列渲染、Keychain、媒体探测/转码/代理、Rigging 后端、内置 MCP Server，并暴露 `openreel-mcp` CLI。
+- **`apps/studio`**：React 19 + Vite 5 + Tailwind 3 的 Studio 工作台（含 Playwright e2e）。
+- **`apps/image`**：React 19 + Vite 5 + Tailwind 3 的图像编辑器（`@openreel/image-core`、Radix UI、`@imgly/background-removal`）。
+- **`apps/cloud`**：Cloudflare Worker + Hono；提供 marketplace/studio/events/crash 与模板 API；绑定 Cloudflare R2（templates/shares/assets/crashes）与 AI binding（`api.openreel.video`）。
+
+### 核心引擎与共享包
+- **`packages/core`（`@openreel/core`）**：前后共享的编辑引擎（TypeScript ESM）。覆盖 timeline/media/video/audio/graphics/text/effects/export/playback/storage/editing/animation/analysis/ai 等领域模块。
+- **核心技术**：MediaBunny、`@ffmpeg/ffmpeg`（wasm）、WebCodecs / WebGPU / Web Audio（浏览器能力）、Three.js、GSAP、ONNX Runtime Web、Mediapipe、`polygon-clipping`、immer、idb-keyval；WASM 子模块（fft/wav/beat-detection）用 AssemblyScript 构建。
+- **共享包**：`ui`（Radix + CVA + tailwind-merge 组件库）、`agent`/`agent-runner`（AI 编辑 agent 与 CLI）、`creation-schema`/`creation-agent`/`creation-bindings`/`creation-core`（创作协议与 C++20 原生内核，CMake/native+wasm）、`image-core`、`fxpkg`、`plugin-sdk`（共享协议/DTO）。
+
+### 后端（`apps/server`，NestJS）
+- **框架**：NestJS 11（Express 平台）+ TypeScript（CommonJS 构建），`ts-node` 开发；`class-validator`/`class-transformer`、`multer`、`rxjs`、`dotenv`。
+- **数据/存储**：内置 `node:sqlite`（默认数据目录 `~/.openreel/server`，含 DB、uploads、jobs 产物）；`/api/files/*` 提供产物与上传文件访问（含 COEP 兼容的 CORS/CORP 处理）。
+- **模块**：Settings/Database/Jobs/Registry + Projects/Storage/LLM/Videogen/TTS/Render/Publish/Plugins/Orchestration/Materials/Health/Tasks。
+- **LLM/Agent**：LangChain + OpenAI 兼容网关（默认 OpenCode）；支持多账号/多 free 模型路由池、粘滞路由与错误冷却回退；`/api/agent/stream` 以 SSE 输出 Agent 事件。
+- **Videogen（成片）**：分镜计划/文章改编/提示词导演 → 角色锚点与关键帧（ComfyUI 优先，云端图像回退）→ 视频生成（ComfyUI I2V/FLF2V，Wan/LTX 工作流）→ FFmpeg 合成；支持连续性圣经、末帧衔接、质量自检（ffprobe + freeze/black detect + 可选视觉 LLM）。
+- **TTS**：适配器化（默认 indexTTS2，本地；含 mock 等兜底/扩展）；长文分段、质检、缓存、分段账本与后台任务续跑。
+- **渲染队列**：FFmpeg/ffprobe 转码与拼装、字幕烧录（drawtext/libass 降级）、SSE 进度。
+- **发布/插件**：插件化发布连接器（YouTube/TikTok/X/B站/抖音/小红书等）；凭据以 `OPENREEL_SECRET` AES-256-GCM 加密入库；插件可启停/重载。
+
+### 本地 AI/媒体服务与部署
+- **`services/indextts2`**：Python FastAPI + Docker 本地 TTS（`:8787`，`/health`、`/synthesize`），支持情绪/参考音频克隆。
+- **`services/motion`**：Python + OpenCV 2.5D 视差运镜（供静态图生成动态镜头）。
+- **`services/chattts`**：ChatTTS Docker 服务（仓库保留的可选适配器/服务）。
+- **编排**：`docker-compose.yml` 提供 `web(nginx) + server + indextts2`（可选 `comfyui` profile）；另有 Intel Mac / prod 变体与镜像发布工作流。FFmpeg/ffprobe 为服务端必需依赖。
+
+### 端到端实现流（简版）
+1. **本地编辑**：Web/Desktop 前端基于 `@openreel/core` 在浏览器内完成时间线编辑、预览与导出（WebCodecs/WebGPU/Web Audio/FFmpeg wasm/MediaBunny），状态由 Zustand + 本地存储/恢复管理。
+2. **桌面增强**：同一 Web UI 在 Electron 中运行，导出与媒体能力通过 IPC 调用原生 FFmpeg/系统能力；并可通过 MCP 暴露给外部 Agent。
+3. **AI 生成链路**：前端调用 NestJS `/api`（SSE Agent、分镜成片、TTS、渲染、发布）；服务端编排 LLM + ComfyUI/indexTTS2 + FFmpeg 产出素材/成片，落盘到数据目录并回传前端。
+4. **发布**：服务端通过插件连接器发布到第三方平台，并跟踪发布记录与状态。
+
 ## Help shape Open Video
 
 **Found a bug?** [Open an issue](https://github.com/Augani/openreel-video/issues/new) with what you tried, what happened, your browser or desktop version, and steps to reproduce it.

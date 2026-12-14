@@ -1,37 +1,69 @@
-export type WasmWavExports = {
-  encodeWav16Mono(
-    samples: Float32Array,
-    output: Uint8Array,
-    dataOffset: number,
-  ): void;
+import { createWasmArena } from "../arena";
+
+/**
+ * Raw WebAssembly ABI: array parameters are pointers (i32) into linear
+ * memory. `allocate*` returns the array object pointer and `dataStart*`
+ * resolves its payload pointer for JS views. Passing JS arrays directly to
+ * these exports coerces them to pointer 0 and silently does nothing.
+ */
+type RawWavExports = {
+  encodeWav16Mono(samplesPtr: number, outputPtr: number, dataOffset: number): void;
   encodeWav16Stereo(
-    left: Float32Array,
-    right: Float32Array,
-    output: Uint8Array,
+    leftPtr: number,
+    rightPtr: number,
+    outputPtr: number,
     dataOffset: number,
   ): void;
   encodeWav24Stereo(
-    left: Float32Array,
-    right: Float32Array,
-    output: Uint8Array,
+    leftPtr: number,
+    rightPtr: number,
+    outputPtr: number,
     dataOffset: number,
   ): void;
   writeWavHeader(
-    output: Uint8Array,
+    outputPtr: number,
     numChannels: number,
     sampleRate: number,
     bitsPerSample: number,
     numSamples: number,
   ): void;
-  allocateU8(length: number): Uint8Array;
-  allocateF32(length: number): Float32Array;
+  allocateU8(length: number): number;
+  allocateF32(length: number): number;
+  dataStartU8(arrayPtr: number): number;
+  dataStartF32(arrayPtr: number): number;
   memory: WebAssembly.Memory;
 };
 
-let wasmModule: WasmWavExports | null = null;
-let loadPromise: Promise<WasmWavExports | null> | null = null;
+let wasmModule: RawWavExports | null = null;
+let loadPromise: Promise<RawWavExports | null> | null = null;
+let arenas: WavArenas | null = null;
 
-async function loadWasmModule(): Promise<WasmWavExports | null> {
+class WavArenas {
+  readonly f32A = createWasmArena(
+    wasmMemory(),
+    (length) => wasmModule!.allocateF32(length),
+    (arrayPtr) => wasmModule!.dataStartF32(arrayPtr),
+    (buffer, dataPtr, length) => new Float32Array(buffer, dataPtr, length),
+  );
+  readonly f32B = createWasmArena(
+    wasmMemory(),
+    (length) => wasmModule!.allocateF32(length),
+    (arrayPtr) => wasmModule!.dataStartF32(arrayPtr),
+    (buffer, dataPtr, length) => new Float32Array(buffer, dataPtr, length),
+  );
+  readonly u8A = createWasmArena(
+    wasmMemory(),
+    (length) => wasmModule!.allocateU8(length),
+    (arrayPtr) => wasmModule!.dataStartU8(arrayPtr),
+    (buffer, dataPtr, length) => new Uint8Array(buffer, dataPtr, length),
+  );
+}
+
+function wasmMemory(): WebAssembly.Memory {
+  return wasmModule!.memory;
+}
+
+async function loadWasmModule(): Promise<RawWavExports | null> {
   if (typeof WebAssembly === "undefined") {
     return null;
   }
@@ -52,7 +84,7 @@ async function loadWasmModule(): Promise<WasmWavExports | null> {
       },
     });
 
-    return instance.exports as unknown as WasmWavExports;
+    return instance.exports as unknown as RawWavExports;
   } catch {
     return null;
   }
@@ -68,6 +100,9 @@ export async function initWasmWav(): Promise<boolean> {
   }
 
   wasmModule = await loadPromise;
+  if (wasmModule) {
+    arenas = new WavArenas();
+  }
   return wasmModule !== null;
 }
 
@@ -230,8 +265,14 @@ export class WavEncoder {
     output: Uint8Array,
     dataOffset: number,
   ): void {
-    if (this.useWasm && wasmModule) {
-      wasmModule.encodeWav16Mono(samples, output, dataOffset);
+    if (this.useWasm && wasmModule && arenas) {
+      const samplesSlot = arenas.f32A(samples.length);
+      const outputSlot = arenas.u8A(output.length);
+      samplesSlot.view.set(samples);
+      // Preserve bytes already written (e.g. the header) before the call.
+      outputSlot.view.set(output);
+      wasmModule.encodeWav16Mono(samplesSlot.ptr, outputSlot.ptr, dataOffset);
+      output.set(outputSlot.view);
     } else {
       jsEncodeWav16Mono(samples, output, dataOffset);
     }
@@ -243,8 +284,20 @@ export class WavEncoder {
     output: Uint8Array,
     dataOffset: number,
   ): void {
-    if (this.useWasm && wasmModule) {
-      wasmModule.encodeWav16Stereo(left, right, output, dataOffset);
+    if (this.useWasm && wasmModule && arenas) {
+      const leftSlot = arenas.f32A(left.length);
+      const rightSlot = arenas.f32B(right.length);
+      const outputSlot = arenas.u8A(output.length);
+      leftSlot.view.set(left);
+      rightSlot.view.set(right);
+      outputSlot.view.set(output);
+      wasmModule.encodeWav16Stereo(
+        leftSlot.ptr,
+        rightSlot.ptr,
+        outputSlot.ptr,
+        dataOffset,
+      );
+      output.set(outputSlot.view);
     } else {
       jsEncodeWav16Stereo(left, right, output, dataOffset);
     }
@@ -256,8 +309,20 @@ export class WavEncoder {
     output: Uint8Array,
     dataOffset: number,
   ): void {
-    if (this.useWasm && wasmModule) {
-      wasmModule.encodeWav24Stereo(left, right, output, dataOffset);
+    if (this.useWasm && wasmModule && arenas) {
+      const leftSlot = arenas.f32A(left.length);
+      const rightSlot = arenas.f32B(right.length);
+      const outputSlot = arenas.u8A(output.length);
+      leftSlot.view.set(left);
+      rightSlot.view.set(right);
+      outputSlot.view.set(output);
+      wasmModule.encodeWav24Stereo(
+        leftSlot.ptr,
+        rightSlot.ptr,
+        outputSlot.ptr,
+        dataOffset,
+      );
+      output.set(outputSlot.view);
     } else {
       jsEncodeWav24Stereo(left, right, output, dataOffset);
     }
@@ -270,14 +335,17 @@ export class WavEncoder {
     bitsPerSample: number,
     numSamples: number,
   ): void {
-    if (this.useWasm && wasmModule) {
+    if (this.useWasm && wasmModule && arenas) {
+      const outputSlot = arenas.u8A(output.length);
+      outputSlot.view.set(output);
       wasmModule.writeWavHeader(
-        output,
+        outputSlot.ptr,
         numChannels,
         sampleRate,
         bitsPerSample,
         numSamples,
       );
+      output.set(outputSlot.view);
     } else {
       jsWriteWavHeader(output, numChannels, sampleRate, bitsPerSample, numSamples);
     }

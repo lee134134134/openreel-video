@@ -222,10 +222,21 @@ export class ComfyUiClient {
   }
 
   async uploadImage(filePath: string): Promise<string> {
+    return this.uploadFile(filePath, "image/png");
+  }
+
+  /** Audio uses the same ComfyUI upload endpoint; the mime type differs. */
+  async uploadAudio(filePath: string): Promise<string> {
+    const ext = path.extname(filePath).toLowerCase();
+    const mime = ext === ".wav" ? "audio/wav" : ext === ".m4a" ? "audio/mp4" : "audio/mpeg";
+    return this.uploadFile(filePath, mime);
+  }
+
+  private async uploadFile(filePath: string, mime: string): Promise<string> {
     if (!fs.existsSync(filePath)) throw new Error(`ComfyUI 上传失败，文件不存在: ${filePath}`);
     const bytes = fs.readFileSync(filePath);
     const form = new FormData();
-    form.append("image", new Blob([bytes], { type: "image/png" }), path.basename(filePath));
+    form.append("image", new Blob([bytes], { type: mime }), path.basename(filePath));
     form.append("overwrite", "true");
     const res = await fetch(this.url("upload/image"), {
       method: "POST",
@@ -233,7 +244,7 @@ export class ComfyUiClient {
       signal: AbortSignal.timeout(Math.min(this.config.timeoutMs, 120_000)),
     });
     const text = await res.text();
-    if (!res.ok) throw new Error(`ComfyUI 上传图片失败 ${res.status}: ${text.slice(0, 400)}`);
+    if (!res.ok) throw new Error(`ComfyUI 上传文件失败 ${res.status}: ${text.slice(0, 400)}`);
     let payload: Record<string, unknown>;
     try {
       payload = obj(JSON.parse(text));

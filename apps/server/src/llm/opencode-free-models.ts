@@ -32,6 +32,19 @@ const FREE_MODEL_PREFERENCE = [
   "kimi-k3-free",
 ];
 
+/**
+ * Model-name fragments the workspace should try first, in order. Defaults to
+ * the two headline free models (subq, iceman); override with
+ * OPENCODE_PREFERRED_MODELS="subq,iceman,hy4". Every matching free model is
+ * kept in the pool, so switching happens automatically when one is cooling.
+ */
+export function preferredModelPatterns(): string[] {
+  return String(process.env.OPENCODE_PREFERRED_MODELS ?? "subq,iceman")
+    .split(",")
+    .map((value) => value.trim().toLowerCase())
+    .filter(Boolean);
+}
+
 /** Region/provider blocklist, e.g. OPENCODE_EXCLUDE_MODELS="muse-ember,muse-spark". */
 export function excludedModelPatterns(): string[] {
   return String(process.env.OPENCODE_EXCLUDE_MODELS ?? "")
@@ -55,12 +68,19 @@ export function isFreeModel(id: string): boolean {
   return /(^|-)free($|-)/.test(id);
 }
 
-/** All free ids, de-duplicated and ordered by the preference list. */
+/** All free ids, de-duplicated and ordered: OPENCODE_PREFERRED_MODELS first
+ * (subq, iceman by default), then the static capability preference. */
 export function orderFreeModels(ids: readonly string[]): string[] {
   const free = [...new Set(ids.filter((id) => isFreeModel(id) && !isExcludedModel(id)))];
-  const preferred = FREE_MODEL_PREFERENCE.filter((model) => free.includes(model));
-  const rest = free.filter((model) => !FREE_MODEL_PREFERENCE.includes(model));
-  return [...preferred, ...rest];
+  const ranked: string[] = [];
+  for (const pattern of preferredModelPatterns()) {
+    for (const model of free) {
+      if (!ranked.includes(model) && model.toLowerCase().includes(pattern)) ranked.push(model);
+    }
+  }
+  const preferred = FREE_MODEL_PREFERENCE.filter((model) => free.includes(model) && !ranked.includes(model));
+  const rest = free.filter((model) => !ranked.includes(model) && !FREE_MODEL_PREFERENCE.includes(model));
+  return [...ranked, ...preferred, ...rest];
 }
 
 export function pickFreeModel(ids: readonly string[], preferred?: string): string | undefined {

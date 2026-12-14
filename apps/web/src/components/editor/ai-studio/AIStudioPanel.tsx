@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { Plus, Settings, Sparkles, X, AudioLines, Radio } from "@/icons/lucide-compat";
+import { Plus, Settings, Sparkles, X, AudioLines, Radio, Loader2, Film } from "@/icons/lucide-compat";
 
 import {
   ToolcraftIconButton as IconButton,
@@ -15,11 +15,13 @@ import { ServerUnreachableBanner } from "./ServerUnreachableBanner";
 import { ServerChatThread } from "./ServerChatThread";
 import { ServerChatComposer } from "./ServerChatComposer";
 import { TextToSpeechPanel } from "../inspector/TextToSpeechPanel";
+import { useTtsJobs } from "../inspector/hooks/useTtsJobs";
 import { OralStudioPanel } from "./OralStudioPanel";
+import { ReferenceLibraryPanel } from "./ReferenceLibraryPanel";
 import { createAgentSession } from "../../../services/server-ai/agents";
 import { toast } from "../../../stores/notification-store";
 
-type StudioTab = "chat" | "tts" | "oral";
+type StudioTab = "chat" | "tts" | "oral" | "reference";
 
 export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Element {
   const [tab, setTab] = useState<StudioTab>("chat");
@@ -35,12 +37,31 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
   const openSettings = useSettingsStore((state) => state.openSettings);
   const projectId = useProjectStore((state) => state.project.id);
   const syncProject = useServerChatStore((state) => state.syncProject);
+  const { activeJobs } = useTtsJobs();
+  const activeTts = activeJobs[0];
 
   useEffect(() => {
     syncProject(projectId);
     resetJobs();
     void checkHealth().then((result) => { if (result.ok) void loadJobs(projectId); });
   }, [projectId, syncProject, resetJobs, checkHealth, loadJobs]);
+
+  // Sleep/wake or a background tab can leave the SSE stream and timers stale.
+  // Refresh the server-owned job list as soon as the page is visible again.
+  useEffect(() => {
+    const refresh = (): void => {
+      if (document.visibilityState !== "visible") return;
+      void checkHealth().then((result) => { if (result.ok) void loadJobs(projectId); });
+    };
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
+    window.addEventListener("pageshow", refresh);
+    return () => {
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("pageshow", refresh);
+    };
+  }, [projectId, checkHealth, loadJobs]);
 
   const handleNewCreation = useCallback(async () => {
     startNewChat();
@@ -98,6 +119,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
             { id: "chat", label: "视频创作", icon: <Sparkles size={12} aria-hidden /> },
             { id: "tts", label: "文字转语音", icon: <AudioLines size={12} aria-hidden /> },
             { id: "oral", label: "口播", icon: <Radio size={12} aria-hidden /> },
+            { id: "reference", label: "复盘", icon: <Film size={12} aria-hidden /> },
           ] as const).map((item) => (
             <button
               key={item.id}
@@ -115,10 +137,26 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
           ))}
         </div>
       </div>
+      {tab !== "tts" && activeTts && (
+        <button
+          type="button"
+          onClick={() => setTab("tts")}
+          className="mx-2.5 mt-1.5 flex shrink-0 items-center gap-1.5 rounded-md border border-accent/30 bg-accent-soft px-2 py-1 text-left text-[10px] text-accent"
+        >
+          <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden />
+          <span className="min-w-0 flex-1 truncate">
+            配音{activeTts.status === "queued" ? "排队中" : "进行中"} · {Math.round(activeTts.progress * 100)}%
+            {activeTts.chunkTotal ? `（${activeTts.chunkDone ?? 0}/${activeTts.chunkTotal} 段）` : ""}
+            {activeTts.etaSec ? ` · 预计剩余 ${Math.max(1, Math.round(activeTts.etaSec / 60))} 分钟` : ""}
+          </span>
+          <span className="shrink-0">查看</span>
+        </button>
+      )}
       <ServerUnreachableBanner />
       {tab === "chat" && (<><ServerChatThread /><ServerChatComposer /></>)}
       {tab === "tts" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
       {tab === "oral" && <div className="min-h-0 flex-1 overflow-hidden"><OralStudioPanel /></div>}
+      {tab === "reference" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel /></div>}
     </div>
   );
 }

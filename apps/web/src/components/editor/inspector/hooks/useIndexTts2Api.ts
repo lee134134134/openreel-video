@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiRequest, resolveServerUrl } from "../../../../services/server-ai/api";
+import { apiRequest, resolveServerUrl, ServerApiError } from "../../../../services/server-ai/api";
 import type { TtsAudioFile } from "../tts-types";
 
 export interface IndexTts2Voice {
   id: string;
   label: string;
+  /** Which TTS adapter owns this voice (chattts / indextts2). */
+  adapterId?: string;
+  /** Optional audition URL served by the API server. */
+  previewUrl?: string;
 }
 
 interface TtsVoiceGroup {
   adapterId?: string;
   adapterLabel?: string;
-  voices?: Array<{ id?: string; label?: string }>;
+  voices?: Array<{ id?: string; label?: string; previewUrl?: string }>;
 }
 
 export interface TtsJobView {
@@ -68,17 +72,24 @@ export function useIndexTts2Api(): {
       try {
         const groups = await apiRequest<TtsVoiceGroup[]>("/tts/voices");
         if (cancelled) return;
-        const local = (Array.isArray(groups) ? groups : []).filter((group) => group.adapterId === "indextts2");
+        const all = Array.isArray(groups) ? groups : [];
+        const withVoices = (id: string): TtsVoiceGroup | undefined =>
+          all.find((group) => group.adapterId === id && (group.voices ?? []).length > 0);
+        // indexTTS2 的参考音色（女声1/男声1）是产品音色；ChatTTS 抽卡音色仅作回退。
+        const chosen = withVoices("indextts2") ?? withVoices("chattts");
         const list: IndexTts2Voice[] = [];
-        for (const group of local) {
-          for (const voice of group.voices ?? []) {
-            const id = String(voice.id ?? "").trim();
-            if (!id) continue;
-            list.push({ id, label: String(voice.label ?? id) });
-          }
+        for (const voice of chosen?.voices ?? []) {
+          const id = String(voice.id ?? "").trim();
+          if (!id) continue;
+          list.push({
+            id,
+            label: String(voice.label ?? id),
+            adapterId: chosen?.adapterId,
+            previewUrl: voice.previewUrl,
+          });
         }
         setVoices(list);
-        setAvailable(local.length > 0);
+        setAvailable(Boolean(chosen));
       } catch {
         if (!cancelled) {
           setVoices([]);
@@ -100,14 +111,20 @@ export function useIndexTts2Api(): {
     return await response.blob();
   }, []);
 
+  const adapterFor = useCallback(
+    (voiceId?: string): string =>
+      voices.find((voice) => voice.id === voiceId)?.adapterId ?? "indextts2",
+    [voices],
+  );
+
   const generate = useCallback(async (text: string, voiceId?: string, speed?: number): Promise<TtsAudioFile> => {
     const result = await apiRequest<{ url: string; uploadId?: string }>("/tts/synthesize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, voiceId, adapterId: "indextts2", speed }),
+      body: JSON.stringify({ text, voiceId, adapterId: adapterFor(voiceId), speed }),
     });
     return { blob: await fetchAudio(result.url), uploadId: result.uploadId };
-  }, [fetchAudio]);
+  }, [adapterFor, fetchAudio]);
 
   const generateLong = useCallback(async (
     text: string,
@@ -120,19 +137,35 @@ export function useIndexTts2Api(): {
     const created = await apiRequest<{ id: string }>("/tts/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, voiceId, adapterId: "indextts2", speed, format: "mp3" }),
+      body: JSON.stringify({ text, voiceId, adapterId: adapterFor(voiceId), speed, format: "mp3" }),
       signal,
     });
+    let pollFailures = 0;
     for (;;) {
       await sleep(5_000, signal);
-      const job = await apiRequest<TtsJobView>(`/tts/jobs/${created.id}`, { signal });
+      let job: TtsJobView;
+      try {
+        job = await apiRequest<TtsJobView>(`/tts/jobs/${created.id}`, { signal });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        // 0 = server unreachable, 404 = job not restored yet after a restart.
+        // The server persists and requeues jobs, so wait for it to come back
+        // instead of dropping a task that is still 进行中.
+        const status = error instanceof ServerApiError ? error.status : 0;
+        if ((status === 0 || status === 404) && pollFailures < 60) {
+          pollFailures += 1;
+          continue;
+        }
+        throw error;
+      }
+      pollFailures = 0;
       if (job.status === "done") {
         if (!job.url) throw new Error("配音任务完成但没有返回音频");
         return { blob: await fetchAudio(job.url), uploadId: job.uploadId };
       }
       if (job.status === "failed") throw new Error(job.error || "配音失败");
     }
-  }, [fetchAudio]);
+  }, [adapterFor, fetchAudio]);
 
   return { available, voices, isLoading, generate, generateLong };
 }

@@ -174,3 +174,13 @@ export function allocateF32(length: i32): Float32Array {
 export function allocateI32(length: i32): Int32Array {
   return new Int32Array(length);
 }
+
+/** Data pointer of an allocated Float32Array (for JS marshalling). */
+export function dataStartF32(array: Float32Array): usize {
+  return array.dataStart;
+}
+
+/** Data pointer of an allocated Int32Array (for JS marshalling). */
+export function dataStartI32(array: Int32Array): usize {
+  return array.dataStart;
+}

@@ -127,7 +127,11 @@ FFMPEG_PATH=ffmpeg
 要点：
 
 - 先启动 indexTTS2，再启动/重启 API 服务端。`curl http://127.0.0.1:8787/health` 可确认服务在线。
-- 可选配置：`INDEXTTS2_VOICES`（音色列表）、`INDEXTTS2_PROMPT_WAV`（参考音频）。
+- 长文配音是后台任务：状态落在 SQLite，服务重启或睡眠唤醒后会从已完成分段继续，
+  网络/休眠类错误默认自动续跑 3 次（`INDEXTTS2_MAX_AUTO_RESUME` 可调）。
+- 可选配置：`INDEXTTS2_VOICES`（音色列表）、`INDEXTTS2_PROMPT_WAV`（参考音频）、
+  `INDEXTTS2_SPEED`（默认 0.86，数值越小越慢）、`INDEXTTS2_EMOTION`（默认 warm）、
+  `INDEXTTS2_EMO_GAIN`（情感强度，默认 1.35）。
 - 显式传 `adapterId` 可指定适配器（见 `POST /api/tts/synthesize`）。
 - `GET /api/tts/adapters` 列出的是**已注册**的适配器，不代表服务已就绪。
 

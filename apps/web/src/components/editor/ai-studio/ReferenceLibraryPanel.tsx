@@ -1,0 +1,250 @@
+import { useCallback, useEffect, useState, type JSX } from "react";
+import type { VideogenPlan } from "@openreel/plugin-sdk";
+import { ChevronDown, Film, Loader2, RefreshCw, Search, Sparkles, Trash2, Wand2 } from "@/icons/lucide-compat";
+import { toast } from "../../../stores/notification-store";
+import {
+  analyzeReference,
+  deleteReferenceAnalysis,
+  listReferenceAnalyses,
+  remixReferenceJob,
+  remixReferencePlan,
+  type ReferenceAnalysis,
+} from "../../../services/server-ai/reference";
+
+const inputClass =
+  "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
+const primaryButton =
+  "inline-flex items-center justify-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50";
+const ghostButton =
+  "inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
+
+/**
+ * 复盘落库 + 爆款复刻：粘贴文案或填参考片路径 → 拆解节奏/运镜入库 →
+ * 检索参考库 → 以新主题复刻出可渲染的分镜计划并直接排队。
+ */
+export function ReferenceLibraryPanel(): JSX.Element {
+  const [query, setQuery] = useState("");
+  const [items, setItems] = useState<ReferenceAnalysis[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [selected, setSelected] = useState<ReferenceAnalysis | null>(null);
+
+  const [title, setTitle] = useState("");
+  const [text, setText] = useState("");
+  const [videoPath, setVideoPath] = useState("");
+  const [tags, setTags] = useState("");
+  const [analyzing, setAnalyzing] = useState(false);
+
+  const [topic, setTopic] = useState("");
+  const [remixing, setRemixing] = useState(false);
+  const [plan, setPlan] = useState<VideogenPlan | null>(null);
+  const [queueing, setQueueing] = useState(false);
+
+  const reload = useCallback(async (q?: string) => {
+    setLoading(true);
+    try {
+      setItems(await listReferenceAnalyses(q));
+    } catch (error) {
+      toast.error("参考库加载失败", error instanceof Error ? error.message : "无法连接服务器");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const handleAnalyze = async (): Promise<void> => {
+    if (!text.trim() && !videoPath.trim()) {
+      toast.warning("缺少参考内容", "请粘贴文案/转写，或填写本地参考视频路径。");
+      return;
+    }
+    setAnalyzing(true);
+    try {
+      const analysis = await analyzeReference({
+        title: title.trim() || undefined,
+        text: text.trim() || undefined,
+        videoPath: videoPath.trim() || undefined,
+        tags: tags.split(/[,，\s]+/).map((tag) => tag.trim()).filter(Boolean),
+      });
+      setItems((prev) => [analysis, ...prev]);
+      setSelected(analysis);
+      setTitle("");
+      setText("");
+      setVideoPath("");
+      setTags("");
+      toast.success("复盘已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
+    } catch (error) {
+      toast.error("复盘失败", error instanceof Error ? error.message : "未知错误");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleDelete = async (id: string): Promise<void> => {
+    try {
+      await deleteReferenceAnalysis(id);
+      setItems((prev) => prev.filter((item) => item.id !== id));
+      if (selected?.id === id) setSelected(null);
+    } catch (error) {
+      toast.error("删除失败", error instanceof Error ? error.message : "未知错误");
+    }
+  };
+
+  const handleRemixPlan = async (): Promise<void> => {
+    if (!selected || !topic.trim()) {
+      toast.warning("缺少主题", "先选一条复盘记录并填写新主题。");
+      return;
+    }
+    setRemixing(true);
+    try {
+      setPlan(await remixReferencePlan({ analysisId: selected.id, topic: topic.trim() }));
+    } catch (error) {
+      toast.error("复刻失败", error instanceof Error ? error.message : "未知错误");
+    } finally {
+      setRemixing(false);
+    }
+  };
+
+  const handleRemixJob = async (): Promise<void> => {
+    if (!selected || !topic.trim()) return;
+    setQueueing(true);
+    try {
+      const { job } = await remixReferenceJob({ analysisId: selected.id, topic: topic.trim() });
+      toast.success("已创建成片任务", `任务 ${job.id.slice(0, 8)} 已排队，可在视频创作页查看进度。`);
+    } catch (error) {
+      toast.error("创建任务失败", error instanceof Error ? error.message : "未知错误");
+    } finally {
+      setQueueing(false);
+    }
+  };
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="shrink-0 space-y-2 border-b border-border/70 px-3 py-2">
+        <div className="flex items-center gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <Search size={12} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-fg-muted" aria-hidden />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => { if (event.key === "Enter") void reload(query); }}
+              placeholder="搜索标题 / 标签 / 摘要"
+              className={`${inputClass} pl-7`}
+            />
+          </div>
+          <button type="button" className={ghostButton} onClick={() => void reload(query)} disabled={loading} title="刷新">
+            <RefreshCw size={12} className={loading ? "animate-spin" : ""} aria-hidden />
+          </button>
+        </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        <section className="mb-3 rounded-lg border border-border bg-bg-2/50 p-2.5">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-fg">
+            <Film size={12} aria-hidden /> 新建复盘
+          </div>
+          <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="标题（可选）" className={`${inputClass} mb-1.5`} />
+          <textarea
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            rows={3}
+            placeholder="粘贴参考文案 / 字幕 / 转写文本…"
+            className={`${inputClass} mb-1.5 resize-y leading-relaxed`}
+          />
+          <input value={videoPath} onChange={(event) => setVideoPath(event.target.value)} placeholder="参考视频路径（可选，/api/files/... 或绝对路径）" className={`${inputClass} mb-1.5`} />
+          <div className="flex items-center gap-1.5">
+            <input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="标签，空格分隔" className={inputClass} />
+            <button type="button" className={primaryButton} onClick={() => void handleAnalyze()} disabled={analyzing}>
+              {analyzing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />} 拆解入库
+            </button>
+          </div>
+        </section>
+
+        {items.length === 0 && !loading && (
+          <p className="px-1 py-6 text-center text-[11px] leading-relaxed text-fg-muted">参考库为空。贴一段爆款文案或填参考片路径，先拆一条节奏骨架。</p>
+        )}
+
+        <ul className="space-y-1.5">
+          {items.map((item) => {
+            const open = selected?.id === item.id;
+            return (
+              <li key={item.id} className="overflow-hidden rounded-lg border border-border bg-bg-1">
+                <button
+                  type="button"
+                  onClick={() => { setSelected(open ? null : item); setPlan(null); }}
+                  className="flex w-full items-center gap-2 px-2.5 py-2 text-left"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[11px] font-medium text-fg">{item.title}</span>
+                    <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-fg-muted">
+                      <span className="rounded bg-bg-2 px-1 py-0.5">{item.pacing}</span>
+                      <span>{item.rhythm.length} 拍</span>
+                      {item.durationSec ? <span>{Math.round(item.durationSec)}s</span> : null}
+                      {item.tags.slice(0, 2).map((tag) => <span key={tag} className="rounded bg-bg-2 px-1 py-0.5">{tag}</span>)}
+                    </span>
+                  </span>
+                  <ChevronDown size={12} className={`shrink-0 text-fg-muted transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+                </button>
+
+                {open && (
+                  <div className="border-t border-border/70 px-2.5 py-2">
+                    {item.summary && <p className="mb-2 text-[10px] leading-relaxed text-fg-muted">{item.summary}</p>}
+                    <ol className="mb-2 space-y-1">
+                      {item.rhythm.map((beat) => (
+                        <li key={beat.index} className="rounded-md bg-bg-2/60 px-2 py-1.5">
+                          <div className="flex items-center gap-1.5 text-[10px] text-fg-muted">
+                            <span className="rounded bg-bg-1 px-1 py-0.5 font-medium text-fg-2">{beat.role}</span>
+                            <span>{beat.durationSec}s</span>
+                            {beat.camera && <span className="truncate">· {beat.camera}</span>}
+                            <span className="ml-auto shrink-0">{Math.round(beat.tension * 100)}%</span>
+                          </div>
+                          <div className="mt-1 text-[11px] leading-snug text-fg">{beat.beat}</div>
+                          <div className="mt-1 h-0.5 overflow-hidden rounded bg-bg-1">
+                            <div className="h-full rounded bg-accent" style={{ width: `${Math.round(beat.tension * 100)}%` }} />
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                    {item.retentionTricks.length > 0 && (
+                      <p className="mb-2 text-[10px] leading-relaxed text-fg-muted">留存手法：{item.retentionTricks.join(" · ")}</p>
+                    )}
+
+                    <div className="rounded-md border border-border/70 bg-bg-2/40 p-2">
+                      <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-fg"><Wand2 size={12} aria-hidden /> 一键复刻</div>
+                      <input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="新主题，例如：三分钟讲清 AI 剪辑" className={`${inputClass} mb-1.5`} />
+                      <div className="flex items-center gap-1.5">
+                        <button type="button" className={ghostButton} onClick={() => void handleRemixPlan()} disabled={remixing || !topic.trim()}>
+                          {remixing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Wand2 size={12} aria-hidden />} 生成计划
+                        </button>
+                        <button type="button" className={primaryButton} onClick={() => void handleRemixJob()} disabled={queueing || !topic.trim()}>
+                          {queueing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />} 直接出片
+                        </button>
+                      </div>
+                      {plan && (
+                        <div className="mt-2 rounded-md bg-bg-1 px-2 py-1.5 text-[10px] leading-relaxed text-fg-muted">
+                          <div className="font-medium text-fg">{plan.options.title}</div>
+                          <div>{plan.scenes.length} 个镜头 · 约 {Math.round(plan.estimatedDurationSec)}s · {plan.options.aspectRatio} · {plan.options.fps}fps</div>
+                        </div>
+                      )}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(item.id)}
+                      className="mt-2 inline-flex items-center gap-1 text-[10px] text-fg-muted transition-colors hover:text-status-error"
+                    >
+                      <Trash2 size={10} aria-hidden /> 删除这条复盘
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+export default ReferenceLibraryPanel;

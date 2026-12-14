@@ -12,7 +12,7 @@ import {
   normalizePromptPack,
   stableSeed,
 } from "./prompting";
-import { extractPlanJson } from "./plan-json";
+import { completeStructuredJson } from "../llm/structured-output";
 
 interface DirectedScene {
   index?: number;
@@ -107,7 +107,7 @@ export class PromptDirectorService {
     const base = this.withDeterministicPacks(plan);
     if (!hasOpencodeCredentials(this.client)) return base;
     try {
-      const payload = this.parse(await this.complete(base));
+      const payload = await this.complete(base);
       const characters = parseCharacters(payload.characters);
       const knownIds = new Set(characters.map((character) => character.id));
       const directedScenes = Array.isArray(payload.scenes)
@@ -172,9 +172,8 @@ export class PromptDirectorService {
     ].filter(Boolean).join("\n").slice(0, 1_200);
   }
 
-  private async complete(plan: VideogenPlan): Promise<string> {
-    const result = await this.client.complete({
-      model: "",
+  private async complete(plan: VideogenPlan): Promise<DirectedPayload> {
+    const structured = await completeStructuredJson(this.client, {
       maxTokens: 5_000,
       reasoningEffort: "low",
       messages: [
@@ -210,13 +209,12 @@ export class PromptDirectorService {
           }),
         },
       ],
+      label: "提示词导演",
+      validate: (raw) => {
+        if (!raw || typeof raw !== "object") throw new Error("提示词导演没有返回 JSON 对象");
+        return raw as DirectedPayload;
+      },
     });
-    return result.content;
-  }
-
-  private parse(content: string): DirectedPayload {
-    const parsed = extractPlanJson(content);
-    if (!parsed || typeof parsed !== "object") throw new Error("提示词导演没有返回 JSON 对象");
-    return parsed as DirectedPayload;
+    return structured.value;
   }
 }

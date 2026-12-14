@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { GpuResourceLockModule } from "./common/gpu-resource-lock.module";
 import { SettingsModule } from "./config/settings.module";
 import { DatabaseModule } from "./database/database.module";
+import { JobsModule } from "./jobs/jobs.module";
 import { RegistryModule } from "./registry/registry.module";
 import { ProjectsModule } from "./projects/projects.module";
 import { StorageModule } from "./storage/storage.module";
@@ -13,6 +14,7 @@ import { PublishModule } from "./publish/publish.module";
 import { PluginsModule } from "./plugins/plugins.module";
 import { OrchestrationModule } from "./orchestration/orchestration.module";
 import { MaterialsModule } from "./materials/materials.module";
+import { ReferenceModule } from "./reference/reference.module";
 import { HealthController } from "./health/health.controller";
 import { TasksController } from "./tasks/tasks.controller";
 
@@ -22,6 +24,7 @@ import { TasksController } from "./tasks/tasks.controller";
     GpuResourceLockModule,
     SettingsModule,
     DatabaseModule,
+    JobsModule,
     RegistryModule,
     // domains
     ProjectsModule,
@@ -34,6 +37,7 @@ import { TasksController } from "./tasks/tasks.controller";
     PluginsModule,
     OrchestrationModule,
     MaterialsModule,
+    ReferenceModule,
   ],
   controllers: [HealthController, TasksController],
 })

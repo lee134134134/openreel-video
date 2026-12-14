@@ -9,7 +9,7 @@ export function encodeWav16Mono(
     let sample = unchecked(samples[i]);
     sample = sample < -1.0 ? -1.0 : sample > 1.0 ? 1.0 : sample;
 
-    const intSample: i16 = <i16>(sample * 32767.0);
+    const intSample: i16 = <i16>Math.round(<f64>sample * 32767.0);
     const offset = dataOffset + i * 2;
 
     unchecked((output[offset] = <u8>(intSample & 0xff)));
@@ -33,8 +33,8 @@ export function encodeWav16Stereo(
     rightSample =
       rightSample < -1.0 ? -1.0 : rightSample > 1.0 ? 1.0 : rightSample;
 
-    const leftInt: i16 = <i16>(leftSample * 32767.0);
-    const rightInt: i16 = <i16>(rightSample * 32767.0);
+    const leftInt: i16 = <i16>Math.round(<f64>leftSample * 32767.0);
+    const rightInt: i16 = <i16>Math.round(<f64>rightSample * 32767.0);
     const offset = dataOffset + i * 4;
 
     unchecked((output[offset] = <u8>(leftInt & 0xff)));
@@ -51,7 +51,7 @@ export function encodeWav24Stereo(
   dataOffset: i32,
 ): void {
   const numSamples = left.length;
-  const maxVal: f32 = 8388607.0;
+  const maxVal: f64 = 8388607.0;
 
   for (let i = 0; i < numSamples; i++) {
     let leftSample = unchecked(left[i]);
@@ -61,8 +61,8 @@ export function encodeWav24Stereo(
     rightSample =
       rightSample < -1.0 ? -1.0 : rightSample > 1.0 ? 1.0 : rightSample;
 
-    const leftInt: i32 = <i32>(leftSample * maxVal);
-    const rightInt: i32 = <i32>(rightSample * maxVal);
+    const leftInt: i32 = <i32>Math.round(<f64>leftSample * maxVal);
+    const rightInt: i32 = <i32>Math.round(<f64>rightSample * maxVal);
     const offset = dataOffset + i * 6;
 
     unchecked((output[offset] = <u8>(leftInt & 0xff)));
@@ -151,4 +151,14 @@ export function allocateU8(length: i32): Uint8Array {
 
 export function allocateF32(length: i32): Float32Array {
   return new Float32Array(length);
+}
+
+/** Data pointer of an allocated Uint8Array (JS marshalling needs the payload). */
+export function dataStartU8(array: Uint8Array): usize {
+  return array.dataStart;
+}
+
+/** Data pointer of an allocated Float32Array. */
+export function dataStartF32(array: Float32Array): usize {
+  return array.dataStart;
 }

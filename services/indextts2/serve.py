@@ -4,7 +4,7 @@
 Contract (matches apps/server/src/tts/indextts2.adapter.ts):
   GET  /health -> {"ok": true, "engine": "...", "clone": true|false}
   POST /tts {"text","voiceId?","speed?","emotion?","styleDegree?",
-             "promptWav?","style?"}
+             "promptWav?","emotionPromptWav?","style?"}
        -> audio/wav
 
 Engine: indexTTS2 through the official `indextts` package. Both the current
@@ -28,6 +28,8 @@ Env (loaded from apps/server/.env):
   INDEXTTS2_BF16            0|1, bfloat16 (IndexTTS-2.5)
   INDEXTTS2_USE_CUDA_KERNEL  0|1, BigVGAN CUDA kernel
   INDEXTTS2_LANG            language for IndexTTS-2.5 (default ZH)
+  INDEXTTS2_EMOTION        warm|happy|gentle|serious|sad|excited|calm|neutral|flat
+  INDEXTTS2_EMO_GAIN       emotion strength multiplier (default 1.35)
   INDEXTTS2_REF_AUDIO       reference sample for cloning (path/URL)
   INDEXTTS2_PROMPT_WAV      alias of REF_AUDIO used by the server adapter
   INDEXTTS2_DEAI            1 (default) master the output audio
@@ -94,6 +96,17 @@ def env_flag(name: str, default: bool = True) -> bool:
     return raw.strip().lower() not in ("0", "false", "no", "off", "")
 
 
+def env_number(name: str) -> float | None:
+    """Optional numeric env knob: None when unset so the model default stays."""
+    raw = env(name)
+    if raw is None:
+        return None
+    try:
+        return float(raw)
+    except ValueError:
+        return None
+
+
 class TtsBody(BaseModel):
     text: str
     voiceId: str | None = None
@@ -101,6 +114,7 @@ class TtsBody(BaseModel):
     emotion: str | None = None
     styleDegree: float | None = None
     promptWav: str | None = None
+    emotionPromptWav: str | None = None
     style: str | None = None
 
 
@@ -222,6 +236,33 @@ def resolve_reference(prompt_wav: str | None) -> str | None:
 # indexTTS2 (official indextts package)
 # --------------------------------------------------------------------------
 
+# Emotion vectors in the model's fixed order:
+# [happy, angry, sad, afraid, disgusted, melancholic, surprised, calm].
+# Values are normalized by the model (bias + 0.8 total cap) before inference.
+_EMOTION_VECTORS: dict[str, list[float]] = {
+    "flat": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "neutral": [0.15, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25],
+    "warm": [0.3, 0.0, 0.0, 0.0, 0.0, 0.05, 0.05, 0.3],
+    "happy": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.1, 0.15],
+    "gentle": [0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4],
+    "serious": [0.0, 0.0, 0.15, 0.0, 0.0, 0.25, 0.0, 0.3],
+    "sad": [0.0, 0.0, 0.45, 0.0, 0.0, 0.25, 0.0, 0.05],
+    "excited": [0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 0.2, 0.05],
+    "calm": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.55],
+}
+_EMOTION_ALIASES = {
+    "中性": "neutral",
+    "温暖": "warm",
+    "开心": "happy",
+    "高兴": "happy",
+    "温柔": "gentle",
+    "严肃": "serious",
+    "悲伤": "sad",
+    "激动": "excited",
+    "平静": "calm",
+    "平淡": "flat",
+}
+
 _index_model = None
 _index_kind: str | None = None
 
@@ -323,6 +364,7 @@ def synthesize_index(
     style_degree: float | None,
     style: str | None,
     prompt_wav: str | None,
+    emotion_prompt_wav: str | None = None,
 ) -> str:
     model = index_model()
     reference = resolve_reference(prompt_wav)
@@ -334,13 +376,65 @@ def synthesize_index(
     spoken = naturalize_text(text)
     # IndexTTS-2.5 controls speaking rate with duration_factor (>1 = slower).
     tempo = max(0.5, min(2.0, float(speed or 1.0)))
+    # Emotion guidance without loading the extra QwenEmotion model: use the
+    # model's built-in 8-D emotion vector. styleDegree (0.3-0.9 from the API)
+    # is boosted by EMO_GAIN so narration sounds warmer rather than flat.
+    emotion_key = (emotion or env("EMOTION", "warm") or "warm").strip().lower()
+    emotion_key = _EMOTION_ALIASES.get(emotion_key, emotion_key)
+    emo_vector = list(_EMOTION_VECTORS.get(emotion_key, _EMOTION_VECTORS["neutral"]))
+    try:
+        emo_vector = model.normalize_emo_vec(emo_vector, apply_bias=True)
+    except Exception:
+        pass
+    # Concrete emotions beat a diffuse blend: keep only the strongest dims and
+    # preserve the original total so the emotion stays as strong, not weaker.
+    sparsity = int(env_number("EMO_SPARSITY") or 0)
+    if 0 < sparsity < len(emo_vector):
+        total = sum(emo_vector)
+        order = sorted(range(len(emo_vector)), key=lambda i: abs(emo_vector[i]), reverse=True)
+        keep = set(order[:sparsity])
+        emo_vector = [v if i in keep else 0.0 for i, v in enumerate(emo_vector)]
+        kept = sum(emo_vector)
+        if kept > 0 and total > 0:
+            emo_vector = [v * min(1.0, total / kept) for v in emo_vector]
+    gained = env_number("EMO_GAIN")
+    gain = gained if gained is not None else 1.35
+    base_alpha = float(style_degree) if isinstance(style_degree, (int, float)) else 0.55
+    alpha_override = env_number("EMO_ALPHA")
+    emo_alpha = max(
+        0.0,
+        min(1.0, alpha_override if alpha_override is not None else base_alpha * gain),
+    )
+    # A separate emotion reference carries prosody only; the speaker reference
+    # above still owns identity. The model ignores emo_audio_prompt whenever an
+    # emo_vector is sent, so the vector is dropped when a reference is given.
+    emotion_reference = resolve_reference(emotion_prompt_wav) if emotion_prompt_wav else None
+    # Sampling diversity: unset knobs keep the model defaults
+    # (temperature 0.8 / top_p 0.8 / top_k 30 / repetition_penalty 10).
+    sampling = {
+        "temperature": env_number("TEMPERATURE"),
+        "top_p": env_number("TOP_P"),
+        "top_k": env_number("TOP_K"),
+        "repetition_penalty": env_number("REPETITION_PENALTY"),
+        "num_beams": env_number("NUM_BEAMS"),
+        "length_penalty": env_number("LENGTH_PENALTY"),
+    }
     candidates = {
         "spk_audio_prompt": reference,
         "text": spoken,
         "output_path": out_wav,
         "lang": (env("LANG", "ZH") or "ZH").strip(),
         "duration_factor": 1.0 / max(0.5, min(2.0, tempo)),
+        "emo_vector": None if emotion_reference else emo_vector,
+        "emo_audio_prompt": emotion_reference,
+        "emo_alpha": emo_alpha,
         "verbose": True,
+        "temperature": sampling["temperature"],
+        "top_p": sampling["top_p"],
+        "top_k": int(sampling["top_k"]) if sampling["top_k"] is not None else None,
+        "repetition_penalty": sampling["repetition_penalty"],
+        "num_beams": int(sampling["num_beams"]) if sampling["num_beams"] is not None else None,
+        "length_penalty": sampling["length_penalty"],
     }
     kwargs = _filter_kwargs(model.infer, {k: v for k, v in candidates.items() if v is not None})
     try:
@@ -445,12 +539,14 @@ def synthesize(
     style_degree: float | None = None,
     style: str | None = None,
     prompt_wav: str | None = None,
+    emotion_prompt_wav: str | None = None,
 ) -> str:
     if not _generation_lock.acquire(blocking=False):
         raise BusyError("配音服务正忙（上一段仍在生成），请稍后重试或缩短文本")
     try:
         return _synthesize_engine(
             text, out_wav, speed, voice_id, emotion, style_degree, style, prompt_wav,
+            emotion_prompt_wav,
         )
     finally:
         _generation_lock.release()
@@ -465,15 +561,16 @@ def _synthesize_engine(
     style_degree: float | None = None,
     style: str | None = None,
     prompt_wav: str | None = None,
+    emotion_prompt_wav: str | None = None,
 ) -> str:
     engine = (env("ENGINE", "auto") or "auto").strip().lower()
     if engine in ("index", "indextts2", "index-tts2", "real"):
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav, emotion_prompt_wav)
     if engine in ("say", "macos"):
         return synthesize_say(text, out_wav, speed, emotion, style_degree, style)
     # auto: indexTTS2 when installed, otherwise the say fallback.
     if index_available():
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav, emotion_prompt_wav)
     return synthesize_say(text, out_wav, speed, emotion, style_degree, style)
 
 
@@ -508,6 +605,7 @@ def tts(body: TtsBody):
                 body.styleDegree,
                 body.style,
                 body.promptWav,
+                body.emotionPromptWav,
             )
         except BusyError as e:
             return JSONResponse({"error": str(e)}, status_code=429)

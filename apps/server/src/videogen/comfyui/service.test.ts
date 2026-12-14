@@ -52,6 +52,9 @@ function startFake(state: FakeState): Promise<{ server: http.Server; url: string
         LoadImage: {
           input: { required: { image: ["STRING", {}] } },
         },
+        LoadAudio: {
+          input: { required: { audio: ["STRING", {}] } },
+        },
         CheckpointLoaderSimple: {
           input: { required: { ckpt_name: [state.checkpoints, { tooltip: "checkpoint" }] } },
         },
@@ -136,6 +139,7 @@ describe("ComfyUiService", () => {
     delete process.env.VIDEOGEN_PROVIDER;
     delete process.env.COMFYUI_I2V_WORKFLOW;
     delete process.env.COMFYUI_FLF2V_WORKFLOW;
+    delete process.env.COMFYUI_LIPSYNC_WORKFLOW;
   });
 
   afterEach(async () => {
@@ -275,5 +279,68 @@ describe("ComfyUiService", () => {
       { encoding: "utf8" },
     );
     expect(probe.stdout).toContain("h264");
+  });
+
+  it.skipIf(!ffmpegReady)("drives a talking head from narration audio and muxes the voice back", async () => {
+    const webm = path.join(tmp, "face.webm");
+    const madeVideo = spawnSync(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      ["-y", "-f", "lavfi", "-i", "color=c=0x223344:s=160x90:d=1:r=12", "-c:v", "libvpx-vp9", "-b:v", "200k", webm],
+      { stdio: "ignore" },
+    );
+    expect(madeVideo.status, "ffmpeg should create the fake webm fixture").toBe(0);
+    const wav = path.join(tmp, "voice.wav");
+    const madeAudio = spawnSync(
+      process.env.FFMPEG_PATH || "ffmpeg",
+      ["-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", wav],
+      { stdio: "ignore" },
+    );
+    expect(madeAudio.status, "ffmpeg should create the fake wav fixture").toBe(0);
+
+    state.viewBody = fs.readFileSync(webm);
+    state.viewType = "video/webm";
+    state.outputFile = "talking.webm";
+    state.outputKind = "gifs";
+    const workflow = path.join(tmp, "lipsync.json");
+    fs.writeFileSync(workflow, JSON.stringify({
+      "1": { class_type: "LoadImage", inputs: { image: "__IMAGE__" } },
+      "2": { class_type: "LoadAudio", inputs: { audio: "__AUDIO__" } },
+      "3": { class_type: "SaveWEBM", inputs: { filename_prefix: "__PREFIX__", blocks: ["1", 0], fps: "__FPS__" } },
+    }));
+    process.env.COMFYUI_LIPSYNC_WORKFLOW = workflow;
+
+    const image = path.join(tmp, "face.png");
+    fs.writeFileSync(image, PNG);
+    const output = path.join(tmp, "out", "talking.mp4");
+    const result = await new ComfyUiService().generateLipSync({ image, audio: wav, output, fps: 12 });
+
+    expect(result.engine).toBe("comfyui-lipsync");
+    expect(result.path).toBe(output);
+    expect(fs.existsSync(output)).toBe(true);
+    expect(state.uploads).toBe(2);
+    const sent = JSON.parse(state.promptBody ?? "{}");
+    expect(sent.prompt["1"].inputs.image).toBe("upload-1.png");
+    expect(sent.prompt["2"].inputs.audio).toBe("upload-2.png");
+    const probe = spawnSync(
+      process.env.FFPROBE_PATH || "ffprobe",
+      ["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", output],
+      { encoding: "utf8" },
+    );
+    // Both picture and the narration track survive the mux.
+    expect(probe.stdout).toContain("video");
+    expect(probe.stdout).toContain("audio");
+  });
+
+  it("fails clearly when no lip-sync workflow is configured", async () => {
+    delete process.env.COMFYUI_LIPSYNC_WORKFLOW;
+    const image = path.join(tmp, "face.png");
+    const audio = path.join(tmp, "voice.wav");
+    fs.writeFileSync(image, PNG);
+    fs.writeFileSync(audio, Buffer.from("not-really-audio"));
+    await expect(new ComfyUiService().generateLipSync({
+      image,
+      audio,
+      output: path.join(tmp, "out", "talking.mp4"),
+    })).rejects.toThrow(/口型驱动工作流/);
   });
 });

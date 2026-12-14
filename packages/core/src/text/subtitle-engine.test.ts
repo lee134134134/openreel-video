@@ -81,4 +81,21 @@ describe("caption reflow", () => {
       { text: "one two three", startTime: 0, endTime: 3 },
     ]);
   });
+
+  it("splits Chinese captions by characters at punctuation without losing text", () => {
+    const text = "开场先给结果，然后讲清楚节奏。最后给出行动号召，记得收藏。";
+    const cues = splitCaptionIntoSingleLineCues(text, 0, 12, 5);
+    expect(cues.length).toBeGreaterThan(1);
+    for (const cue of cues) expect(cue.text.length).toBeLessThanOrEqual(20);
+    expect(cues.map((cue) => cue.text).join("")).toBe(text);
+    // Contiguous, proportional timing covering the whole span.
+    expect(cues[0].startTime).toBe(0);
+    for (let i = 1; i < cues.length; i += 1) expect(cues[i].startTime).toBeCloseTo(cues[i - 1].endTime);
+    expect(cues[cues.length - 1].endTime).toBeCloseTo(12);
+  });
+
+  it("prefers a clause boundary over a mid-phrase cut for Chinese", () => {
+    const cues = splitCaptionIntoSingleLineCues("这一句话刚好到这里，后面是新的意思。", 0, 6, 4);
+    expect(cues[0].text.endsWith("，")).toBe(true);
+  });
 });

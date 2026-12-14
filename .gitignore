@@ -120,12 +120,16 @@ xcuserdata/
 /services/indextts2/index-tts/
 /services/indextts2/samples/*.wav
 /services/indextts2/samples/*.txt
+/services/indextts2/samples/*.bak
+/services/indextts2/samples/recordings/
 
 # 2.5D parallax motion service (venv, downloaded depth models)
 /services/motion/.venv/
 /services/motion/models/
 /services/indextts2/checkpoints/
+/services/indextts2/datasets/
 /services/indextts2/*.pt
 /services/indextts2/*.pth
 /services/indextts2/.ready
 /services/indextts2/__pycache__/
+/services/indextts2/samples/candidates/

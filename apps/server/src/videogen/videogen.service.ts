@@ -25,6 +25,15 @@ export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number):
   }
 }
 
+/** How many times a sleep/network-interrupted video job resumes by itself. */
+const MAX_VIDEO_AUTO_RESUME = Math.max(0, Number(process.env.VIDEOGEN_MAX_AUTO_RESUME ?? 3) || 0);
+
+function isTransientVideogenError(message: string): boolean {
+  return /超时|timeout|socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed|连接中断|网络|服务不可达|restart|重启|terminated|killed/i.test(
+    message,
+  );
+}
+
 @Injectable()
 export class VideogenService {
   private readonly active = new Set<string>();
@@ -119,6 +128,7 @@ export class VideogenService {
     const job = this.get(id);
     if (!job) throw new Error(`videogen job not found: ${id}`);
     if (this.active.has(id)) return job;
+    this.sqlite.get().prepare("UPDATE videogen_jobs SET attempts = 0 WHERE id = ?").run(id);
     this.update(id, { state: "queued", stage: "重新排队", progress: 0, error: "" });
     void this.execute(id).catch((err) => {
       this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
@@ -179,6 +189,29 @@ export class VideogenService {
     return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
   }
 
+  /** Jobs left queued/running by a previous server process (crash or restart). */
+  listRecoverable(): VideogenJobDTO[] {
+    const rows = this.sqlite.get()
+      .prepare("SELECT id FROM videogen_jobs WHERE state IN ('queued', 'running') ORDER BY created_at ASC")
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
+  }
+
+  /**
+   * Put jobs that were still queued/running when the process exited back into
+   * the queue so the UI keeps showing them as 进行中 instead of a stuck task.
+   * execute() reuses the per-scene checkpoint, so finished shots are not redone.
+   */
+  resumeAfterRestart(): void {
+    for (const job of this.listRecoverable()) {
+      if (this.active.has(job.id)) continue;
+      this.update(job.id, { state: "queued", stage: "服务重启后继续执行", error: "" });
+      void this.execute(job.id).catch((err) => {
+        this.update(job.id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+      });
+    }
+  }
+
   updateScene(jobId: string, sceneIndex: number, patch: Partial<VideogenScenePlan>): VideogenJobDTO {
     const job = this.get(jobId);
     if (!job) throw new Error(`videogen job not found: ${jobId}`);
@@ -218,6 +251,11 @@ export class VideogenService {
     if (!initial) throw new Error(`videogen job not found: ${jobId}`);
     if (this.active.has(jobId) || initial.state === "done") return initial;
     this.active.add(jobId);
+    const attemptRow = this.sqlite.get()
+      .prepare("SELECT attempts FROM videogen_jobs WHERE id = ?")
+      .get(jobId) as { attempts?: number } | undefined;
+    const attempt = Number(attemptRow?.attempts ?? 0) + 1;
+    this.sqlite.get().prepare("UPDATE videogen_jobs SET attempts = ? WHERE id = ?").run(attempt, jobId);
     let sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> = [];
     try {
       const adapter = this.registry.resolve(initial.adapterId);
@@ -373,7 +411,22 @@ export class VideogenService {
       const msg = String((err as Error)?.message ?? err);
       const job = this.get(jobId);
       const ss = (job?.sceneStatus ?? []).map((s) => s.state === "running" ? { ...s, state: "failed" as const, message: msg.slice(0, 200) } : s);
-      this.update(jobId, { state: "failed", stage: "失败", error: msg, sceneStatus: ss });
+      if (isTransientVideogenError(msg) && attempt < MAX_VIDEO_AUTO_RESUME) {
+        // Sleep/wake or a child-process blip: keep the job queued so a timer
+        // (or resumeAfterRestart after a crash) continues from clips.json.
+        const delay = Math.min(60_000, 5_000 * 2 ** Math.max(0, attempt - 1));
+        this.update(jobId, {
+          state: "queued",
+          stage: `中断，${Math.round(delay / 1000)} 秒后自动续跑（${attempt}/${MAX_VIDEO_AUTO_RESUME}）`,
+          error: msg,
+          sceneStatus: ss,
+        });
+        setTimeout(() => {
+          if (this.get(jobId)?.state === "queued") this.start(jobId);
+        }, delay);
+      } else {
+        this.update(jobId, { state: "failed", stage: "失败", error: msg, sceneStatus: ss });
+      }
       return this.get(jobId);
     } finally {
       this.active.delete(jobId);

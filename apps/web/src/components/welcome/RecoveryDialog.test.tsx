@@ -6,6 +6,7 @@ import type { AutoSaveMetadata } from "../../services/auto-save";
 describe("RecoveryDialog", () => {
   const mockOnRecover = vi.fn();
   const mockOnDismiss = vi.fn();
+  const mockOnDeleteSave = vi.fn();
 
   const createSave = (overrides: Partial<AutoSaveMetadata> = {}): AutoSaveMetadata => ({
     id: "save-1",
@@ -139,5 +140,20 @@ describe("RecoveryDialog", () => {
 
     fireEvent.click(screen.getByText("恢复项目"));
     expect(screen.getByText("恢复中…")).toBeInTheDocument();
+  });
+
+  it("deletes one snapshot from the most recent save", async () => {
+    const saves = [createSave({ id: "save-delete", projectName: "Delete Me" })];
+    render(
+      <RecoveryDialog
+        saves={saves}
+        onRecover={mockOnRecover}
+        onDismiss={mockOnDismiss}
+        onDeleteSave={mockOnDeleteSave}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 Delete Me 的存档" }));
+    expect(mockOnDeleteSave).toHaveBeenCalledWith("save-delete");
   });
 });

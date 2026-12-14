@@ -33,6 +33,23 @@ describe("render argument builders", () => {
     expect(escapeDrawtext("a\\b:c'd")).toBe("a\\\\b\\:c\\'d");
   });
 
+  it("ducks BGM under narration and pins the mix to the summed segment duration", () => {
+    const args = buildAssembleArgs({
+      output: "joined.mp4", width: 640, height: 360, fps: 24,
+      segments: [
+        { path: "a.png", durationSec: 3, audioPath: "voice.wav" },
+        { path: "b.png", durationSec: 2 },
+      ],
+      audioTracks: [{ fileRef: "music.mp3", volume: 0.2, role: "bgm" }],
+    });
+    const graph = args[args.indexOf("-filter_complex") + 1];
+    expect(graph).toContain("[anarrmix][anarrsc]");
+    expect(graph).toContain("sidechaincompress");
+    expect(graph).toContain("[abgmduck]");
+    // Narration length wins: the BGM is padded/trimmed to the same timeline.
+    expect(args[args.lastIndexOf("-t") + 1]).toBe("5");
+  });
+
   it("uses the subtitles filter with an ASS file when drawtext is unavailable", () => {
     const args = buildAssembleArgs({
       output: "joined.mp4", width: 1280, height: 720, fps: 30,

@@ -1,0 +1,23 @@
+# ChatTTS voice service (OpenReel).
+# Start with: docker compose up -d --build
+services:
+  chattts:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openreel-chattts:local
+    container_name: openreel-chattts
+    ports:
+      - "${CHATTTS_PORT:-8788}:8788"
+    environment:
+      # Weights downloaded by download-models.sh into models/chattts.
+      CHATTTS_SOURCE: local
+      CHATTTS_MODEL_PATH: /models/chattts
+      HF_ENDPOINT: https://hf-mirror.com
+      CHATTTS_VOICES: ${CHATTTS_VOICES:-男声1=4444,女声1=2222}
+      CHATTTS_PREVIEW_DIR: /models/previews
+      OMP_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+    volumes:
+      - ./models:/models
+    restart: unless-stopped

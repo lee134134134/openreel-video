@@ -1,38 +1,79 @@
 import { FFT as JsFFT } from "../../audio/fft";
+import { createWasmArena, type ArenaSlot } from "../arena";
 
-export type WasmFFTExports = {
+/**
+ * Raw WebAssembly ABI: AssemblyScript array parameters and returns are
+ * pointers (i32) into linear memory, never JS arrays. The JS wrapper must
+ * allocate, copy in, call, and copy out. Passing JS arrays straight to the
+ * exports silently coerces them to pointer 0, which is why the previous
+ * bridge produced zeroed output.
+ */
+type RawFftExports = {
   init(size: number): void;
   getSize(): number;
-  forward(input: Float32Array, real: Float32Array, imag: Float32Array): void;
-  inverse(real: Float32Array, imag: Float32Array, output: Float32Array): void;
-  getMagnitude(
-    real: Float32Array,
-    imag: Float32Array,
-    magnitude: Float32Array,
-  ): void;
+  forward(inputPtr: number, realPtr: number, imagPtr: number): void;
+  inverse(realPtr: number, imagPtr: number, outputPtr: number): void;
+  getMagnitude(realPtr: number, imagPtr: number, magnitudePtr: number): void;
   getMagnitudeAndPhase(
-    real: Float32Array,
-    imag: Float32Array,
-    magnitudes: Float32Array,
-    phases: Float32Array,
+    realPtr: number,
+    imagPtr: number,
+    magnitudesPtr: number,
+    phasesPtr: number,
   ): void;
   fromMagnitudeAndPhase(
-    magnitudes: Float32Array,
-    phases: Float32Array,
-    real: Float32Array,
-    imag: Float32Array,
+    magnitudesPtr: number,
+    phasesPtr: number,
+    realPtr: number,
+    imagPtr: number,
   ): void;
-  applyHannWindow(input: Float32Array, output: Float32Array): void;
-  allocateF32(length: number): Float32Array;
-  allocateU32(length: number): Uint32Array;
+  applyHannWindow(inputPtr: number, outputPtr: number): void;
+  allocateF32(length: number): number;
+  allocateU32(length: number): number;
+  dataStartF32(arrayPtr: number): number;
   memory: WebAssembly.Memory;
 };
 
-let wasmModule: WasmFFTExports | null = null;
-let loadPromise: Promise<WasmFFTExports | null> | null = null;
+let wasmModule: RawFftExports | null = null;
+let arenas: F32Arenas | null = null;
+let loadPromise: Promise<RawFftExports | null> | null = null;
 let currentWasmSize = 0;
 
-async function loadWasmModule(): Promise<WasmFFTExports | null> {
+type F32Arena = (length: number) => ArenaSlot<Float32Array>;
+
+class F32Arenas {
+  readonly input: F32Arena;
+  readonly real: F32Arena;
+  readonly imag: F32Arena;
+  readonly magnitudes: F32Arena;
+  readonly phases: F32Arena;
+  readonly output: F32Arena;
+  readonly auxIn: F32Arena;
+  readonly auxOut: F32Arena;
+
+  constructor(wasm: RawFftExports) {
+    const create = (): F32Arena =>
+      createWasmArena(
+        wasm.memory,
+        (length) => wasm.allocateF32(length),
+        (arrayPtr) => wasm.dataStartF32(arrayPtr),
+        (buffer, dataPtr, length) => new Float32Array(buffer, dataPtr, length),
+      );
+    this.input = create();
+    this.real = create();
+    this.imag = create();
+    this.magnitudes = create();
+    this.phases = create();
+    this.output = create();
+    this.auxIn = create();
+    this.auxOut = create();
+  }
+
+  resolve(length: number, targets: F32Arena[]): ArenaSlot<Float32Array>[] {
+    return targets.map((arena) => arena(length));
+  }
+}
+
+async function loadWasmModule(): Promise<RawFftExports | null> {
   if (typeof WebAssembly === "undefined") {
     return null;
   }
@@ -53,7 +94,7 @@ async function loadWasmModule(): Promise<WasmFFTExports | null> {
       },
     });
 
-    return instance.exports as unknown as WasmFFTExports;
+    return instance.exports as unknown as RawFftExports;
   } catch {
     return null;
   }
@@ -69,6 +110,9 @@ export async function initWasmFFT(): Promise<boolean> {
   }
 
   wasmModule = await loadPromise;
+  if (wasmModule) {
+    arenas = new F32Arenas(wasmModule);
+  }
   return wasmModule !== null;
 }
 
@@ -98,10 +142,8 @@ export class WasmFFT {
     if (wasmModule && currentWasmSize !== size) {
       wasmModule.init(size);
       currentWasmSize = size;
-      this.useWasm = true;
-    } else if (wasmModule && currentWasmSize === size) {
-      this.useWasm = true;
     }
+    if (wasmModule) this.useWasm = true;
   }
 
   async ensureWasm(): Promise<boolean> {
@@ -125,39 +167,82 @@ export class WasmFFT {
   }
 
   private ensureWasmSize(): void {
-    if (this.useWasm && wasmModule && currentWasmSize !== this.size) {
+    if (wasmModule && currentWasmSize !== this.size) {
       wasmModule.init(this.size);
       currentWasmSize = this.size;
     }
   }
 
   forward(input: Float32Array): { real: Float32Array; imag: Float32Array } {
-    if (this.useWasm && wasmModule) {
-      this.ensureWasmSize();
-      wasmModule.forward(input, this.real, this.imag);
+    if (this.useWasm && wasmModule && arenas) {
+      this.forwardInto(input, this.real, this.imag);
       return { real: this.real.slice(), imag: this.imag.slice() };
     }
     return this.jsFFT.forward(input);
   }
 
+  /**
+   * Allocation-free at the wasm level: one copy in, one copy out per buffer.
+   * Caller-owned buffers stay valid across calls.
+   */
+  forwardInto(input: Float32Array, real: Float32Array, imag: Float32Array): void {
+    if (this.useWasm && wasmModule && arenas) {
+      this.ensureWasmSize();
+      const [inSlot, realSlot, imagSlot] = arenas.resolve(this.size, [
+        arenas.input,
+        arenas.real,
+        arenas.imag,
+      ]);
+      inSlot.view.set(input.subarray(0, this.size));
+      wasmModule.forward(inSlot.ptr, realSlot.ptr, imagSlot.ptr);
+      real.set(realSlot.view);
+      imag.set(imagSlot.view);
+      return;
+    }
+    this.jsFFT.forwardInto(input, real, imag);
+  }
+
   inverse(real: Float32Array, imag: Float32Array): Float32Array {
-    if (this.useWasm && wasmModule) {
+    if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
       const output = new Float32Array(this.size);
-      wasmModule.inverse(real, imag, output);
+      const [realSlot, imagSlot, outSlot] = arenas.resolve(this.size, [
+        arenas.real,
+        arenas.imag,
+        arenas.output,
+      ]);
+      realSlot.view.set(real.subarray(0, this.size));
+      imagSlot.view.set(imag.subarray(0, this.size));
+      wasmModule.inverse(realSlot.ptr, imagSlot.ptr, outSlot.ptr);
+      output.set(outSlot.view);
       return output;
     }
     return this.jsFFT.inverse(real, imag);
   }
 
   getMagnitude(real: Float32Array, imag: Float32Array): Float32Array {
-    if (this.useWasm && wasmModule) {
+    const magnitude = new Float32Array(this.size / 2);
+    this.getMagnitudeInto(real, imag, magnitude);
+    return magnitude;
+  }
+
+  /** Allocation-free magnitude: writes the half-spectrum into `out`. */
+  getMagnitudeInto(real: Float32Array, imag: Float32Array, out: Float32Array): void {
+    if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
-      const magnitude = new Float32Array(this.size / 2);
-      wasmModule.getMagnitude(real, imag, magnitude);
-      return magnitude;
+      const half = this.size / 2;
+      const [realSlot, imagSlot, magSlot] = arenas.resolve(this.size, [
+        arenas.real,
+        arenas.imag,
+        arenas.magnitudes,
+      ]);
+      realSlot.view.set(real.subarray(0, this.size));
+      imagSlot.view.set(imag.subarray(0, this.size));
+      wasmModule.getMagnitude(realSlot.ptr, imagSlot.ptr, magSlot.ptr);
+      out.set(magSlot.view.subarray(0, half));
+      return;
     }
-    return this.jsFFT.getMagnitude(real, imag);
+    this.jsFFT.getMagnitudeInto(real, imag, out);
   }
 
   getPower(real: Float32Array, imag: Float32Array): Float32Array {
@@ -168,12 +253,22 @@ export class WasmFFT {
     real: Float32Array,
     imag: Float32Array,
   ): { magnitudes: Float32Array; phases: Float32Array } {
-    if (this.useWasm && wasmModule) {
+    if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
-      const magnitudes = new Float32Array(this.size / 2);
-      const phases = new Float32Array(this.size / 2);
-      wasmModule.getMagnitudeAndPhase(real, imag, magnitudes, phases);
-      return { magnitudes, phases };
+      const half = this.size / 2;
+      const [realSlot, imagSlot, magSlot, phaseSlot] = arenas.resolve(this.size, [
+        arenas.real,
+        arenas.imag,
+        arenas.magnitudes,
+        arenas.phases,
+      ]);
+      realSlot.view.set(real.subarray(0, this.size));
+      imagSlot.view.set(imag.subarray(0, this.size));
+      wasmModule.getMagnitudeAndPhase(realSlot.ptr, imagSlot.ptr, magSlot.ptr, phaseSlot.ptr);
+      return {
+        magnitudes: magSlot.view.slice(0, half),
+        phases: phaseSlot.view.slice(0, half),
+      };
     }
     return this.jsFFT.getMagnitudeAndPhase(real, imag);
   }
@@ -182,21 +277,30 @@ export class WasmFFT {
     magnitudes: Float32Array,
     phases: Float32Array,
   ): { real: Float32Array; imag: Float32Array } {
-    if (this.useWasm && wasmModule) {
+    if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
-      const real = new Float32Array(this.size);
-      const imag = new Float32Array(this.size);
-      wasmModule.fromMagnitudeAndPhase(magnitudes, phases, real, imag);
-      return { real, imag };
+      const half = this.size / 2;
+      const [magSlot, phaseSlot, realSlot, imagSlot] = arenas.resolve(half, [
+        arenas.magnitudes,
+        arenas.phases,
+        arenas.real,
+        arenas.imag,
+      ]);
+      magSlot.view.set(magnitudes.subarray(0, half));
+      phaseSlot.view.set(phases.subarray(0, half));
+      wasmModule.fromMagnitudeAndPhase(magSlot.ptr, phaseSlot.ptr, realSlot.ptr, imagSlot.ptr);
+      return { real: realSlot.view.slice(), imag: imagSlot.view.slice() };
     }
     return this.jsFFT.fromMagnitudeAndPhase(magnitudes, phases);
   }
 
   applyHannWindow(data: Float32Array): Float32Array {
-    if (this.useWasm && wasmModule) {
-      this.ensureWasmSize();
+    if (this.useWasm && wasmModule && arenas) {
       const output = new Float32Array(data.length);
-      wasmModule.applyHannWindow(data, output);
+      const [inSlot, outSlot] = arenas.resolve(data.length, [arenas.auxIn, arenas.auxOut]);
+      inSlot.view.set(data);
+      wasmModule.applyHannWindow(inSlot.ptr, outSlot.ptr);
+      output.set(outSlot.view);
       return output;
     }
     return this.jsFFT.applyHannWindow(data);

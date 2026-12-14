@@ -13,6 +13,8 @@ interface RecoveryDialogProps {
   onRecover: (saveId: string) => void;
   onDismiss: () => void;
   onClearAll?: () => void;
+  /** Delete one snapshot so the dialog does not reappear on every refresh. */
+  onDeleteSave?: (saveId: string) => void | Promise<void>;
 }
 
 function formatTimeAgo(timestamp: number): string {
@@ -45,12 +47,15 @@ export const RecoveryDialog: React.FC<RecoveryDialogProps> = ({
   onRecover,
   onDismiss,
   onClearAll,
+  onDeleteSave,
 }) => {
   const [showOlderSaves, setShowOlderSaves] = useState(false);
   const [selectedSave, setSelectedSave] = useState<string | null>(null);
   const [isClearing, setIsClearing] = useState(false);
+  const [deletingSave, setDeletingSave] = useState<string | null>(null);
   const mostRecent = saves[0];
   const olderSaves = saves.slice(1);
+  if (!mostRecent) return null;
 
   const handleClearAll = async () => {
     if (!onClearAll) return;
@@ -58,6 +63,16 @@ export const RecoveryDialog: React.FC<RecoveryDialogProps> = ({
     await onClearAll();
     setIsClearing(false);
     onDismiss();
+  };
+
+  const handleDeleteSave = async (saveId: string) => {
+    if (!onDeleteSave) return;
+    setDeletingSave(saveId);
+    try {
+      await onDeleteSave(saveId);
+    } finally {
+      setDeletingSave(null);
+    }
   };
 
   const handleRecover = (saveId: string) => {
@@ -83,29 +98,42 @@ export const RecoveryDialog: React.FC<RecoveryDialogProps> = ({
         }
         content={
           <LayoutContent>
-          <ClickableCard
-            label={`恢复 ${mostRecent.projectName}`}
-            isDisabled={selectedSave === mostRecent.id}
-            onClick={() => handleRecover(mostRecent.id)}
-            padding={4}
-            variant="muted"
-            className="w-full bg-background-tertiary rounded-xl border border-border p-4 mb-4 text-left hover:border-primary/50 hover:bg-background-elevated transition-all group disabled:opacity-70"
-          >
-            <div className="flex items-center gap-3 mb-3">
-              <FileVideo className="w-5 h-5 text-text-muted group-hover:text-primary transition-colors" />
-              <Text type="supporting" color="primary" weight="medium" className="truncate">
-                {mostRecent.projectName}
-              </Text>
-            </div>
-            <div className="flex items-center gap-2 text-sm text-text-muted">
-              <Clock className="w-4 h-4 shrink-0" />
-              <Text type="supporting" color="secondary" className="text-sm">上次保存于 {formatTimeAgo(mostRecent.timestamp)}</Text>
-              <span className="text-text-muted/50">•</span>
-              <Text type="supporting" color="secondary" className="text-text-muted/70 truncate">
-                {formatDate(mostRecent.timestamp)}
-              </Text>
-            </div>
-          </ClickableCard>
+          <div className="mb-4 flex items-stretch gap-2">
+            <ClickableCard
+              label={`恢复 ${mostRecent.projectName}`}
+              isDisabled={selectedSave === mostRecent.id}
+              onClick={() => handleRecover(mostRecent.id)}
+              padding={4}
+              variant="muted"
+              className="w-full flex-1 bg-background-tertiary rounded-xl border border-border p-4 text-left hover:border-primary/50 hover:bg-background-elevated transition-all group disabled:opacity-70"
+            >
+              <div className="flex items-center gap-3 mb-3">
+                <FileVideo className="w-5 h-5 text-text-muted group-hover:text-primary transition-colors" />
+                <Text type="supporting" color="primary" weight="medium" className="truncate">
+                  {mostRecent.projectName}
+                </Text>
+              </div>
+              <div className="flex items-center gap-2 text-sm text-text-muted">
+                <Clock className="w-4 h-4 shrink-0" />
+                <Text type="supporting" color="secondary" className="text-sm">上次保存于 {formatTimeAgo(mostRecent.timestamp)}</Text>
+                <span className="text-text-muted/50">•</span>
+                <Text type="supporting" color="secondary" className="text-text-muted/70 truncate">
+                  {formatDate(mostRecent.timestamp)}
+                </Text>
+              </div>
+            </ClickableCard>
+            {onDeleteSave && (
+              <IconButton
+                label={`删除 ${mostRecent.projectName} 的存档`}
+                onClick={() => void handleDeleteSave(mostRecent.id)}
+                isDisabled={deletingSave !== null || isClearing}
+                icon={<Trash2 className="w-4 h-4" aria-hidden />}
+                size="sm"
+                variant="ghost"
+                className="shrink-0 self-stretch rounded-xl px-3 text-text-muted hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+              />
+            )}
+          </div>
 
           {olderSaves.length > 0 && (
             <div className="mt-4 pt-4 border-t border-border">
@@ -139,29 +167,41 @@ export const RecoveryDialog: React.FC<RecoveryDialogProps> = ({
               {showOlderSaves && (
               <div className="mt-3 space-y-2 max-h-48 overflow-y-auto pr-1 scrollbar-thin">
                 {olderSaves.map((save) => (
-                  <ClickableCard
-                    key={save.id}
-                    label={`恢复 ${save.projectName}`}
-                    onClick={() => handleRecover(save.id)}
-                    isDisabled={selectedSave === save.id}
-                    padding={3}
-                    variant="muted"
-                    className="w-full text-left p-3 rounded-lg bg-background-tertiary border border-border hover:border-border-hover hover:bg-background-elevated transition-all group disabled:opacity-70"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex-1 min-w-0">
-                        <Text type="supporting" color="primary" weight="medium" className="text-sm truncate group-hover:text-primary transition-colors">
-                          {save.projectName}
-                        </Text>
-                        <Text type="supporting" color="secondary" className="text-xs text-text-muted mt-1">
-                          {formatDate(save.timestamp)}
+                  <div key={save.id} className="flex items-stretch gap-2">
+                    <ClickableCard
+                      label={`恢复 ${save.projectName}`}
+                      onClick={() => handleRecover(save.id)}
+                      isDisabled={selectedSave === save.id}
+                      padding={3}
+                      variant="muted"
+                      className="w-full flex-1 text-left p-3 rounded-lg bg-background-tertiary border border-border hover:border-border-hover hover:bg-background-elevated transition-all group disabled:opacity-70"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex-1 min-w-0">
+                          <Text type="supporting" color="primary" weight="medium" className="text-sm truncate group-hover:text-primary transition-colors">
+                            {save.projectName}
+                          </Text>
+                          <Text type="supporting" color="secondary" className="text-xs text-text-muted mt-1">
+                            {formatDate(save.timestamp)}
+                          </Text>
+                        </div>
+                        <Text type="supporting" color="secondary" className="text-xs text-text-muted/70 shrink-0">
+                          {formatTimeAgo(save.timestamp)}
                         </Text>
                       </div>
-                      <Text type="supporting" color="secondary" className="text-xs text-text-muted/70 shrink-0">
-                        {formatTimeAgo(save.timestamp)}
-                      </Text>
-                    </div>
-                  </ClickableCard>
+                    </ClickableCard>
+                    {onDeleteSave && (
+                      <IconButton
+                        label={`删除 ${save.projectName} 的存档`}
+                        onClick={() => void handleDeleteSave(save.id)}
+                        isDisabled={deletingSave !== null || isClearing}
+                        icon={<Trash2 className="w-4 h-4" aria-hidden />}
+                        size="sm"
+                        variant="ghost"
+                        className="shrink-0 self-stretch rounded-lg px-3 text-text-muted hover:text-red-400 hover:bg-red-500/10 transition-colors disabled:opacity-50"
+                      />
+                    )}
+                  </div>
                 ))}
               </div>
               )}

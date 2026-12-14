@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { run } from "../../render/ffmpeg.utils";
+import { probeAudioDurationUse, run } from "../../render/ffmpeg.utils";
 import { GpuResourceLockService } from "../../common/gpu-resource-lock.service";
 import {
   ComfyUiClient,
@@ -31,6 +31,17 @@ export interface ComfyVideoInput {
   height: number;
   fps: number;
   durationSec: number;
+  seed?: number;
+  output: string;
+}
+
+export interface ComfyLipSyncInput {
+  /** Presenter still/frame that supplies the face. */
+  image: string;
+  /** Narration audio that drives the mouth. */
+  audio: string;
+  prompt?: string;
+  fps?: number;
   seed?: number;
   output: string;
 }
@@ -141,6 +152,13 @@ export class ComfyUiService {
     this.healthValue = await client.health();
     this.healthAt = Date.now();
     return this.healthValue;
+  }
+
+  /** Installed node classes and their input schemas (cached by the client). */
+  async objectInfo(ttlMs = 60_000): Promise<Record<string, unknown>> {
+    const client = this.currentClient();
+    if (!client) throw new Error("ComfyUI 未启用（设置 COMFYUI_BASE_URL）");
+    return client.objectInfo(ttlMs);
   }
 
   /**
@@ -292,6 +310,58 @@ export class ComfyUiService {
   }
 
   /**
+   * Audio-driven talking head: the presenter frame + narration audio go
+   * through a lip-sync workflow, and the narration is muxed back onto the
+   * result so the mouth and the voice are the same performance.
+   *
+   * The workflow is user-supplied (COMFYUI_LIPSYNC_WORKFLOW or lipsync.json in
+   * the workflow dir) because the node pack varies per install; tokens are
+   * __IMAGE__ / __AUDIO__ (aliases __SPEAKER_IMAGE__, __DRIVING_AUDIO__).
+   */
+  async generateLipSync(input: ComfyLipSyncInput): Promise<{ path: string; engine: "comfyui-lipsync"; warnings?: string[] }> {
+    const client = this.currentClient();
+    const config = this.config();
+    if (!client || !config) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
+    if (!fs.existsSync(input.image)) throw new Error(`口播参考图不存在: ${input.image}`);
+    if (!fs.existsSync(input.audio)) throw new Error(`口播音频不存在: ${input.audio}`);
+    const workflowFile = String(process.env.COMFYUI_LIPSYNC_WORKFLOW ?? "").trim()
+      || path.join(config.workflowDir, "lipsync.json");
+    if (!fs.existsSync(workflowFile)) {
+      throw new Error(`未配置口型驱动工作流：设置 COMFYUI_LIPSYNC_WORKFLOW 或添加 ${workflowFile}`);
+    }
+
+    const image = await client.uploadImage(input.image);
+    const audio = await client.uploadAudio(input.audio);
+    const template = loadWorkflow(workflowFile);
+    const prepared = await this.prepare(client, fillWorkflow(template, {
+      IMAGE: image,
+      SPEAKER_IMAGE: image,
+      FIRST_FRAME: image,
+      AUDIO: audio,
+      DRIVING_AUDIO: audio,
+      PROMPT: input.prompt ?? "natural talking head, accurate lip sync, stable camera",
+      NEGATIVE: "",
+      SEED: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
+      FPS: input.fps ?? 24,
+      PREFIX: `openreel_${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`,
+    }));
+
+    const outDir = path.dirname(input.output);
+    fs.mkdirSync(outDir, { recursive: true });
+    const rawBase = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-comfy`);
+    const result = await this.runLocked(client, prepared.workflow, rawBase);
+    const rawVideo = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-raw.mp4`);
+    await this.toMp4(result.files, result.path, rawVideo, input.fps ?? 24);
+    try {
+      const muxed = await this.muxNarration(rawVideo, input.audio, input.output);
+      const warnings = [...prepared.warnings];
+      return { path: muxed, engine: "comfyui-lipsync", ...(warnings.length ? { warnings } : {}) };
+    } finally {
+      fs.rmSync(rawVideo, { force: true });
+    }
+  }
+
+  /**
    * Generic template runner for internal pipelines (Markdown script → storyboard
    * stills) and the MCP bridge: same workflow preparation and GPU mutex as the
    * productized generators, without the video/TTS post-processing.
@@ -309,6 +379,25 @@ export class ComfyUiService {
     const prepared = await this.prepare(client, fillWorkflow(template, input.values ?? {}));
     const result = await this.runLocked(client, prepared.workflow, input.output);
     return { path: result.path, files: result.files, kind: result.kind, warnings: prepared.warnings };
+  }
+
+  /** Keep the narration as the audio master; the picture may be shorter. */
+  private async muxNarration(video: string, audio: string, output: string): Promise<string> {
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    const ext = path.extname(output) || ".mp4";
+    const part = path.join(path.dirname(output), `${path.basename(output, ext)}.part${ext}`);
+    const audioDuration = await probeAudioDurationUse(process.env.FFPROBE_PATH || "ffprobe", audio).catch(() => undefined);
+    const args = ["-y", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k"];
+    if (audioDuration && audioDuration > 0) args.push("-t", String(audioDuration));
+    else args.push("-shortest");
+    args.push("-movflags", "+faststart", part);
+    const result = await run(args, { command: process.env.FFMPEG_PATH || "ffmpeg", timeoutSec: 600 });
+    if (result.code !== 0 || !fs.existsSync(part)) {
+      fs.rmSync(part, { force: true });
+      throw new Error(`口播音轨混流失败: ${result.stderr.slice(-300)}`);
+    }
+    fs.renameSync(part, output);
+    return output;
   }
 
   /**

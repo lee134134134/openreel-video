@@ -2,10 +2,26 @@ import type { FrameCacheConfig, FrameCacheStats, CachedFrame } from "./types";
 
 const DEFAULT_CONFIG: FrameCacheConfig = {
   maxFrames: 100,
-  maxSizeBytes: 500 * 1024 * 1024, // 500MB
+  maxSizeBytes: resolveFrameCacheBytes(detectMemoryGb()),
   preloadAhead: 30, // ~1 second at 30fps
   preloadBehind: 10,
 };
+
+/**
+ * Cache budget from device memory: roughly 1/10 of RAM, clamped to
+ * 256 MB..1 GB. Browsers cap navigator.deviceMemory at 8, so the common
+ * browser result is ~816 MB (up from the old fixed 500 MB); desktop or
+ * server callers can pass the real memory for a larger budget.
+ */
+export function resolveFrameCacheBytes(memoryGb?: number): number {
+  const gb = memoryGb !== undefined && Number.isFinite(memoryGb) && memoryGb > 0 ? memoryGb : 8;
+  return Math.round(Math.min(1024, Math.max(256, gb * 102)) * 1024 * 1024);
+}
+
+function detectMemoryGb(): number | undefined {
+  const deviceMemory = (globalThis as { navigator?: { deviceMemory?: number } }).navigator?.deviceMemory;
+  return typeof deviceMemory === "number" ? deviceMemory : undefined;
+}
 
 export class FrameCache {
   private cache: Map<string, CachedFrame> = new Map();

@@ -1,33 +1,60 @@
-export type WasmBeatDetectionExports = {
+import { createWasmArena } from "../arena";
+
+/**
+ * Raw WebAssembly ABI: array parameters are pointers (i32) into linear
+ * memory. Passing JS arrays directly coerces them to pointer 0 and silently
+ * produces empty results.
+ */
+type RawBeatExports = {
   computeRMSEnergies(
-    samples: Float32Array,
+    samplesPtr: number,
     windowSize: number,
     hopSize: number,
-    energies: Float32Array,
+    energiesPtr: number,
   ): void;
-  smoothArray(
-    input: Float32Array,
-    output: Float32Array,
-    windowSize: number,
-  ): void;
-  calculateMedian(arr: Float32Array): number;
+  smoothArray(inputPtr: number, outputPtr: number, windowSize: number): void;
+  calculateMedian(arrPtr: number): number;
   findPeaks(
-    energies: Float32Array,
+    energiesPtr: number,
     threshold: number,
     minDistance: number,
-    peaks: Int32Array,
+    peaksPtr: number,
   ): number;
-  calculateMean(arr: Float32Array): number;
-  calculateStdDev(arr: Float32Array, mean: number): number;
-  allocateF32(length: number): Float32Array;
-  allocateI32(length: number): Int32Array;
+  calculateMean(arrPtr: number): number;
+  calculateStdDev(arrPtr: number, mean: number): number;
+  allocateF32(length: number): number;
+  allocateI32(length: number): number;
+  dataStartF32(arrayPtr: number): number;
+  dataStartI32(arrayPtr: number): number;
   memory: WebAssembly.Memory;
 };
 
-let wasmModule: WasmBeatDetectionExports | null = null;
-let loadPromise: Promise<WasmBeatDetectionExports | null> | null = null;
+let wasmModule: RawBeatExports | null = null;
+let loadPromise: Promise<RawBeatExports | null> | null = null;
+let arenas: BeatArenas | null = null;
 
-async function loadWasmModule(): Promise<WasmBeatDetectionExports | null> {
+class BeatArenas {
+  readonly f32A = createWasmArena(
+    wasmModule!.memory,
+    (length) => wasmModule!.allocateF32(length),
+    (arrayPtr) => wasmModule!.dataStartF32(arrayPtr),
+    (buffer, dataPtr, length) => new Float32Array(buffer, dataPtr, length),
+  );
+  readonly f32B = createWasmArena(
+    wasmModule!.memory,
+    (length) => wasmModule!.allocateF32(length),
+    (arrayPtr) => wasmModule!.dataStartF32(arrayPtr),
+    (buffer, dataPtr, length) => new Float32Array(buffer, dataPtr, length),
+  );
+  readonly i32A = createWasmArena(
+    wasmModule!.memory,
+    (length) => wasmModule!.allocateI32(length),
+    (arrayPtr) => wasmModule!.dataStartI32(arrayPtr),
+    (buffer, dataPtr, length) => new Int32Array(buffer, dataPtr, length),
+  );
+}
+
+async function loadWasmModule(): Promise<RawBeatExports | null> {
   if (typeof WebAssembly === "undefined") {
     return null;
   }
@@ -48,7 +75,7 @@ async function loadWasmModule(): Promise<WasmBeatDetectionExports | null> {
       },
     });
 
-    return instance.exports as unknown as WasmBeatDetectionExports;
+    return instance.exports as unknown as RawBeatExports;
   } catch {
     return null;
   }
@@ -64,6 +91,9 @@ export async function initWasmBeatDetection(): Promise<boolean> {
   }
 
   wasmModule = await loadPromise;
+  if (wasmModule) {
+    arenas = new BeatArenas();
+  }
   return wasmModule !== null;
 }
 
@@ -204,8 +234,17 @@ export class BeatDetectionProcessor {
     hopSize: number,
     energies: Float32Array,
   ): void {
-    if (this.useWasm && wasmModule) {
-      wasmModule.computeRMSEnergies(samples, windowSize, hopSize, energies);
+    if (this.useWasm && wasmModule && arenas) {
+      const samplesSlot = arenas.f32A(samples.length);
+      const energiesSlot = arenas.f32B(energies.length);
+      samplesSlot.view.set(samples);
+      wasmModule.computeRMSEnergies(
+        samplesSlot.ptr,
+        windowSize,
+        hopSize,
+        energiesSlot.ptr,
+      );
+      energies.set(energiesSlot.view);
     } else {
       jsComputeRMSEnergies(samples, windowSize, hopSize, energies);
     }
@@ -216,16 +255,22 @@ export class BeatDetectionProcessor {
     output: Float32Array,
     windowSize: number,
   ): void {
-    if (this.useWasm && wasmModule) {
-      wasmModule.smoothArray(input, output, windowSize);
+    if (this.useWasm && wasmModule && arenas) {
+      const inputSlot = arenas.f32A(input.length);
+      const outputSlot = arenas.f32B(output.length);
+      inputSlot.view.set(input);
+      wasmModule.smoothArray(inputSlot.ptr, outputSlot.ptr, windowSize);
+      output.set(outputSlot.view);
     } else {
       jsSmoothArray(input, output, windowSize);
     }
   }
 
   calculateMedian(arr: Float32Array): number {
-    if (this.useWasm && wasmModule) {
-      return wasmModule.calculateMedian(arr);
+    if (this.useWasm && wasmModule && arenas) {
+      const slot = arenas.f32A(arr.length);
+      slot.view.set(arr);
+      return wasmModule.calculateMedian(slot.ptr);
     }
     return jsCalculateMedian(arr);
   }
@@ -236,22 +281,36 @@ export class BeatDetectionProcessor {
     minDistance: number,
     peaks: Int32Array,
   ): number {
-    if (this.useWasm && wasmModule) {
-      return wasmModule.findPeaks(energies, threshold, minDistance, peaks);
+    if (this.useWasm && wasmModule && arenas) {
+      const energiesSlot = arenas.f32A(energies.length);
+      const peaksSlot = arenas.i32A(peaks.length);
+      energiesSlot.view.set(energies);
+      const count = wasmModule.findPeaks(
+        energiesSlot.ptr,
+        threshold,
+        minDistance,
+        peaksSlot.ptr,
+      );
+      peaks.set(peaksSlot.view);
+      return count;
     }
     return jsFindPeaks(energies, threshold, minDistance, peaks);
   }
 
   calculateMean(arr: Float32Array): number {
-    if (this.useWasm && wasmModule) {
-      return wasmModule.calculateMean(arr);
+    if (this.useWasm && wasmModule && arenas) {
+      const slot = arenas.f32A(arr.length);
+      slot.view.set(arr);
+      return wasmModule.calculateMean(slot.ptr);
     }
     return jsCalculateMean(arr);
   }
 
   calculateStdDev(arr: Float32Array, mean: number): number {
-    if (this.useWasm && wasmModule) {
-      return wasmModule.calculateStdDev(arr, mean);
+    if (this.useWasm && wasmModule && arenas) {
+      const slot = arenas.f32A(arr.length);
+      slot.view.set(arr);
+      return wasmModule.calculateStdDev(slot.ptr, mean);
     }
     return jsCalculateStdDev(arr, mean);
   }

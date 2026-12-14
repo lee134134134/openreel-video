@@ -468,6 +468,12 @@ export class AutoSaveManager {
     }
   }
 
+  /** Delete one recovery snapshot (the dialog's per-save trash button). */
+  async clearSave(saveId: string): Promise<void> {
+    if (!this.db) await this.initialize();
+    await this.deleteRecord(saveId);
+  }
+
   async clearAllSaves(): Promise<void> {
     if (!this.db) return;
 

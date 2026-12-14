@@ -196,6 +196,15 @@ export function allocateF32(length: i32): Float32Array {
   return new Float32Array(length);
 }
 
+/**
+ * Data pointer of an already-allocated Float32Array. JS callers need it to
+ * build a typed-array view over the payload (the object pointer returned by
+ * allocateF32 points at the header, not the samples).
+ */
+export function dataStartF32(array: Float32Array): usize {
+  return array.dataStart;
+}
+
 export function allocateU32(length: i32): Uint32Array {
   return new Uint32Array(length);
 }

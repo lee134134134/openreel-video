@@ -1,0 +1,229 @@
+# 性能优化清单（Web Worker / WebAssembly / WebGPU / WebGL）
+
+> 目标：先把主线程和 GPU 的热路径量出来，再按「Worker 卸载 → WASM 内核 → WebGPU/WebGL 批处理」
+> 逐项优化，每一项都有可复现的验收口径。目标机为 Apple Mac mini M4（24GB 统一内存），
+> 运行档位见 `skills/video-pipeline/pipeline.config.json`。
+>
+> 状态标记：`[x]` 已具备并核实 / `[~]` 部分具备 / `[ ]` 待改造。
+> 所有「现状」都以当前仓库路径为准，不凭架构想象。
+
+## 0. 现状盘点
+
+| 能力 | 现状 | 证据 |
+| --- | --- | --- |
+| Worker RPC 基础设施 | [~] | `packages/core/src/workers/rpc.ts`（请求/响应桥 + 主线程回退） |
+| 并行帧解码 | [~] | `packages/core/src/video/parallel-frame-decoder.ts`、`decode-worker.ts`（worker 数 ≤4，`hardwareConcurrency`） |
+| 导出 Worker | [ ] | `packages/core/src/export/export-worker.ts` 有完整消息协议，但全仓库未发现实例化点；`export-engine.ts:47` 只有字段，`:402` 只做 `terminate()` |
+| WASM DSP | [~] | `packages/core/src/wasm/`：FFT、WAV、BeatDetection、ColorGrade LUT（封送层已修复，带 parity 测试） |
+| WebGPU 合成/效果/放大 | [~] | `video/gpu-compositor.ts`、`webgpu-renderer-impl.ts`、`webgpu-effects-processor.ts`、`upscaling/upscaling-engine.ts` |
+| WebGL2 效果 | [~] | `video/video-effects-engine.ts:492`、`video/color-grading-engine.ts:326`、`motion/motion-shader-renderer.ts`（各自建上下文） |
+| AudioWorklet | [~] | `audio/effects-worklet-processor.ts`、`audio/realtime-processor.ts` |
+| COOP/COEP（多线程前提） | [x] | `apps/web/vite.config.ts:73-81`（dev/preview 已设 `Cross-Origin-*`） |
+| 性能基线/门禁 | [ ] | 只有 `apps/web/src/components/editor/timeline/Timeline.performance.test.tsx`；大量 `performance.now()` 但没有聚合报告 |
+
+## 1. 优先级与阶段
+
+| 阶段 | 内容 | 预估 | 依赖 |
+| --- | --- | --- | --- |
+| P0 | 基线与门禁（先量后优） | 1~2 天 | 无 |
+| P1 | Web Worker：主线程卸载 | 3~5 天 | P0 |
+| P2 | WebAssembly：内核扩展与多线程 | 2~4 天 | P0；P1 的 worker 池 |
+| P3 | WebGPU / WebGL 热路径 | 3~5 天 | P0 |
+| P4 | 内存与调度 | 1~2 天 | P1 |
+| P5 | 回归与 M4 真机验收 | 1 天 | P1~P4 |
+
+---
+
+## P0 基线与门禁
+
+- [x] **P0-1 建立性能基准脚本**
+  - 已落地：`packages/core/src/**/*.bench.ts`（FFT JS/WASM、FrameCache）、
+    `packages/core/perf/json-reporter.mjs`、`pnpm perf` 与 `pnpm perf:report`。
+  - 基线：`docs/perf-baseline/core-intel-x64.json`（Intel x64，6 项；M4 待真机采集）。
+
+- [x] **P0-2 热路径埋点**
+  - 已落地：`packages/core/src/perf/recorder.ts`（默认关闭、`OPENREEL_PERF=1` 开启、
+    有界采样、p50/p95/max 汇总、JSON 导出）。
+  - 已埋点：`compositor.gpu`（`gpu-compositor.ts`）、`compositor.canvas2d`
+    （`composite-engine.ts`）、`export.renderFrame` / `export.encodeFrame`
+    （`export-engine.ts`）。
+
+- [~] **P0-3 基线入库**
+  - Intel x64 基线已入库；M4（MPS）基线需要在目标机采集。
+  - WASM 封送层修复后已重新采集：2048 点 FFT 的 WASM 与 JS 基本持平
+    （约 8.7k~9.6k hz，2048 点规模下边界拷贝占主导）；修复前的 WASM 数字无效
+    （JS 数组被当作指针 0，输出全零）。
+
+- [x] **P0-4 CI/本地门禁**
+  - 已落地：`pnpm --filter @openreel/core perf:compare <baseline> <current> --threshold 0.15`，
+    吞吐回退超过阈值即退出 1；实测正常波动不误报。
+
+---
+
+## P1 Web Worker：主线程卸载
+
+- [ ] **W1 接线导出 Worker**
+  - 现状：`export-worker.ts` 协议完整（init/addFrame/addAudio/finalize/cancel），但没有任何
+    `new Worker`；实际编码在主线程完成。
+  - 追加发现：该 worker 是 mediabunny 编码/封装实现，早于 `EncoderBackend` 抽象
+    （`WebCodecsBackend`/原生后端）。接线前必须先决定它是**替代**还是**补位** backend，
+    不能直接 `new Worker` 了事。
+
+- [~] **W2 统一 Worker 池与帧环**
+  - 现状：`rpc.ts` 已有桥接；`parallel-frame-decoder` 上限 4 个 worker。
+  - 已落地：`workers/pool-size.ts` 的 `resolveWorkerCount`（保留 1 核给主线程、上限 8、
+    可选内存上限），并行解码池从硬编码 4 改为按核数（M4 10 核 → 8），并有单测。
+  - 仍缺：`SharedArrayBuffer` 环形帧缓冲，目前仍是 postMessage + transfer。
+
+- [ ] **W3 效果处理进 Worker（共享 GL 上下文）**
+  - 现状：`video-effects-engine.ts:492`、`color-grading-engine.ts:326` 各自在主线程创建 WebGL2 上下文与 FBO。
+  - 方案：一个 `OffscreenCanvas` + 一个 worker 内的共享 GL 渲染器；主线程只传帧与参数。
+    先做能力探测（Electron/Chromium 支持；Safari 不支持时回退主线程）。
+  - 验收：效果链（调色 + 模糊 + 遮罩）在 worker 内完成，主线程帧耗时下降 ≥50%。
+
+- [ ] **W4 遮罩/抠像/稳定化/跟踪 Worker 化**
+  - 路径：`video/mask-engine.ts`、`chroma-key-engine.ts`、`stabilization/`、`motion-tracking-engine.ts`。
+  - 验收：这些阶段不再阻塞预览 rAF；输入输出帧零拷贝。
+
+- [ ] **W5 AI Worker 模型复用**
+  - 现状：`apps/web/src/workers/whisper-worker.ts`、`packages/core/src/ai/person-segmentation-worker.ts`
+    各自加载模型（含 unpkg/CDN 依赖）。
+  - 方案：模型资源本地打包 + worker 内单例缓存；同一模型多任务复用，空闲后按需释放。
+  - 验收：第二次分析不再重新下载/加载模型；内存峰值不随任务数增长。
+
+- [ ] **W6 音频 DSP 进 AudioWorklet**
+  - 现状：WASM FFT/降噪/beat detection 在主线程或普通节点里调用。
+  - 方案：把 WASM DSP 装入 `effects-worklet-processor`，用环形缓冲与主线程通信。
+  - 验收：播放时无音频 underrun；主线程 CPU 下降可测。
+
+- [ ] **W7 Worker 可观测性与失败回退**
+  - 在 `rpc.ts` 统计 worker 启动失败、超时、消息积压；统一日志字段。
+  - 验收：受限环境（无 Worker / 无 SAB）全部可回退，且报告原因。
+
+---
+
+## P2 WebAssembly
+
+- [x] **A0 WASM 封送层修复（前置阻塞项）**
+  - 发现：FFT / WAV / BeatDetection 三个模块都把 JS 数组直接传给原始 wasm 导出；
+    wasm 只接受指针，实测 `wasm.forward(input, real, imag)` 后 `real/imag` 全为 0，
+    浏览器里的 WASM 路径实际无效（Node 测试一直走 JS 回退，掩盖了问题）。
+  - 修复：新增 `wasm/arena.ts` 统一管理线性内存缓冲；三个模块改为
+    `allocate → dataStart → copy in → call(ptr…) → copy out`；WAV 的取整与 JS 对齐。
+  - 验证：新增 `fft.test.ts`、`wav.test.ts`、`beat-detection.test.ts`，与 JS 回退逐样本一致。
+
+- [~] **A1 扩展 AssemblyScript DSP**
+  - 现状：只有 FFT、WAV、BeatDetection（`packages/core/src/wasm/index.ts`）。
+  - 已落地：新增 `wasm/color-grade` 的 3D LUT 三线性插值内核，接入
+    `ColorGradingEngine.applyLutToData`（不可用时自动回退 JS）。
+  - 实测（1920×1080、33³ LUT）：WASM 208ms/帧 vs JS 286ms/帧，约 **1.38×**；
+    parity 测试逐字节一致。
+  - 候选（按收益排序）：音频重采样与混音、帧缩放/画布适配（`canvas-fit`）、字幕排版测量。
+
+- [ ] **A2 FFT/降噪 SIMD**
+  - 用 AssemblyScript SIMD 改写热点循环，对比 `wasm` 与 `wasm+simd`。
+  - 验收：降噪路径 CPU 时间下降 ≥30%。
+
+- [ ] **A3 ffmpeg.wasm：本地化与多线程**
+  - 现状：`media/ffmpeg-fallback.ts:3` 仍从 unpkg CDN 取 core。
+  - 方案：core/wasm 打进本地资源；`crossOriginIsolated` 时启用多线程；仅作回退（桌面走原生）。
+  - 验收：离线可用；多线程导出吞吐 ≥1.5× 单线程；CDN 依赖为 0。
+
+- [ ] **A4 MediaPipe/ONNX WASM 本地化**
+  - 现状：`person-segmentation-worker.ts` 从 unpkg/jsdelivr 取 `vision_bundle.cjs` 与 wasm。
+  - 方案：本地打包，开启 SIMD 与多线程代理；模型文件走本地缓存。
+  - 验收：离线可用；分割帧率提升可测。
+
+- [~] **A5 WASM 实例与内存复用**
+  - 已落地：`FFT`/`WasmFFT` 新增 `forwardInto` / `getMagnitudeInto` 零分配路径；
+    `noise-reduction.ts` 复用 FFT/幅度缓冲；`wasm/arena.ts` 按长度复用线性内存缓冲。
+  - 仍缺：WASM 实例池与显式释放（AssemblyScript `stub` runtime 没有 free，
+    不同长度的缓冲会累积）。
+
+- [ ] **A6 预加载策略**
+  - 现状：`preloadAllWasmModules()` 与首帧可能竞争。
+  - 方案：按任务优先级懒加载，空闲时预热；失败不阻塞主流程。
+  - 验收：首帧延迟不因预加载变差。
+
+---
+
+## P3 WebGPU / WebGL 热路径
+
+- [ ] **G1 WebGPU 合成器批处理**
+  - 路径：`video/gpu-compositor.ts`、`webgpu-renderer-impl.ts`。
+  - 方案：复用 uniform buffer / bind group / render pass；合并同材质 draw call；
+    每帧不新建 buffer；`texture-cache.ts` 的 LRU 与 GPU 内存预算联动。
+  - 验收：合成 1080p 多图层帧耗时下降 ≥30%，GPU 资源数稳定不增长。
+
+- [ ] **G2 导出 GPU 回读零停顿**
+  - 方案：`copyTextureToBuffer` + 池化 staging buffer；`mapAsync` 双缓冲，避免每帧等待；
+    `bytesPerRow` 按 256 对齐；回读与编码重叠。
+  - 验收：导出不再出现 readback 造成的长帧。
+
+- [ ] **G3 效果/放大统一到 WebGPU compute**
+  - 现状：`webgpu-effects-processor.ts`、`upscaling/upscaling-engine.ts` 已有 compute pipeline，
+    但仍有 CPU/WebGL 分支。
+  - 方案：按能力分级（WebGPU → WebGL2 → CPU），同一效果只保留一份参数映射。
+  - 验收：同一素材在三级后端上视觉差异在阈值内，WebGPU 最快。
+
+- [ ] **G4 WebGPU in Worker + OffscreenCanvas**
+  - 预览与导出都在 worker 内用 `OffscreenCanvas` 渲染；主线程只接收显示帧。
+  - 验收：主线程帧耗时只含显示与 UI。
+
+- [ ] **G5 设备丢失与降级演练**
+  - 现状：`renderer-factory.ts`、`webgpu-renderer-impl.ts:171` 有 device.lost 处理。
+  - 验收：模拟丢失后自动重建或降级，不白屏、不丢工程数据。
+
+- [ ] **L1 共享 WebGL 上下文**
+  - 现状：`video-effects-engine.ts:492`、`color-grading-engine.ts:326`、`motion-shader-renderer.ts` 各自建上下文。
+  - 方案：一个共享 GL2 上下文 + 纹理/FBO 池；按需切换 program。
+  - 验收：GL 上下文数为 1；效果链无上下文重建。
+
+- [ ] **L2 纹理/FBO/Program 缓存**
+  - 现状：每帧 `createTexture`/`createFramebuffer`（如 `video-effects-engine.ts:521/548/802`）。
+  - 方案：按尺寸与格式池化；尺寸变化才重建；program 按源码哈希缓存。
+  - 验收：稳态帧不再创建 GL 对象。
+
+- [ ] **L3 异步读回替代 2D 中转**
+  - 现状：`willReadFrequently` 的 2D canvas 读取（`video-effects-engine.ts:1016/1039`、`color-grading-engine.ts:522`）。
+  - 方案：WebGL2 PBO 异步读回，或直接留在 GPU（WebGPU 纹理）到合成器。
+  - 验收：每帧 `getImageData` 调用为 0。
+
+- [ ] **L4 Paper/Motion Shader 批量渲染**
+  - 同一帧内多个 shader 效果合并到一次 pass 链，复用输入纹理。
+  - 验收：多效果叠加时 draw call 数不随效果数线性增长。
+
+---
+
+## P4 内存与调度
+
+- [x] **M1 帧缓存预算自适应**
+  - 已落地：`frame-cache.ts` 的 `resolveFrameCacheBytes`（内存的 ~1/10，限制在
+    256MB~1GB），默认预算从固定 500MB 变为按设备内存计算（浏览器通常 ~816MB，
+    桌面端可传入真实内存到 1GB），有单测。
+  - 说明：浏览器 `navigator.deviceMemory` 最高只报 8GB，所以真正拉开差距要靠桌面端
+    传入的硬件信息。
+
+- [ ] **M2 ImageBitmap / GPU 纹理及时释放**
+  - 所有路径 `close()`/`destroy()`；`texture-cache` 驱逐即释放。
+  - 验收：10 次导出后 GPU 资源数回到基线。
+
+- [ ] **M3 串行重型阶段**
+  - 与 `skills/video-pipeline` 的串行队列一致：同一时刻只驻留一个重型模型/编码器。
+  - 验收：峰值内存不超过档位预算。
+
+- [ ] **M4 任务优先级**
+  - 预览 > 交互 > 后台分析（Whisper/分割/缩略图）；后台任务让出 worker 与 GPU。
+  - 验收：后台分析时预览帧率下降 <10%。
+
+---
+
+## P5 回归与验收
+
+- [ ] **V1 `pnpm perf` 门禁通过**，报告中每项对比 P0 基线。
+- [ ] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
+- [ ] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
+      全绿，并在 M4 上重跑 P0 基准。
+- [ ] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
+      与优化前逐帧 PSNR 在阈值内。
+- [ ] **V5 文档收尾**：更新 `docs/local-stack.md` 的性能段落与 `skills/video-pipeline/skill.md`。

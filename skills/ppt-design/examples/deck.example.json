@@ -1,0 +1,47 @@
+{
+  "version": "1.0",
+  "title": "本地 AI 视频流水线",
+  "theme": "midnight",
+  "resolution": { "width": 1280, "height": 720 },
+  "slides": [
+    {
+      "id": "s01",
+      "layout": "hero_quote",
+      "title": "一屏只讲一件事",
+      "emphasis": ["一件事"],
+      "narration": "整条流水线的排版原则只有一条：一屏只讲一件事。"
+    },
+    {
+      "id": "s02",
+      "layout": "split_left_right",
+      "title": "语音决定时间轴",
+      "bullets": ["indexTTS2 先出声", "毫秒时长锁定画面"],
+      "image": {
+        "prompt": "abstract audio waveform on the right side, dark studio background"
+      },
+      "narration": "先把每段配音合成出来，读到精确时长，再决定画面停留多久。"
+    },
+    {
+      "id": "s03",
+      "layout": "three_cards",
+      "title": "三层分工",
+      "bullets": ["编排 OpenCode", "语音 indexTTS2", "视觉 ComfyUI"],
+      "narration": "文本层、语音层、视觉层各自独立，通过串行队列衔接。"
+    },
+    {
+      "id": "s04",
+      "layout": "data_chart",
+      "title": "峰值内存下降",
+      "bullets": ["串行执行避免叠加"],
+      "chart": {
+        "type": "bar",
+        "unit": "GB",
+        "series": [
+          { "label": "并行", "value": 22 },
+          { "label": "串行", "value": 9 }
+        ]
+      },
+      "narration": "并行驻留两个重型模型时峰值内存二十二 GB，串行后降到九 GB。"
+    }
+  ]
+}

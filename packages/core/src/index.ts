@@ -21,6 +21,7 @@ export * from "./effects";
 export * from "./device";
 export * from "./multicam";
 export * from "./analysis";
+export * from "./perf";
 export {
   ExportEngine,
   getExportEngine,

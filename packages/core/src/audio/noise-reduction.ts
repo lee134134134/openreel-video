@@ -32,6 +32,8 @@ export class SpectralNoiseReducer {
   private hopSize: number;
   private fft: FFT | WasmFFT;
   private wasmInitialized: boolean = false;
+  /** Reused across frames; computeMagnitudeSpectrum returns the magnitude view. */
+  private spectrumBuffers: { real: Float32Array; imag: Float32Array; magnitude: Float32Array } | null = null;
 
   constructor(config: Partial<NoiseReductionConfig> = {}) {
     this.config = { ...DEFAULT_NOISE_REDUCTION_CONFIG, ...config };
@@ -199,9 +201,31 @@ export class SpectralNoiseReducer {
     return 0.5 * (1 - Math.cos((2 * Math.PI * index) / (this.fftSize - 1)));
   }
 
+  private getSpectrumBuffers(): { real: Float32Array; imag: Float32Array; magnitude: Float32Array } {
+    const half = this.fftSize / 2;
+    if (
+      !this.spectrumBuffers ||
+      this.spectrumBuffers.real.length !== this.fftSize ||
+      this.spectrumBuffers.magnitude.length !== half
+    ) {
+      this.spectrumBuffers = {
+        real: new Float32Array(this.fftSize),
+        imag: new Float32Array(this.fftSize),
+        magnitude: new Float32Array(half),
+      };
+    }
+    return this.spectrumBuffers;
+  }
+
+  /**
+   * Returns a buffer owned by this instance, valid until the next call.
+   * Callers must consume it immediately (all current call sites do).
+   */
   private computeMagnitudeSpectrum(frame: Float32Array): Float32Array {
-    const { real, imag } = this.fft.forward(frame);
-    return this.fft.getMagnitude(real, imag);
+    const buffers = this.getSpectrumBuffers();
+    this.fft.forwardInto(frame, buffers.real, buffers.imag);
+    this.fft.getMagnitudeInto(buffers.real, buffers.imag, buffers.magnitude);
+    return buffers.magnitude;
   }
 
   private computeSpectrum(frame: Float32Array): {

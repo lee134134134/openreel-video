@@ -38,6 +38,81 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+/** The opencode.ai gateway translates chat-completions requests into the
+ * upstream Responses API, and its translation of assistant `tool_calls` and
+ * `tool` replies is rejected upstream (`input/N/output: must be string...`).
+ * Tool history is therefore folded into plain assistant/user text for those
+ * accounts; every other OpenAI-compatible provider keeps the real wire shape. */
+function isOpencodeGateway(account: OpencodeAccountConfig): boolean {
+  return /opencode\.ai/i.test(account.baseUrl);
+}
+
+function contentText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        if (!isRecord(part)) return "";
+        if (typeof part.text === "string") return part.text;
+        return typeof part.type === "string" && part.type === "image_url" ? "[image]" : "";
+      })
+      .join("");
+  }
+  if (content === null || content === undefined) return "";
+  try {
+    return JSON.stringify(content);
+  } catch {
+    return String(content);
+  }
+}
+
+function toolCallText(call: unknown): string {
+  const record = isRecord(call) ? call : {};
+  const fn = isRecord(record.function) ? record.function : {};
+  const name = typeof fn.name === "string" ? fn.name : "tool";
+  const id = typeof record.id === "string" ? record.id : "";
+  const args = typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments ?? {});
+  return `[tool_call ${name}${id ? ` id=${id}` : ""}] ${args || "{}"}`;
+}
+
+/**
+ * Rewrite assistant tool calls and tool replies as plain text messages so the
+ * opencode.ai gateway never has to translate them into Responses `output`
+ * items. Non-tool messages (including multimodal user content) pass through.
+ */
+export function flattenToolMessages(messages: unknown[]): unknown[] {
+  const out: unknown[] = [];
+  for (const message of messages) {
+    if (!isRecord(message)) {
+      out.push(message);
+      continue;
+    }
+    // Accept both the wire shape (tool_calls/tool_call_id) and the shared
+    // protocol's camelCase shape (toolCalls/toolCallId) before mapping.
+    const calls = Array.isArray(message.tool_calls)
+      ? message.tool_calls
+      : Array.isArray(message.toolCalls)
+        ? message.toolCalls
+        : [];
+    if (message.role === "assistant" && calls.length) {
+      const text = contentText(message.content);
+      const lines = calls.map(toolCallText).join("\n");
+      out.push({ role: "assistant", content: [text, lines].filter((part) => part.trim()).join("\n") });
+      continue;
+    }
+    if (message.role === "tool") {
+      const name = typeof message.name === "string" && message.name ? message.name : "tool";
+      const rawId = message.tool_call_id ?? message.toolCallId;
+      const id = typeof rawId === "string" && rawId ? ` id=${rawId}` : "";
+      out.push({ role: "user", content: `[tool_result ${name}${id}] ${contentText(message.content)}` });
+      continue;
+    }
+    out.push(message);
+  }
+  return out;
+}
+
 function timeoutMs(): number {
   const configured = Number(process.env.OPENCODE_TIMEOUT_MS ?? DEFAULT_TIMEOUT_MS);
   return Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_TIMEOUT_MS;
@@ -70,9 +145,11 @@ async function waitForRetry(response: Response): Promise<void> {
 
 /** Errors that mean "this route cannot serve right now" — quota exhausted
  * (429), billing required (402), key rejected (401), missing subscription
- * (403) or a model that no longer exists (404). All trigger a switch to the
- * next free model/account instead of surfacing the failure. */
-const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429]);
+ * (403), a model that no longer exists (404) or a completion with no content
+ * at all (502, e.g. a reasoning model that burned its budget without answering).
+ * All trigger a switch to the next free model/account instead of surfacing
+ * the failure. */
+const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429, 502]);
 
 /** Account-wide failures: every model on this account will fail the same way,
  * so cool the whole account instead of burning one request per model. */
@@ -226,8 +303,12 @@ export class OpencodeClient {
     account: OpencodeAccountConfig,
     body: Record<string, unknown>,
   ): Promise<unknown> {
+    const payload =
+      isOpencodeGateway(account) && Array.isArray(body.messages)
+        ? { ...body, messages: flattenToolMessages(body.messages) }
+        : body;
     for (let attempt = 0; ; attempt++) {
-      const response = await this.post(account, "/chat/completions", { ...body, stream: false });
+      const response = await this.post(account, "/chat/completions", { ...payload, stream: false });
       if (!response.ok) {
         const error = await responseError(response);
         if (attempt === 0 && (response.status === 429 || response.status >= 500)) {
@@ -236,7 +317,20 @@ export class OpencodeClient {
         }
         throw error;
       }
-      return await response.json();
+      const json = (await response.json()) as unknown;
+      const choices = isRecord(json) && Array.isArray(json.choices) ? json.choices : [];
+      const choice = isRecord(choices[0]) ? choices[0] : {};
+      const message = isRecord(choice.message) ? choice.message : {};
+      const content = typeof message.content === "string" ? message.content : "";
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls : [];
+      if (!content.trim() && toolCalls.length === 0) {
+        // Same rule as complete(): an empty answer rotates the free pool.
+        throw new LlmError(
+          502,
+          `LLM 返回空内容（model=${String(body.model ?? "")}）；已自动切换下一个免费模型`,
+        );
+      }
+      return json;
     }
   }
 
@@ -260,15 +354,28 @@ export class OpencodeClient {
 
       const json = (await response.json()) as {
         choices?: Array<{
-          message?: { content?: string; tool_calls?: LlmChatResult["toolCalls"] };
+          message?: { content?: string; tool_calls?: LlmChatResult["toolCalls"]; reasoning_content?: string };
           finish_reason?: string;
         }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
       };
       const choice = json.choices?.[0];
+      const content = choice?.message?.content ?? "";
+      const toolCalls = choice?.message?.tool_calls ?? [];
+      // A completion with neither answer text nor tool calls is useless (a
+      // reasoning-only answer, a filtered response or a truncated one). Treat
+      // it as this route failing so the pool rotates to the next free model
+      // instead of handing an empty string to the caller.
+      if (!content.trim() && toolCalls.length === 0) {
+        const reasoning = Boolean(choice?.message?.reasoning_content?.trim());
+        throw new LlmError(
+          502,
+          `LLM 返回空内容（model=${model}, finish=${choice?.finish_reason ?? "unknown"}${reasoning ? ", 只有推理内容" : ""}）；已自动切换下一个免费模型`,
+        );
+      }
       return {
-        content: choice?.message?.content ?? "",
-        toolCalls: choice?.message?.tool_calls ?? [],
+        content,
+        toolCalls,
         finishReason: choice?.finish_reason ?? "stop",
         usage: json.usage
           ? { inputTokens: json.usage.prompt_tokens, outputTokens: json.usage.completion_tokens }
@@ -522,12 +629,13 @@ export class OpencodeClient {
     // particular) reject unknown fields instead of ignoring them. Reasoning
     // effort is only sent to the OpenCode gateway that advertises it.
     const { maxTokens, messages, reasoningEffort, timeoutMs: _timeoutMs, ...rest } = req;
-    const opencode = /opencode\.ai/i.test(account.baseUrl);
+    const opencode = isOpencodeGateway(account);
+    const wireMessages = opencode ? flattenToolMessages(messages) : messages;
     return {
       ...rest,
       stream,
       model,
-      messages: messages.map(toWireMessage),
+      messages: wireMessages.map((message) => toWireMessage(message as LlmChatMessage)),
       ...(maxTokens !== undefined ? { max_tokens: maxTokens } : {}),
       ...(reasoningEffort && opencode ? { reasoning_effort: reasoningEffort } : {}),
     };

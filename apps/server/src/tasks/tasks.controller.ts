@@ -15,7 +15,7 @@ export class TasksController {
   list(): unknown {
     const videogen = this.videogen.list().map((j) => ({
       id: j.id, kind: "videogen", state: j.state, progress: j.progress, stage: j.stage,
-      title: j.plan.options.title, createdAt: j.createdAt, updatedAt: j.updatedAt, error: j.error,
+      title: j.plan?.options?.title ?? j.id, createdAt: j.createdAt, updatedAt: j.updatedAt, error: j.error,
     }));
     const render = this.render.list().slice(0, 100).map((j: any) => ({
       id: j.id, kind: "render", state: j.state, progress: j.progress, stage: j.stage,

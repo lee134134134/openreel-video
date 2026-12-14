@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import type { AssemblySubtitleSpan } from "@openreel/plugin-sdk";
+import { planSubtitleCues, subtitleLayoutMetrics } from "./subtitle-layout";
 
 const execFileAsync = promisify(execFile);
 
@@ -62,8 +63,13 @@ export function buildSubtitleAss(
   height: number,
   font: string,
 ): string {
-  const size = Math.max(18, Math.round(Math.min(width, height) * 0.045));
-  const marginV = Math.max(24, Math.round(height * 0.06));
+  const metrics = subtitleLayoutMetrics(width, height);
+  const size = metrics.fontSize;
+  const marginV = metrics.marginV;
+  // Enforce the layout policy first: long spans become several short cues
+  // instead of one overflowing line, and every cue is pre-wrapped to at most
+  // two lines (WrapStyle 2 below means ASS never wraps on its own).
+  const planned = spans.flatMap((span) => planSubtitleCues(span, width, height));
   const header = [
     "[Script Info]",
     "ScriptType: v4.00+",
@@ -78,7 +84,7 @@ export function buildSubtitleAss(
     "[Events]",
     "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
   ].join("\n");
-  const dialogues = spans.map((span) =>
+  const dialogues = planned.map((span) =>
     `Dialogue: 0,${assTime(span.startSec)},${assTime(span.endSec)},Default,,0,0,0,,${assText(span.text)}`,
   );
   return [header, ...dialogues, ""].join("\n");

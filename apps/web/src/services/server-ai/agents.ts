@@ -142,12 +142,12 @@ export function subscribeVideogenEvents(
     source.onerror = () => {
       source?.close();
       if (stopped) return;
-      if (attempts >= 3) {
-        onError?.(new Error("渲染进度连接已断开"));
-        return;
-      }
-      const delay = 500 * 2 ** attempts;
+      // The server may be restarting: keep reconnecting with capped backoff.
+      // The SSE endpoint replays the current job state on connect, so an open
+      // editor recovers in place instead of losing the task on a page refresh.
+      const delay = Math.min(15_000, 500 * 2 ** Math.min(attempts, 5));
       attempts += 1;
+      if (attempts === 3) onError?.(new Error("渲染进度连接中断，正在自动重连"));
       retryTimer = setTimeout(connect, delay);
     };
   };

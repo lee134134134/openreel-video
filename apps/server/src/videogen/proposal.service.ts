@@ -59,6 +59,7 @@ const NARRATION_STYLE_GUIDE = `旁白 narration 要口语化、松弛自然、�
 
 export { extractPlanJson } from "./plan-json";
 import { extractPlanJson } from "./plan-json";
+import { completeStructuredJson } from "../llm/structured-output";
 
 function jsonString(raw: string): string {
   try {
@@ -379,7 +380,7 @@ export class ProposalService {
       applyKeyImages(plan, request.keyImages, request.keyImageMode);
     if (!hasOpencodeCredentials(this.client)) return withKeyImages(await this.direct(fallbackPlan(request)));
     try {
-      const result = await this.client.complete({
+      const structured = await completeStructuredJson(this.client, {
         // Empty model lets the client use the auto-discovered free model of
         // whichever account is currently active.
         model: "",
@@ -400,8 +401,14 @@ export class ProposalService {
             return clamp(Math.round(Math.max(2, Math.min(6, String(request.brief ?? "").length / 80))), 1, 12);
           })() }) },
         ],
+        label: "视频计划",
+        extract: (content) => parsePlanResponse(content, request),
+        validate: (raw) => validatePlan(raw, request),
+        fallback: () => fallbackPlan(request),
+        onRepair: (error, attempt) =>
+          this.logger.warn(`视频计划 JSON 不合法（第 ${attempt} 次修复）: ${error.slice(0, 200)}`),
       });
-      return withKeyImages(await this.direct(validatePlan(parsePlanResponse(result.content, request), request)));
+      return withKeyImages(await this.direct(structured.value));
     } catch (err) {
       this.logger.warn(`LLM plan failed, using deterministic fallback: ${String((err as Error)?.message ?? err)}`);
       return withKeyImages(await this.direct(fallbackPlan(request)));

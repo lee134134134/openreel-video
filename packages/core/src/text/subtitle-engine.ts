@@ -137,9 +137,53 @@ export interface SingleLineCaptionCue {
   readonly endTime: number;
 }
 
+const CJK_PATTERN = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/;
+
+/** True when the text contains CJK (no whitespace word boundaries). */
+export function isCjkText(value: string): boolean {
+  return CJK_PATTERN.test(value);
+}
+
+const CUE_BREAK_PUNCTUATION = /[。！？；，、：,.!?;:…]/;
+const CLOSING_MARKS = /^[”’」』）)\]】》]/;
+
+/**
+ * Group caption units into cue-sized runs. Units are words for Latin text and
+ * characters for CJK. A punctuation mark flushes the run once it is at least
+ * half full, so cues break on sentence/clause boundaries instead of cutting a
+ * phrase in the middle. A short trailing run merges back when it still fits.
+ */
+export function groupCaptionUnits(units: string[], maxUnits: number): string[][] {
+  const limit = Math.max(1, Math.floor(maxUnits));
+  const groups: string[][] = [];
+  let current: string[] = [];
+  units.forEach((unit, index) => {
+    current.push(unit);
+    const punctuated = CUE_BREAK_PUNCTUATION.test(unit);
+    const nextIsClosing = index + 1 < units.length && CLOSING_MARKS.test(units[index + 1]);
+    if (current.length >= limit || (punctuated && !nextIsClosing && current.length >= Math.ceil(limit / 2))) {
+      groups.push(current);
+      current = [];
+    }
+  });
+  if (current.length) {
+    const previous = groups[groups.length - 1];
+    if (previous && current.length < Math.ceil(limit / 3) && previous.length + current.length <= limit) {
+      previous.push(...current);
+    } else {
+      groups.push(current);
+    }
+  }
+  return groups;
+}
+
 /**
  * Split one caption cue into sequential, single-line cues. Timing is divided
- * proportionally by word count so the resulting cues remain contiguous.
+ * proportionally by unit count so the resulting cues remain contiguous.
+ *
+ * Latin text is grouped by words (`maxWordsPerCue`). CJK text has no spaces,
+ * so it is grouped by characters instead, breaking on punctuation: the same
+ * parameter scales to a readable 12–20 characters per line.
  */
 export function splitCaptionIntoSingleLineCues(
   value: string,
@@ -147,23 +191,28 @@ export function splitCaptionIntoSingleLineCues(
   endTime: number,
   maxWordsPerCue: number,
 ): SingleLineCaptionCue[] {
-  const maxWords = Math.max(1, Math.floor(maxWordsPerCue));
-  const words = value.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
+  const maxUnits = Math.max(1, Math.floor(maxWordsPerCue));
+  const cjk = isCjkText(value);
+  const units = cjk
+    ? Array.from(value.replace(/\s+/g, ""))
+    : value.trim().split(/\s+/).filter(Boolean);
+  if (units.length === 0) return [];
+
+  const limit = cjk ? Math.max(12, Math.min(20, maxUnits * 3)) : maxUnits;
+  const groups = groupCaptionUnits(units, limit);
 
   const safeStart = Math.max(0, startTime);
   const safeEnd = Math.max(safeStart + 0.1, endTime);
   const duration = safeEnd - safeStart;
-  const cues: SingleLineCaptionCue[] = [];
+  let cursor = 0; const cues: SingleLineCaptionCue[] = [];
 
-  for (let index = 0; index < words.length; index += maxWords) {
-    const cueWords = words.slice(index, index + maxWords);
-    const cueStart = safeStart + duration * (index / words.length);
-    const cueEnd = safeStart + duration * ((index + cueWords.length) / words.length);
+  for (const group of groups) {
+    const groupStart = cursor;
+    cursor += group.length;
     cues.push({
-      text: cueWords.join(" "),
-      startTime: cueStart,
-      endTime: cueEnd,
+      text: group.join(cjk ? "" : " "),
+      startTime: safeStart + duration * (groupStart / units.length),
+      endTime: safeStart + duration * (cursor / units.length),
     });
   }
 

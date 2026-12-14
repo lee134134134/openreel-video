@@ -8,17 +8,17 @@ import type { ElevenLabsVoice, TtsAudioFile } from "../tts-types";
 interface UseTtsActionsOptions {
   selectedVoice: string;
   text: string;
-  enhanceText: boolean;
-  enhancedPreview: string | null;
+  enhanceText?: boolean;
+  enhancedPreview?: string | null;
   allVoices: ElevenLabsVoice[];
   favoriteVoices: Array<{ voiceId: string; name: string; previewUrl?: string }>;
-  generateWithElevenLabs: (text: string, voiceId: string, signal?: AbortSignal) => Promise<Blob>;
+  generateWithElevenLabs?: (text: string, voiceId: string, signal?: AbortSignal) => Promise<Blob>;
   /** Preferred local indexTTS2 synthesis; falls back to ElevenLabs when absent. */
   generateWithLocalTts?: (text: string, voiceId: string, signal?: AbortSignal) => Promise<Blob | TtsAudioFile>;
-  enhanceViaLlm: (text: string, signal?: AbortSignal) => Promise<string>;
+  enhanceViaLlm?: (text: string, signal?: AbortSignal) => Promise<string>;
   setText: (text: string) => void;
   setError: (error: string | null) => void;
-  setEnhancedPreview: (preview: string | null) => void;
+  setEnhancedPreview?: (preview: string | null) => void;
   /** Keep the source text after saving/adding to the timeline (long scripts). */
   clearTextOnSave?: boolean;
   /** Let a background job keep polling after the panel unmounts. */
@@ -56,8 +56,8 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
   const {
     selectedVoice,
     text,
-    enhanceText,
-    enhancedPreview,
+    enhanceText = false,
+    enhancedPreview = null,
     allVoices,
     favoriteVoices,
     generateWithElevenLabs,
@@ -141,6 +141,10 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
   }, [selectedVoice, favoriteVoices, allVoices]);
 
   const handleEnhance = useCallback(async () => {
+    if (!enhanceViaLlm) {
+      setError("当前未启用文本增强");
+      return;
+    }
     if (!text.trim()) {
       setError("请输入一些文本");
       return;
@@ -155,7 +159,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
     try {
       const result = await enhanceViaLlm(text.trim(), controller.signal);
-      setEnhancedPreview(result);
+      setEnhancedPreview?.(result);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       setError(err instanceof Error ? err.message : "增强文本失败");
@@ -174,15 +178,19 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     const controller = new AbortController();
     generateAbortRef.current = controller;
 
+    // Local indexTTS2 is the project standard; ElevenLabs only fills in when
+    // the local service is unavailable.
+    const synthesize = generateWithLocalTts ?? generateWithElevenLabs;
+    if (!synthesize) {
+      setError("本地语音服务不可用");
+      return;
+    }
+
     setIsGenerating(true);
     setError(null);
 
     try {
       const finalText = (enhanceText && enhancedPreview) ? enhancedPreview : text.trim();
-
-      // Local indexTTS2 is the project standard; ElevenLabs only fills in when
-      // the local service is unavailable.
-      const synthesize = generateWithLocalTts ?? generateWithElevenLabs;
       const result = await synthesize(finalText, selectedVoice, controller.signal);
       const { blob, uploadId } = result instanceof Blob ? { blob: result, uploadId: undefined } : result;
 

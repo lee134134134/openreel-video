@@ -39,6 +39,11 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | adapt_article_to_video | videogen | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} | {script, plan} |
 | create_videogen_job | videogen | {plan, adapterId?} | VideogenJobDTO |
 | get_videogen_job | videogen | {jobId} | VideogenJobDTO |
+| probe_comfyui_environment | videogen | {} | ComfyEnvironment（版本/Python/节点/custom_nodes/口型工作流） |
+| plan_comfyui_node_install | videogen | {nodeClasses? 或 workflowFile?} | ComfyInstallPlan（dry-run + 确认令牌，不执行安装） |
+| search_reference_library | reference | {query?} | ReferenceAnalysis[] |
+| analyze_reference | reference | {title?, text?, videoPath?, tags?} | ReferenceAnalysis（已入库） |
+| remix_reference_plan | reference | {analysisId, topic, title?, sceneCount?, aspectRatio?} | VideogenPlan（不创建任务） |
 | list_projects | projects | {} | ProjectRow[] |
 | get_render_job / list_render_jobs | render | {jobId} / {} | RenderJobRow[] |
 | list_publish_connectors | publish | {} | PublishConnectorDTO[] |
@@ -61,6 +66,15 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | POST | /api/videogen/jobs/run/:id | Legacy alias of the line above |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
+ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/installer.ts`）：
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/videogen/comfyui/environment | 只读探查：版本、Python、已装节点、custom_nodes、可写性、口型工作流 |
+| POST | /api/videogen/comfyui/install/plan | {nodeClasses? 或 workflowFile?} → dry-run 计划 + 一次性确认令牌 |
+| POST | /api/videogen/comfyui/install/execute | {planId, confirmationToken} → 安装缺失节点（白名单、日志、健康检查、失败回滚） |
+| POST | /api/videogen/lipsync | {image, audio, prompt?, fps?, outputName?} → 口型驱动并混回配音的 MP4 |
+
 Pipeline state: draft → queued → running(prepare anchors → per-scene keyframe + video + TTS) →
 composing(FFmpeg) → done | failed. Final MP4 at `/api/files/jobs/<id>.mp4`.
 
@@ -73,6 +87,23 @@ FLF2V workflow the next shot opens on exactly that frame. Without ComfyUI the ad
 clear setup error instead of falling back to slides. `LOCAL_ONLY=1` disables every cloud
 image/video/BGM/TTS path.
 
+## Reference library (复盘落库 + 爆款复刻)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/reference/analyses?q= | 检索参考库（标题/摘要/标签 LIKE） |
+| GET | /api/reference/analyses/:id | 单条复盘详情 |
+| POST | /api/reference/analyses | {title?, text?, videoPath?, tags?} → 拆解节奏/运镜并强制入库 |
+| DELETE | /api/reference/analyses/:id | 删除复盘 |
+| POST | /api/reference/remix/plan | {analysisId, topic, title?, sceneCount?, aspectRatio?} → 复刻出的 VideogenPlan |
+| POST | /api/reference/remix/jobs | 同上，直接创建并排队 videogen 任务 → {plan, job} |
+
+`POST /analyses` 有视频路径时先用 ffprobe 取时长、ffmpeg 场景检测取切点，再由 LLM 产出
+`{summary, hook, pacing, rhythm:[{startSec,durationSec,role,beat,camera,tension}], cameraMoves, retentionTricks, tags}`；
+LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经过 `reference.types.ts` 的
+归一化与边界校验后才落库。`remix/plan` 保留参考节奏的拍数与情绪递进，替换台词与画面；
+无 LLM 时按参考拍生成确定性分镜。
+
 ## TTS (配音)
 
 | Method | Path | Purpose |
@@ -84,6 +115,9 @@ image/video/BGM/TTS path.
 | POST | /api/tts/script | {markdown, minChars?, style?, concurrency?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?} |
 | POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?} → {id, chars}; long synthesis runs in the background |
 | GET | /api/tts/jobs/:id | {id, status, chars, elapsedSec, durationSec, url, error} |
+| GET | /api/tts/jobs/:id/segments | {summary, segments}: per-segment ledger (status, attempts, duration, loudness, quality issues) persisted in SQLite |
+| POST | /api/tts/jobs/:id/cancel | stop a queued/running job (中断); validated segments stay in the SQLite cache |
+| POST | /api/tts/jobs/:id/retry | resume a failed/cancelled job from its retained text without re-synthesizing cached segments |
 
 `emotion` is a style hint (e.g. neutral / calm / gentle / serious / friendly) or a free-form Chinese instruction (≤40 chars) for indexTTS2.
 `promptWav` optionally supplies a reference sample for zero-shot voice cloning.
@@ -91,7 +125,7 @@ Adapters: `indextts2` (default, local) and `mock` (safety fallback). Passing `ad
 
 `/tts/script` rewrites a Markdown document into a spoken script with the server-side LLM pool. Sections are rewritten in parallel, then expanded until `minChars` (default 25000) is reached.
 
-Long scripts are split into sentence-aligned chunks before synthesis; chunks are content-cached and concatenated (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_CONCURRENCY`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
+Long scripts are split into sentence-aligned chunks before synthesis. Each segment has its edge silence trimmed (configurable threshold), is encoded to MP3, machine-checked (decodes, audible, duration fits its text, edge-silence warning), and only then cached in SQLite; the next segment starts only after the previous one passed. Every segment's lifecycle is also written to the `tts_job_segments` ledger so an interrupted job is auditable and resumable. Validated segments are merged into one MP3 with a final loudness pass (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`, `INDEXTTS2_QUALITY_RETRIES`, `INDEXTTS2_MAX_CHARS_PER_SEC`, `INDEXTTS2_MIN_MEAN_VOLUME_DB`, `INDEXTTS2_TRIM_SILENCE`, `INDEXTTS2_TRIM_SILENCE_DB`, `INDEXTTS2_TRIM_SILENCE_KEEP_MS`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
 
 ## Render queue (FFmpeg)
 

@@ -1,4 +1,5 @@
 import type { MediaItem } from "../types/project";
+import { findLastIndexAtOrBefore } from "./frame-buffer-search";
 
 export type PlaybackEngineState =
   | "idle"
@@ -428,13 +429,11 @@ export class PlaybackEngine {
 
   private displayFrame(time: number): void {
     if (this.frameBuffer.length === 0 || !this.config) return;
-    let frameIndex = -1;
-    for (let i = this.frameBuffer.length - 1; i >= 0; i--) {
-      if (this.frameBuffer[i].timestamp <= time) {
-        frameIndex = i;
-        break;
-      }
-    }
+    const frameIndex = findLastIndexAtOrBefore(
+      this.frameBuffer,
+      time,
+      (buffered) => buffered.timestamp,
+    );
 
     if (frameIndex >= 0) {
       const frame = this.frameBuffer[frameIndex];

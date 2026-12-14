@@ -23,6 +23,7 @@ import { graphicsEngine } from "../graphics/graphics-engine";
 import { UpscalingEngine, getUpscalingEngine } from "../video/upscaling";
 import { getMediaEngine } from "../media/mediabunny-engine";
 import { getWavEncoder } from "../wasm/wav";
+import { perfRecord } from "../perf";
 import type { EncoderBackend, EncoderBackendFactory } from "./encoder-backend";
 import { WebCodecsBackend } from "./webcodecs-backend";
 import { resolveWebCodecsExportLimits } from "./webcodecs-limits";
@@ -278,7 +279,9 @@ export class ExportEngine {
           fullSettings.width,
           fullSettings.height,
         ), abortController.signal, "rendering", (lateFrame) => lateFrame.image.close());
-        renderMsTotal += performance.now() - renderStart;
+        const renderMs = performance.now() - renderStart;
+        renderMsTotal += renderMs;
+        perfRecord("export.renderFrame", renderMs);
         const shouldUpscale = this.shouldApplyUpscaling(project, fullSettings);
         let frameImage = rendered.image;
 
@@ -293,11 +296,13 @@ export class ExportEngine {
           frameImage = upscaled;
         }
 
+        const encodeStart = performance.now();
         await this.waitForVideoOperation(backend.addVideoFrame(
           frameImage,
           time,
           1 / fullSettings.frameRate,
         ), abortController.signal, "encoding");
+        perfRecord("export.encodeFrame", performance.now() - encodeStart);
 
         this.currentExport!.framesRendered = frame + 1;
 

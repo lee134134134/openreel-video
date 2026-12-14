@@ -37,10 +37,31 @@ export interface TtsSynthesisOptions {
   styleDegree?: number;
   /** Reference audio for voice cloning: local path, HTTP URL or base64. */
   promptWav?: string;
+  /** Separate emotion/prosody reference audio: identity still comes from
+   * promptWav, while pitch accents and rhythm follow this clip. */
+  emotionPromptWav?: string;
   /** Transcript of promptWav; improves clone quality when provided. */
   promptText?: string;
   /** Target language name, e.g. "Chinese" / "English" / "Auto". */
   language?: string;
+  /**
+   * Optional progress callback for long syntheses: number of text chunks
+   * finished and the total chunk count. Adapters that split the text report
+   * after each chunk so the server can show real progress in the job list.
+   */
+  onProgress?: (done: number, total: number) => void;
+  /**
+   * Abort signal for a user-requested cancel. Adapters should stop between
+   * chunks and abort the in-flight request; work finished before the abort
+   * stays cached so a later resume does not start over.
+   */
+  signal?: AbortSignal;
+  /**
+   * Durable job id from the server's job registry. Adapters that persist
+   * per-segment progress (indexTTS2) key their segment ledger by it; one-off
+   * syntheses leave it unset.
+   */
+  jobId?: string;
 }
 
 export interface TtsClipResult {
