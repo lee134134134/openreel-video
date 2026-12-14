@@ -3,6 +3,7 @@ import type { LlmChatRequest, LlmChatResult } from "@openreel/plugin-sdk";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { TtsRegistry } from "../registry/registry.module";
+import { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
 import { LlmModule } from "../llm/llm.module";
@@ -448,12 +449,15 @@ export class TtsController {
   controllers: [TtsController],
 })
 export class TtsModule implements OnModuleInit {
-  constructor(private readonly registry: TtsRegistry) {}
+  constructor(
+    private readonly registry: TtsRegistry,
+    private readonly gpuLock: GpuResourceLockService,
+  ) {}
 
   onModuleInit(): void {
     // Local TTS first: indexTTS2 default; CosyVoice optional (COSYVOICE_URL).
     this.registry.register(new MockTtsAdapter());
-    this.registry.register(new IndexTts2Adapter());
+    this.registry.register(new IndexTts2Adapter({ gpuLock: this.gpuLock }));
     if (process.env.COSYVOICE_URL) {
       this.registry.register(new CosyVoiceAdapter());
     }

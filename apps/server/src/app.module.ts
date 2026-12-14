@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { GpuResourceLockModule } from "./common/gpu-resource-lock.module";
 import { SettingsModule } from "./config/settings.module";
 import { DatabaseModule } from "./database/database.module";
 import { RegistryModule } from "./registry/registry.module";
@@ -18,6 +19,7 @@ import { TasksController } from "./tasks/tasks.controller";
 @Module({
   imports: [
     // infrastructure
+    GpuResourceLockModule,
     SettingsModule,
     DatabaseModule,
     RegistryModule,

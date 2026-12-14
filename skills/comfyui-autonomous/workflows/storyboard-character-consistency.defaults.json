@@ -1,0 +1,16 @@
+{
+  "CHECKPOINT": "sd_xl_base_1.0.safetensors",
+  "PROMPT": "same character as reference, consistent face and outfit, cinematic storyboard keyframe, detailed",
+  "NEGATIVE": "lowres, blurry, watermark, text, different person, face swap artifact, extra limbs",
+  "WIDTH": 1024,
+  "HEIGHT": 576,
+  "SEED": 42,
+  "STEPS": 26,
+  "CFG": 6.5,
+  "IPADAPTER_PRESET": "PLUS (high strength)",
+  "IPADAPTER_WEIGHT": 0.85,
+  "PREPROCESSOR_RESOLUTION": 768,
+  "CONTROLNET": "control_v11p_sd15_openpose.pth",
+  "CONTROLNET_STRENGTH": 0.6,
+  "PREFIX": "openreel/storyboard-character"
+}

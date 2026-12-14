@@ -32,6 +32,7 @@ export class VideogenController {
     private readonly scripts: ScriptService,
     private readonly live: LiveService,
     private readonly keyframeAnimation: KeyframeAnimationService,
+    private readonly comfy: ComfyUiService,
   ) {}
 
   @Post("plans")
@@ -210,6 +211,28 @@ export class VideogenController {
     const available = this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
     // Keep local-compose visible as a reliable fallback (works without image/video models).
     return available;
+  }
+
+  /** Internal pipeline / MCP bridge: run an API-format workflow under the shared GPU mutex. */
+  @Post("comfy/run")
+  async comfyRun(@Body() body: {
+    workflow?: Record<string, unknown>;
+    templateFile?: string;
+    values?: Record<string, string | number>;
+    output?: string;
+  }): Promise<unknown> {
+    const dir = path.join(this.storage.uploadDir(), "comfy");
+    this.storage.ensureDir(dir);
+    const output = body?.output ? path.resolve(body.output) : path.join(dir, `run-${Date.now()}.png`);
+    const result = await this.comfy.runTemplate({
+      workflow: body?.workflow,
+      templateFile: body?.templateFile ? path.resolve(body.templateFile) : undefined,
+      values: body?.values,
+      output,
+    });
+    const dataDir = path.dirname(this.storage.uploadDir());
+    const rel = path.relative(dataDir, result.path).replace(/\\/g, "/");
+    return { ...result, url: `/api/files/${rel.replace(/^\/+/, "")}` };
   }
 
   /**

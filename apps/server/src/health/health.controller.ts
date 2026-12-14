@@ -1,6 +1,7 @@
 import { Controller, Get } from "@nestjs/common";
 import { SqliteService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
+import { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { execFileSync } from "node:child_process";
 import { OpencodeClient } from "../llm/opencode.client";
 
@@ -10,7 +11,13 @@ export class HealthController {
     private readonly sqlite: SqliteService,
     private readonly settings: SettingsService,
     private readonly opencode: OpencodeClient,
+    private readonly gpuResourceLock: GpuResourceLockService,
   ) {}
+
+  @Get("gpu-lock")
+  gpuLock(): unknown {
+    return this.gpuResourceLock.status();
+  }
 
   @Get()
   health(): Record<string, unknown> {

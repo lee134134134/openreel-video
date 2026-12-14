@@ -6,6 +6,7 @@ import * as path from "node:path";
 import type { PluginContext, TtsAdapter, TtsClipResult, TtsSynthesisOptions, TtsVoice } from "@openreel/plugin-sdk";
 import { probeAudioDuration, run } from "../render/ffmpeg.utils";
 import { mapPool } from "../common/async-pool";
+import type { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { chunkCacheKey, splitTtsChunks } from "./tts-chunking";
 
 export function indexTts2Url(): string {
@@ -171,9 +172,16 @@ function postJsonBinary(
   });
 }
 
+interface IndexTts2AdapterOptions {
+  /** Machine-wide mutex shared with ComfyUI/FastMetal; omitted in unit tests. */
+  gpuLock?: GpuResourceLockService;
+}
+
 export class IndexTts2Adapter implements TtsAdapter {
   readonly id = "indextts2";
   readonly label = "indexTTS2 本地配音";
+
+  constructor(private readonly options: IndexTts2AdapterOptions = {}) {}
 
   async voices(_ctx: PluginContext): Promise<TtsVoice[]> {
     const configured = (process.env.INDEXTTS2_VOICES || "")
@@ -187,6 +195,28 @@ export class IndexTts2Adapter implements TtsAdapter {
   }
 
   async synthesize(
+    text: string,
+    options: TtsSynthesisOptions,
+    out: { dir: string; basename: string },
+    ctx: PluginContext,
+  ): Promise<TtsClipResult> {
+    const gpuLock = this.options.gpuLock;
+    if (!gpuLock) return this.synthesizeInner(text, options, out, ctx);
+    // indexTTS2 shares unified memory with ComfyUI/FastMetal: one heavy
+    // synthesis at a time, machine-wide (the lease is heartbeated while held).
+    const lease = await gpuLock.acquire({
+      owner: `openreel-server:${process.pid}`,
+      kind: "indextts2",
+      priority: 4,
+    });
+    try {
+      return await this.synthesizeInner(text, options, out, ctx);
+    } finally {
+      lease.release();
+    }
+  }
+
+  private async synthesizeInner(
     text: string,
     options: TtsSynthesisOptions,
     out: { dir: string; basename: string },

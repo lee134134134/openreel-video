@@ -1,10 +1,12 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { run } from "../../render/ffmpeg.utils";
+import { GpuResourceLockService } from "../../common/gpu-resource-lock.service";
 import {
   ComfyUiClient,
   readComfyUiConfig,
+  type ComfyRunResult,
   type ComfyUiConfig,
 } from "./client";
 import { fillWorkflow, loadWorkflow } from "./workflows";
@@ -87,13 +89,37 @@ export class ComfyUiService {
   private healthAt = 0;
   private healthValue = false;
 
-  /** Latest config (env can change between tests / dev reloads). */
+  constructor(@Optional() private readonly gpuLock?: GpuResourceLockService) {}
+
   config(): ComfyUiConfig | undefined {
     return readComfyUiConfig();
   }
 
   isEnabled(): boolean {
     return Boolean(this.config());
+  }
+
+  /**
+   * One heavy ComfyUI render at a time across every local accelerator.
+   * The lock is shared with FastMetal/indexTTS2 through the file protocol, so
+   * a separate MCP process excludes this server too. Optional for unit tests.
+   */
+  private async runLocked(
+    client: ComfyUiClient,
+    workflow: Record<string, unknown>,
+    output: string,
+  ): Promise<ComfyRunResult> {
+    if (!this.gpuLock) return client.run(workflow, output);
+    const lease = await this.gpuLock.acquire({
+      owner: `openreel-server:${process.pid}`,
+      kind: "comfyui",
+      priority: 3,
+    });
+    try {
+      return await client.run(workflow, output);
+    } finally {
+      lease.release();
+    }
   }
 
   private currentClient(): ComfyUiClient | undefined {
@@ -163,7 +189,7 @@ export class ComfyUiService {
           values[`REF_IMAGE_${index + 1}`] = await client.uploadImage(file);
         }
         const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.refWorkflow), values));
-        const result = await client.run(prepared.workflow, input.output);
+        const result = await this.runLocked(client, prepared.workflow, input.output);
         return {
           path: result.path,
           engine: "comfyui",
@@ -189,7 +215,7 @@ export class ComfyUiService {
     }
 
     const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(config.t2iWorkflow), baseValues));
-    const result = await client.run(prepared.workflow, input.output);
+    const result = await this.runLocked(client, prepared.workflow, input.output);
     const allWarnings = [...warnings, ...prepared.warnings];
     return { path: result.path, engine: "comfyui", ...(allWarnings.length ? { warnings: allWarnings } : {}) };
   }
@@ -209,7 +235,7 @@ export class ComfyUiService {
   ): Promise<{ path: string; engine: "comfyui"; warnings?: string[] }> {
     const values = { ...baseValues, REF_IMAGE_1: await client.uploadImage(reference) };
     const prepared = await this.prepare(client, fillWorkflow(loadWorkflow(workflowFile), values));
-    const result = await client.run(prepared.workflow, output);
+    const result = await this.runLocked(client, prepared.workflow, output);
     const all = [...warnings, ...prepared.warnings];
     return { path: result.path, engine: "comfyui", ...(all.length ? { warnings: all } : {}) };
   }
@@ -248,7 +274,7 @@ export class ComfyUiService {
           LAST_FRAME: wantsLast ? last : undefined,
         }, family);
         const prepared = await this.prepare(client, fillWorkflow(template, values));
-        const result = await client.run(prepared.workflow, rawBase);
+        const result = await this.runLocked(client, prepared.workflow, rawBase);
         const video = await this.toMp4(result.files, result.path, input.output, input.fps);
         warnings.push(...prepared.warnings);
         return {
@@ -263,6 +289,26 @@ export class ComfyUiService {
       }
     }
     throw new Error(`所有 ComfyUI 视频工作流均失败：${failures.join("；")}`.slice(0, 1_600));
+  }
+
+  /**
+   * Generic template runner for internal pipelines (Markdown script → storyboard
+   * stills) and the MCP bridge: same workflow preparation and GPU mutex as the
+   * productized generators, without the video/TTS post-processing.
+   */
+  async runTemplate(input: {
+    workflow?: Record<string, unknown>;
+    templateFile?: string;
+    values?: Record<string, string | number | undefined>;
+    output: string;
+  }): Promise<{ path: string; files: string[]; kind: string; warnings: string[] }> {
+    const client = this.currentClient();
+    if (!client) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
+    const template = input.workflow ?? (input.templateFile ? loadWorkflow(input.templateFile) : undefined);
+    if (!template) throw new Error("需要 workflow 或 templateFile");
+    const prepared = await this.prepare(client, fillWorkflow(template, input.values ?? {}));
+    const result = await this.runLocked(client, prepared.workflow, input.output);
+    return { path: result.path, files: result.files, kind: result.kind, warnings: prepared.warnings };
   }
 
   /**

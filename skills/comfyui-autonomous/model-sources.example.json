@@ -1,0 +1,27 @@
+[
+  {
+    "filename": "sd_xl_base_1.0.safetensors",
+    "hfRepo": "stabilityai/stable-diffusion-xl-base-1.0",
+    "directory": "checkpoints"
+  },
+  {
+    "filename": "control_v11p_sd15_openpose.pth",
+    "hfRepo": "lllyasviel/ControlNet-v1-1",
+    "directory": "controlnet"
+  },
+  {
+    "filename": "4x-UltraSharp.pth",
+    "hfRepo": "Kim2091/UltraSharp",
+    "directory": "upscale_models"
+  },
+  {
+    "filename": "ip-adapter_sd15.safetensors",
+    "url": "https://huggingface.co/h94/IP-Adapter/resolve/main/models/ip-adapter_sd15.safetensors",
+    "directory": "ipadapter"
+  },
+  {
+    "filename": "CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+    "url": "https://huggingface.co/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors",
+    "directory": "clip_vision"
+  }
+]

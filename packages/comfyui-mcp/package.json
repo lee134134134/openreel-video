@@ -1,0 +1,27 @@
+{
+  "name": "@openreel/comfyui-mcp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ComfyUI autonomous orchestration MCP server: env inspection, workflow validation, dependency self-healing, GPU-locked execution and skill workflow capture",
+  "engines": {
+    "node": ">=22.6"
+  },
+  "bin": {
+    "comfyui-mcp": "./bin/comfyui-mcp.mjs"
+  },
+  "exports": {
+    ".": "./src/runtime.ts",
+    "./*": "./src/*"
+  },
+  "scripts": {
+    "start": "node --experimental-strip-types src/index.ts",
+    "start:sse": "node --experimental-strip-types src/index.ts --sse",
+    "test": "node --experimental-strip-types --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.5.0",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "CHECKPOINT": "sd_xl_base_1.0.safetensors",
+  "PROMPT": "cinematic storyboard keyframe, film still, coherent composition, detailed lighting, 35mm",
+  "NEGATIVE": "lowres, blurry, watermark, text, logo, deformed, extra fingers",
+  "WIDTH": 1280,
+  "HEIGHT": 720,
+  "SEED": 42,
+  "STEPS": 24,
+  "CFG": 6,
+  "PREFIX": "openreel/storyboard-first-frame"
+}

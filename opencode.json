@@ -1,0 +1,43 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "comfyui": {
+      "type": "local",
+      "command": ["node", "packages/comfyui-mcp/bin/comfyui-mcp.mjs"],
+      "enabled": true
+    }
+  },
+  "permission": {
+    "bash": "ask",
+    "edit": "ask",
+    "webfetch": "ask",
+    "comfyui_comfy_inspect_env": "allow",
+    "comfyui_comfy_validate_workflow": "allow",
+    "comfyui_comfy_auto_install_deps": "allow",
+    "comfyui_comfy_compose_and_run": "allow",
+    "comfyui_comfy_save_skill_workflow": "allow"
+  },
+  "agent": {
+    "comfyui": {
+      "description": "ComfyUI 自主编排与环境自愈：分镜首帧、角色一致性、局部重绘、放大修复、口型预处理",
+      "mode": "subagent",
+      "model": "opencode-go/subq-savant-1.4-free",
+      "temperature": 0.20,
+      "prompt": "{file:./skills/comfyui-autonomous/SKILL.md}",
+      "tools": {
+        "bash": false,
+        "edit": false,
+        "webfetch": false,
+        "read": true,
+        "grep": true,
+        "glob": true,
+        "list": true,
+        "comfyui_comfy_inspect_env": true,
+        "comfyui_comfy_validate_workflow": true,
+        "comfyui_comfy_auto_install_deps": true,
+        "comfyui_comfy_compose_and_run": true,
+        "comfyui_comfy_save_skill_workflow": true
+      }
+    }
+  }
+}

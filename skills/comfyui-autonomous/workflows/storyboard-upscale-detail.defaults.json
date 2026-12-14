@@ -1,0 +1,13 @@
+{
+  "CHECKPOINT": "sd_xl_base_1.0.safetensors",
+  "PROMPT": "masterpiece, highly detailed storyboard frame, sharp focus, natural skin texture",
+  "NEGATIVE": "lowres, blurry, jpeg artifacts, watermark, text, oversaturated",
+  "WIDTH": 2560,
+  "HEIGHT": 1440,
+  "SEED": 42,
+  "STEPS": 18,
+  "CFG": 5.5,
+  "DENOISE": 0.35,
+  "UPSCALE_MODEL": "4x-UltraSharp.pth",
+  "PREFIX": "openreel/storyboard-upscale"
+}

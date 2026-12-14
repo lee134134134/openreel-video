@@ -1,0 +1,32 @@
+[
+  {
+    "name": "storyboard-first-frame",
+    "description": "高清分镜首帧文生图：从一句分镜提示词生成 1280x720 首帧图，适合作为 FastMetal I2V 的起点。",
+    "tags": ["分镜", "文生图", "首帧"],
+    "file": "workflows/storyboard-first-frame.json",
+    "requiredParams": ["PROMPT"],
+    "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "PREFIX"],
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "name": "storyboard-character-consistency",
+    "description": "基于参考图的角色一致性分镜：IP-Adapter 锁定人物形象 + OpenPose/ControlNet 锁定姿态，REF_IMAGE_1 必填。",
+    "tags": ["分镜", "角色一致性", "IP-Adapter", "ControlNet"],
+    "file": "workflows/storyboard-character-consistency.json",
+    "requiredParams": ["PROMPT", "REF_IMAGE_1"],
+    "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "IPADAPTER_PRESET", "IPADAPTER_WEIGHT", "PREPROCESSOR_RESOLUTION", "CONTROLNET", "CONTROLNET_STRENGTH", "PREFIX"],
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "name": "storyboard-upscale-detail",
+    "description": "分镜图高清放大与细节修复：放大模型 4x + 低 denoise 重绘，输出 2560x1440 精修图。",
+    "tags": ["分镜", "超分", "细节修复"],
+    "file": "workflows/storyboard-upscale-detail.json",
+    "requiredParams": ["INPUT_IMAGE"],
+    "optionalParams": ["CHECKPOINT", "PROMPT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "DENOISE", "UPSCALE_MODEL", "PREFIX"],
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  }
+]
