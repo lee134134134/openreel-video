@@ -32,7 +32,7 @@ interface ReferenceRow {
   updated_at?: string;
 }
 
-/** 复盘参考库：分析参考片/文案 → 结构化入库 → 可检索 → 复刻出新分镜。 */
+/** 参考拆解库：分析参考片/文案 → 结构化入库 → 可检索 → 复刻出新分镜。 */
 @Injectable()
 export class ReferenceService {
   private readonly logger = new Logger(ReferenceService.name);
@@ -110,7 +110,7 @@ export class ReferenceService {
             {
               role: "system",
               content:
-                "你是资深短视频复盘分析师，擅长拆解爆款短片的分镜节奏、卡片运镜与留存手法。只输出严格 JSON，不要 Markdown。结构为 {title,summary,hook,pacing:'fast'|'medium'|'slow',rhythm:[{startSec,durationSec,role:'hook'|'setup'|'build'|'turn'|'payoff'|'cta',beat,camera,tension:0..1}],cameraMoves:[{atSec,move,purpose}],retentionTricks:[string],tags:[string]}。要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化与运镜，tension 随节奏递进，全部用中文。",
+                "你是资深短视频参考拆解分析师，擅长拆解爆款短片的分镜节奏、卡片运镜与留存手法。只输出严格 JSON，不要 Markdown。结构为 {title,summary,hook,pacing:'fast'|'medium'|'slow',rhythm:[{startSec,durationSec,role:'hook'|'setup'|'build'|'turn'|'payoff'|'cta',beat,camera,tension:0..1}],cameraMoves:[{atSec,move,purpose}],retentionTricks:[string],tags:[string]}。要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化与运镜，tension 随节奏递进，全部用中文。",
             },
             { role: "user", content: JSON.stringify({ title, text: text || undefined, durationSec, cuts }) },
           ],
@@ -118,7 +118,7 @@ export class ReferenceService {
         payload = normalizeAnalysisPayload(parseReferenceJson(result.content), title);
         payload = { ...payload, tags: this.mergeTags(payload.tags, input.tags) };
       } catch (err) {
-        this.logger.warn(`复盘 LLM 失败，使用确定性拆解: ${String((err as Error)?.message ?? err)}`);
+        this.logger.warn(`参考拆解 LLM 失败，使用确定性拆解: ${String((err as Error)?.message ?? err)}`);
         payload = fallback();
       }
     }
@@ -150,7 +150,7 @@ export class ReferenceService {
   /** 保留参考节奏骨架，把台词与画面替换为新主题，产出可渲染的新计划。 */
   async remixPlan(input: RemixInput): Promise<VideogenPlan> {
     const analysis = this.get(String(input.analysisId ?? ""));
-    if (!analysis) throw new NotFoundException(`复盘记录不存在: ${input.analysisId}`);
+    if (!analysis) throw new NotFoundException(`参考拆解记录不存在: ${input.analysisId}`);
     const topic = String(input.topic ?? "").trim();
     if (!topic) throw new Error("topic 不能为空");
     const remix: RemixInput = { ...input, topic };

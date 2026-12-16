@@ -1,0 +1,31 @@
+#!/bin/sh
+# Block local secrets from being committed.
+# Enable once per clone: git config core.hooksPath .githooks
+set -eu
+
+# 1) Never commit local env files or auth stores (examples are fine).
+blocked=$(git diff --cached --name-only --diff-filter=ACMR \
+  | grep -E '(^|/)(auth\.json|\.env|\.env\..*)$' \
+  | grep -vE '\.example$' || true)
+if [ -n "$blocked" ]; then
+  echo "pre-commit: blocked local env/auth files:" >&2
+  printf '%s\n' "$blocked" | sed 's/^/  /' >&2
+  echo "Keep secrets in .env (ignored) and commit only *.example files." >&2
+  exit 1
+fi
+
+# 2) Scan added lines for OpenCode / generic API keys.
+pattern='(oc_sk_|sk-)[A-Za-z0-9_-]{30,}'
+hits=$(git diff --cached -U0 --diff-filter=ACMR \
+  | grep '^+' \
+  | grep -v '^+++' \
+  | grep -E "$pattern" || true)
+if [ -n "$hits" ]; then
+  echo "pre-commit: possible API key in staged changes; commit blocked." >&2
+  printf '%s\n' "$hits" \
+    | sed -E 's/((oc_sk_|sk-)[A-Za-z0-9_-]{6})[A-Za-z0-9_-]+/\1…/g' \
+    | sed 's/^/  /' >&2
+  exit 1
+fi
+
+exit 0

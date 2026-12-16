@@ -1,5 +1,5 @@
 /**
- * 复盘落库与爆款复刻的共享类型与严格校验。
+ * 参考拆解与爆款复刻的共享类型与严格校验。
  *
  * LLM 输出不可信：所有 JSON 先经过这里的归一化与边界约束，非法时抛错由
  * 调用方降级到确定性模板，避免脏数据进入 SQLite 或下游分镜流水线。
@@ -101,7 +101,7 @@ export function parseReferenceJson(content: string): unknown {
   return extractJson(content);
 }
 
-/** 归一化 LLM 的复盘结果；缺少节奏骨架时抛错（调用方降级）。 */
+/** 归一化 LLM 的参考拆解结果；缺少节奏骨架时抛错（调用方降级）。 */
 export function normalizeAnalysisPayload(raw: unknown, fallbackTitle: string): ReferenceAnalysisPayload {
   const obj = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const rawRhythm = Array.isArray(obj.rhythm) ? obj.rhythm : Array.isArray(obj.beats) ? obj.beats : [];
@@ -124,7 +124,7 @@ export function normalizeAnalysisPayload(raw: unknown, fallbackTitle: string): R
     });
     cursor = startSec + durationSec;
   });
-  if (!rhythm.length) throw new Error("复盘结果缺少分镜节奏（rhythm）");
+  if (!rhythm.length) throw new Error("参考拆解结果缺少分镜节奏（rhythm）");
 
   const cameraMoves: ReferenceCameraMove[] = (Array.isArray(obj.cameraMoves) ? obj.cameraMoves : [])
     .slice(0, 30)
@@ -152,7 +152,7 @@ export function normalizeAnalysisPayload(raw: unknown, fallbackTitle: string): R
   };
 }
 
-/** 无 LLM / LLM 失败时的确定性复盘：按文本句子或切点均匀分拍。 */
+/** 无 LLM / LLM 失败时的确定性参考拆解：按文本句子或切点均匀分拍。 */
 export function buildDeterministicAnalysis(input: {
   title: string;
   text?: string;

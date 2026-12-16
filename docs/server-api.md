@@ -87,14 +87,14 @@ FLF2V workflow the next shot opens on exactly that frame. Without ComfyUI the ad
 clear setup error instead of falling back to slides. `LOCAL_ONLY=1` disables every cloud
 image/video/BGM/TTS path.
 
-## Reference library (复盘落库 + 爆款复刻)
+## Reference library (参考拆解 + 爆款复刻)
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /api/reference/analyses?q= | 检索参考库（标题/摘要/标签 LIKE） |
-| GET | /api/reference/analyses/:id | 单条复盘详情 |
+| GET | /api/reference/analyses/:id | 单条参考拆解详情 |
 | POST | /api/reference/analyses | {title?, text?, videoPath?, tags?} → 拆解节奏/运镜并强制入库 |
-| DELETE | /api/reference/analyses/:id | 删除复盘 |
+| DELETE | /api/reference/analyses/:id | 删除参考拆解 |
 | POST | /api/reference/remix/plan | {analysisId, topic, title?, sceneCount?, aspectRatio?} → 复刻出的 VideogenPlan |
 | POST | /api/reference/remix/jobs | 同上，直接创建并排队 videogen 任务 → {plan, job} |
 

@@ -6,7 +6,7 @@ import { ReferenceController } from "./reference.controller";
 import { ReferenceService } from "./reference.service";
 
 /**
- * 复盘落库 + 爆款复刻：参考片/文案 → 结构化节奏骨架入库 → 可检索 →
+ * 参考拆解 + 爆款复刻：参考片/文案 → 结构化节奏骨架入库 → 可检索 →
  * 以新主题复用 videogen 生产管线出片。
  *
  * The agent gets the read-only parts (search / analyze / plan a remix); queuing
@@ -27,13 +27,13 @@ export class ReferenceModule implements OnModuleInit {
   onModuleInit(): void {
     this.tools.register({
       name: "search_reference_library",
-      description: "检索复盘参考库：按标题/标签/摘要查找已入库的爆款拆解（分镜节奏、卡片运镜、留存手法）",
+      description: "检索参考拆解库：按标题/标签/摘要查找已入库的爆款拆解（分镜节奏、卡片运镜、留存手法）",
       parameters: { type: "object", properties: { query: { type: "string", description: "关键词；留空返回最近的记录" } } },
       execute: async (args) => this.reference.list(args.query ? String(args.query) : undefined),
     });
     this.tools.register({
       name: "analyze_reference",
-      description: "拆解一段参考文案/转写或参考视频，提炼分镜节奏、卡片运镜与留存手法并写入复盘参考库",
+      description: "拆解一段参考文案/转写或参考视频，提炼分镜节奏、卡片运镜与留存手法并写入参考拆解库",
       parameters: {
         type: "object",
         properties: {
@@ -52,7 +52,7 @@ export class ReferenceModule implements OnModuleInit {
     });
     this.tools.register({
       name: "remix_reference_plan",
-      description: "以一条复盘记录为节奏骨架，为新主题生成复刻分镜计划（只返回计划，不创建渲染任务）",
+      description: "以一条参考拆解记录为节奏骨架，为新主题生成复刻分镜计划（只返回计划，不创建渲染任务）",
       parameters: {
         type: "object",
         properties: {

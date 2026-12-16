@@ -119,7 +119,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
             { id: "chat", label: "视频创作", icon: <Sparkles size={12} aria-hidden /> },
             { id: "tts", label: "文字转语音", icon: <AudioLines size={12} aria-hidden /> },
             { id: "oral", label: "口播", icon: <Radio size={12} aria-hidden /> },
-            { id: "reference", label: "复盘", icon: <Film size={12} aria-hidden /> },
+            { id: "reference", label: "参考拆解", icon: <Film size={12} aria-hidden /> },
           ] as const).map((item) => (
             <button
               key={item.id}

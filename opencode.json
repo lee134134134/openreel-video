@@ -1,9 +1,13 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "default_agent": "video-director",
   "mcp": {
     "comfyui": {
       "type": "local",
-      "command": ["node", "packages/comfyui-mcp/bin/comfyui-mcp.mjs"],
+      "command": [
+        "node",
+        "packages/comfyui-mcp/bin/comfyui-mcp.mjs"
+      ],
       "enabled": true
     }
   },
@@ -18,11 +22,38 @@
     "comfyui_comfy_save_skill_workflow": "allow"
   },
   "agent": {
+    "video-director": {
+      "description": "视频 AI 总控（opencode-go free）：统一管理视频创作、文字转语音、口播、参考拆解、字幕、ComfyUI、IndexTTS2、文生图/文生视频；先识别意图、定义边界与验收标准，再调度执行并验收。",
+      "mode": "primary",
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.2,
+      "prompt": "{file:./skills/video-director/SKILL.md}",
+      "permission": {
+        "read": "allow",
+        "grep": "allow",
+        "glob": "allow",
+        "list": "allow",
+        "edit": "ask",
+        "webfetch": "ask",
+        "bash": {
+          "*": "ask",
+          "curl -s http://127.0.0.1:8787/health": "allow",
+          "curl -s http://localhost:4000/api/health": "allow",
+          "ffprobe *": "allow"
+        },
+        "task": {
+          "*": "deny",
+          "comfyui": "allow"
+        },
+        "skill": "allow",
+        "comfyui_*": "allow"
+      }
+    },
     "comfyui": {
       "description": "ComfyUI 自主编排与环境自愈：分镜首帧、角色一致性、局部重绘、放大修复、口型预处理",
       "mode": "subagent",
-      "model": "opencode-go/subq-savant-1.4-free",
-      "temperature": 0.20,
+      "model": "opencode/subq-savant-1.4-free",
+      "temperature": 0.2,
       "prompt": "{file:./skills/comfyui-autonomous/SKILL.md}",
       "tools": {
         "bash": false,

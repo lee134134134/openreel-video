@@ -14,7 +14,7 @@ export class ReferenceController {
   @Get("analyses/:id")
   get(@Param("id") id: string): unknown {
     const analysis = this.reference.get(id);
-    if (!analysis) throw new NotFoundException(`复盘记录不存在: ${id}`);
+    if (!analysis) throw new NotFoundException(`参考拆解记录不存在: ${id}`);
     return analysis;
   }
 
@@ -25,7 +25,7 @@ export class ReferenceController {
 
   @Delete("analyses/:id")
   remove(@Param("id") id: string): unknown {
-    if (!this.reference.remove(id)) throw new NotFoundException(`复盘记录不存在: ${id}`);
+    if (!this.reference.remove(id)) throw new NotFoundException(`参考拆解记录不存在: ${id}`);
     return { ok: true };
   }
 

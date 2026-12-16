@@ -22,18 +22,18 @@
 | 核心功能二：超长文章 → 口播稿 → 分片语音 | [x] | `apps/server/src/tts/**`（oralize、spoken-text、chunking、ledger、cache、quality） |
 | 核心功能三：口播视频 | [~] | `videogen/live.service.ts` + `apps/web/src/services/avatar-presenter/**`；口型驱动仍未接 ComfyUI 工作流 |
 | 自治基础设施：Agent 自主探查/补装 ComfyUI 插件 | [ ] | `videogen/comfyui/client.ts` 只有 `objectInfo()/health()/run()`，无安装/回滚能力 |
-| 非核心一：复盘落库（分镜节奏/运镜 → SQLite 参考库） | [ ] | 仅有发布指标 adapter scaffold（`docs/open-source-integration-todo.md` P2-2） |
+| 非核心一：参考拆解落库（分镜节奏/运镜 → SQLite 参考库） | [ ] | 仅有发布指标 adapter scaffold（`docs/open-source-integration-todo.md` P2-2） |
 | 非核心二：爆款复刻（结构骨架 + 新主题 → 成片） | [ ] | 未发现对应服务 |
 
 ## 1. 缺口与改造任务
 
-### P0-A 复盘落库：参考片分析 → 结构化入库 → 可检索参考库
+### P0-A 参考拆解落库：参考片分析 → 结构化入库 → 可检索参考库
 
 - [x] A1. 新增 SQLite 表 `reference_analyses`（id、来源、标题、时长、结构 JSON、运镜 JSON、标签、创建时间）与检索索引。
 - [x] A2. 新增 `apps/server/src/reference/` 模块：`analyze(input)` 用 ffprobe/场景切分提取节奏，再用 LLM 产出结构化「分镜节奏 + 卡片运镜手法」。
 - [x] A3. 严格 Schema 校验（`reference.types.ts` 归一化 + 边界约束），不合法时自动降级确定性拆解。
 - [x] A4. REST：`POST /api/reference/analyses`、`GET /api/reference/analyses?q=`、`GET /api/reference/analyses/:id`、`DELETE`。
-- [x] A5. 前端入口：AI Studio「复盘」面板（列表/搜索/详情/删除）。
+- [x] A5. 前端入口：AI Studio「参考拆解」面板（列表/搜索/详情/删除）。
 - [x] A6. 单测：入库检索、LLM 输出归一化、非法输出降级。
 
 ### P0-B 爆款复刻：参考骨架 + 新主题 → 复用生产管线出片
@@ -100,7 +100,7 @@ pnpm --filter @openreel/core test:run
 
 - 2026-12-12 P0-A/P0-B 完成：
   - 新增 `apps/server/src/reference/`（types/service/controller/module/test）与 `reference_analyses` 表。
-  - 新增前端 `ReferenceLibraryPanel` 与「复盘」页签、`services/server-ai/reference.ts`。
+  - 新增前端 `ReferenceLibraryPanel` 与「参考拆解」页签、`services/server-ai/reference.ts`。
   - 验证：`pnpm --filter @openreel/server typecheck` 通过；`pnpm --filter @openreel/server test:run` 40 files / 219 passed（1 skipped）；`pnpm --filter @openreel/web typecheck` 通过。
   - 说明：视频路径分析依赖本机 ffmpeg/ffprobe；LLM 输出非法时自动降级为确定性拆解/模板。
 - 2026-12-12 P1-C/P1-D/P1-E/P1-F 完成：
@@ -115,7 +115,7 @@ pnpm --filter @openreel/core test:run
   - 验证：server typecheck 通过；新增 `structured-output.test.ts`、`files.controller.test.ts` 全部通过。
   - 未完成：H2 需要 Intel Mac 真机验收（Electron 原生 FFmpeg 侧载/WASM）。
 - 2026-12-12 Agent 工具补齐：
-  - 复盘参考库注册 `search_reference_library` / `analyze_reference` / `remix_reference_plan`（只读与计划类，创建任务仍需用户显式操作）。
+  - 参考拆解库注册 `search_reference_library` / `analyze_reference` / `remix_reference_plan`（只读与计划类，创建任务仍需用户显式操作）。
   - ComfyUI 注册 `probe_comfyui_environment` / `plan_comfyui_node_install`（安装执行必须用户确认）。
   - 验证：server typecheck 通过；`reference.module.test.ts` 通过。
 

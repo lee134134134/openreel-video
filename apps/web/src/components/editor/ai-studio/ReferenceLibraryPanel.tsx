@@ -19,7 +19,7 @@ const ghostButton =
   "inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
 
 /**
- * 复盘落库 + 爆款复刻：粘贴文案或填参考片路径 → 拆解节奏/运镜入库 →
+ * 参考拆解 + 爆款复刻：粘贴文案或填参考片路径 → 拆解节奏/运镜入库 →
  * 检索参考库 → 以新主题复刻出可渲染的分镜计划并直接排队。
  */
 export function ReferenceLibraryPanel(): JSX.Element {
@@ -73,9 +73,9 @@ export function ReferenceLibraryPanel(): JSX.Element {
       setText("");
       setVideoPath("");
       setTags("");
-      toast.success("复盘已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
+      toast.success("参考拆解已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
     } catch (error) {
-      toast.error("复盘失败", error instanceof Error ? error.message : "未知错误");
+      toast.error("参考拆解失败", error instanceof Error ? error.message : "未知错误");
     } finally {
       setAnalyzing(false);
     }
@@ -93,7 +93,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
 
   const handleRemixPlan = async (): Promise<void> => {
     if (!selected || !topic.trim()) {
-      toast.warning("缺少主题", "先选一条复盘记录并填写新主题。");
+      toast.warning("缺少主题", "先选一条参考拆解记录并填写新主题。");
       return;
     }
     setRemixing(true);
@@ -142,7 +142,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         <section className="mb-3 rounded-lg border border-border bg-bg-2/50 p-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-fg">
-            <Film size={12} aria-hidden /> 新建复盘
+            <Film size={12} aria-hidden /> 新建参考拆解
           </div>
           <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="标题（可选）" className={`${inputClass} mb-1.5`} />
           <textarea
@@ -234,7 +234,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
                       onClick={() => void handleDelete(item.id)}
                       className="mt-2 inline-flex items-center gap-1 text-[10px] text-fg-muted transition-colors hover:text-status-error"
                     >
-                      <Trash2 size={10} aria-hidden /> 删除这条复盘
+                      <Trash2 size={10} aria-hidden /> 删除这条参考拆解
                     </button>
                   </div>
                 )}
