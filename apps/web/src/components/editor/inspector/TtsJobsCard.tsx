@@ -125,6 +125,8 @@ export const TtsJobsCard: React.FC<{
                 {job.chars.toLocaleString()} 字 · 已用 {formatDuration(job.elapsedSec)}
                 {job.status === "running" && job.etaSec ? ` · 预计剩余 ${formatDuration(job.etaSec)}` : ""}
                 {job.durationSec ? ` · 成片 ${formatDuration(job.durationSec)}` : ""}
+                {job.attempts ? ` · 尝试 ${job.attempts}` : ""}
+                {job.lastEndpoint ? ` · 命中 ${job.lastEndpoint.replace(/^https?:\/\//, "")}` : job.endpoints?.length ? ` · ${job.endpoints.map((e) => e.replace(/^https?:\/\//, "")).join(" / ")}` : ""}
               </Text>
               {done && job.url && (
                 <Button

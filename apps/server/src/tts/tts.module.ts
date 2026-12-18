@@ -1,13 +1,13 @@
-import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Res } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Put, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
-import type { LlmChatRequest, LlmChatResult } from "@openreel/plugin-sdk";
+import type { LlmChatRequest, LlmChatResult, SkillInput } from "@openreel/plugin-sdk";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { TtsRegistry } from "../registry/registry.module";
 import { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { GenerationJobsService } from "../jobs/generation-jobs.service";
 import { LlmModule } from "../llm/llm.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
@@ -16,11 +16,12 @@ import { MockTtsAdapter } from "./mock-tts.adapter";
 import { IndexTts2Adapter, TtsAbortedError } from "./indextts2.adapter";
 import { ChatTtsAdapter, chatTtsUrl } from "./chattts.adapter";
 import { CosyVoiceAdapter } from "./cosyvoice.adapter";
-import { SqliteTtsChunkCache } from "./tts-chunk-cache";
-import { SqliteTtsSegmentLedger, reconcileTtsLedger } from "./tts-segment-ledger";
+import { TtsChunkCacheStore } from "./tts-chunk-cache";
+import { TtsSegmentLedgerStore, reconcileTtsLedger } from "./tts-segment-ledger";
 import { builtinTtsContext, resolveTts } from "./adapter-context";
 
-import { toSpokenNarration } from "./spoken-text";
+import { ensureTerminalPunctuationForSpeech, toSpokenNarration, validateSpokenTextIntegrity } from "./spoken-text";
+import { applyPronunciationMap } from "./tts-pronunciation";
 import {
   buildExpandMessages,
   buildOralizeMessages,
@@ -81,6 +82,9 @@ interface TtsJobRecord {
   chunkTotal?: number;
   /** Automatic resume attempts after a network/sleep interruption. */
   attempts?: number;
+  /** Last TTS endpoint that actually served a segment (M6 multi-host observability). */
+  lastEndpoint?: string;
+  endpointsHit?: string[];
   /** Normalized request kept until the job finishes. */
   input?: SpeakBody;
 }
@@ -95,9 +99,31 @@ interface ScriptBody {
   style?: string;
   /** Parallel LLM requests; defaults to 3. */
   concurrency?: number;
+  /** Active creative skills for oral-script writing. */
+  skills?: SkillInput[];
+}
+
+interface ScriptDraftBody {
+  projectId?: string;
+  script?: string;
+  docName?: string | null;
+  docSource?: string | null;
+}
+
+interface ScriptDraftRow {
+  script?: string;
+  doc_name?: string | null;
+  doc_source?: string | null;
+  updated_at?: string;
 }
 
 const ORALIZE_JOB_KIND = "oralize_script";
+
+/** Drafts are per project; a session without a project shares one bucket. */
+function scriptDraftKey(projectId?: string): string {
+  return String(projectId ?? "").trim() || "default";
+}
+
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** How many times a sleep/network-interrupted TTS job resumes by itself. */
@@ -113,9 +139,14 @@ function isTransientTtsError(message: string): boolean {
 /** One oralization call can take minutes; give it room and retry once. */
 const SCRIPT_TIMEOUT_MS = 300_000;
 
+
 function normalizeSpeakText(body: SpeakBody): string {
   const raw = String(body?.markdown ?? body?.text ?? "").trim();
   if (!raw) return "";
+  const rawIssues = validateSpokenTextIntegrity(raw);
+  if (rawIssues.length > 0) {
+    console.warn(`[tts] input text integrity warnings: ${rawIssues.map((i) => `${i.code}:${i.message}`).join(" | ")}`);
+  }
   // Strip common markdown noise then normalize for speech.
   const noMd = raw
     .replace(/```[\s\S]*?```/g, " ")
@@ -128,7 +159,13 @@ function normalizeSpeakText(body: SpeakBody): string {
     .replace(/^\s*\d+\.\s+/gm, "")
     .replace(/\|/g, " ")
     .replace(/[*_~]/g, "");
-  return toSpokenNarration(noMd).trim();
+  const pronounced = applyPronunciationMap(noMd);
+  const normalized = ensureTerminalPunctuationForSpeech(toSpokenNarration(pronounced).trim());
+  const normalizedIssues = validateSpokenTextIntegrity(normalized);
+  if (normalizedIssues.some((i) => i.code === "dangling_ending" || i.code === "suspicious_short_tail")) {
+    console.warn(`[tts] normalized text still looks truncated: ${normalized.slice(-40)}`);
+  }
+  return normalized;
 }
 
 @Controller("tts")
@@ -137,7 +174,7 @@ export class TtsController implements OnModuleInit {
     private readonly registry: TtsRegistry,
     private readonly storage: StorageService,
     private readonly llm: OpencodeClient,
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly generationJobs: GenerationJobsService,
   ) {}
 
@@ -148,8 +185,14 @@ export class TtsController implements OnModuleInit {
    * the same id, so the task stays 进行中 without a page refresh.
    */
   onModuleInit(): void {
-    this.restoreJobs();
-    this.resumeOralizeJobs();
+    void (async () => {
+      try {
+        await this.restoreJobs();
+        await this.resumeOralizeJobs();
+      } catch (err) {
+        console.warn(`[tts] 恢复任务失败（DB 不可用时跳过）: ${String((err as Error)?.message ?? err).slice(0, 240)}`);
+      }
+    })();
   }
 
   @Get("adapters")
@@ -234,7 +277,7 @@ export class TtsController implements OnModuleInit {
   async script(@Body() body: ScriptBody): Promise<unknown> {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
-    const job = this.generationJobs.create(
+    const job = await this.generationJobs.create(
       ORALIZE_JOB_KIND,
       { ...body, markdown, text: undefined },
       { stage: "生成口播稿" },
@@ -243,25 +286,66 @@ export class TtsController implements OnModuleInit {
   }
 
   @Get("script/jobs")
-  listScriptJobs(): unknown {
-    return this.generationJobs.list(ORALIZE_JOB_KIND);
+  async listScriptJobs(): Promise<unknown> {
+    return await this.generationJobs.list(ORALIZE_JOB_KIND);
   }
 
   @Get("script/jobs/:id")
-  scriptJob(@Param("id") id: string): unknown {
-    const job = this.generationJobs.get(id);
+  async scriptJob(@Param("id") id: string): Promise<unknown> {
+    const job = await this.generationJobs.get(id);
     if (!job) throw new NotFoundException("口播稿任务不存在或已过期");
     return job;
   }
 
-  private resumeOralizeJobs(): void {
-    for (const job of this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND)) {
+  /**
+   * The saved 口播稿 draft for one project. Persisted in SQLite so a page
+   * refresh (or a different browser) restores the script instead of losing a
+   * possibly 25k-character edit.
+   */
+  @Get("script/draft")
+  async scriptDraft(@Query("projectId") projectId?: string): Promise<unknown> {
+    const row = await this.db.get<ScriptDraftRow>(
+      "SELECT script, doc_name, doc_source, updated_at FROM tts_script_drafts WHERE project_id = ?",
+      [scriptDraftKey(projectId)],
+    );
+    // Always the current draft state (empty when nothing was saved): the client
+    // can then reset the panel on a project switch without special cases.
+    return {
+      script: String(row?.script ?? ""),
+      docName: row?.doc_name ?? null,
+      docSource: row?.doc_source ?? null,
+      updatedAt: String(row?.updated_at ?? ""),
+    };
+  }
+
+  @Put("script/draft")
+  async saveScriptDraft(@Body() body: ScriptDraftBody): Promise<unknown> {
+    const projectId = scriptDraftKey(body?.projectId);
+    const script = String(body?.script ?? "");
+    const docName = body?.docName ?? null;
+    const docSource = body?.docSource ?? null;
+    const now = this.db.now();
+    await this.db.run(
+      `INSERT INTO tts_script_drafts (project_id, script, doc_name, doc_source, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET
+         script = excluded.script,
+         doc_name = excluded.doc_name,
+         doc_source = excluded.doc_source,
+         updated_at = excluded.updated_at`,
+      [projectId, script, docName, docSource, now],
+    );
+    return { script, docName, docSource, updatedAt: now };
+  }
+
+  private async resumeOralizeJobs(): Promise<void> {
+    for (const job of await this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND)) {
       if (!job.input) continue;
-      this.generationJobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+      await this.generationJobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
       // Defer: the LLM client is ready, but do not block Nest startup.
       setTimeout(() => {
         void this.runOralizeJob(job.id, job.input!).catch((err) => {
-          this.generationJobs.update(job.id, {
+          void this.generationJobs.update(job.id, {
             status: "failed",
             stage: "失败",
             error: String((err as Error)?.message ?? err),
@@ -272,18 +356,18 @@ export class TtsController implements OnModuleInit {
   }
 
   private async runOralizeJob(jobId: string, body: ScriptBody): Promise<unknown> {
-    const existing = this.generationJobs.get(jobId);
+    const existing = await this.generationJobs.get(jobId);
     if (existing?.output) {
-      this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1 });
+      await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1 });
       return existing.output;
     }
-    this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
+    await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
     try {
       const output = await this.generateOralScript(body);
-      this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
+      await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
       return output;
     } catch (err) {
-      this.generationJobs.update(jobId, {
+      await this.generationJobs.update(jobId, {
         status: "failed",
         stage: "失败",
         error: String((err as Error)?.message ?? err),
@@ -320,6 +404,7 @@ export class TtsController implements OnModuleInit {
             // passes below take care of the remaining length.
             targetChars: Math.min(targets[index], 3_500),
             style: body.style,
+            skills: body.skills,
           }),
         });
         const content = String(result.content ?? "").trim();
@@ -359,7 +444,7 @@ export class TtsController implements OnModuleInit {
             maxTokens: 4_096,
             reasoningEffort: "low",
             timeoutMs: SCRIPT_TIMEOUT_MS,
-            messages: buildExpandMessages({ script: slice, targetChars: target, style: body.style }),
+            messages: buildExpandMessages({ script: slice, targetChars: target, style: body.style, skills: body.skills }),
           });
           // Never let an expansion pass shrink the script.
           const content = String(result.content ?? "").trim();
@@ -418,12 +503,29 @@ export class TtsController implements OnModuleInit {
   }
 
   /**
+   * 口播配音（M6 语义别名）：Markdown/文本 -> 语音（可选 BGM 混音）。
+   * 等价于 /tts/speak；默认走 indexTTS2（speed=0.86, emotion=warm）。
+   */
+  @Post("voiceover")
+  async voiceover(@Body() body: SpeakBody): Promise<unknown> {
+    return this.synthesizeSpeech(body);
+  }
+
+  /**
+   * 口播配音长任务（M6 语义别名）：等价于 /tts/jobs，用于长文/口播稿后台合成。
+   */
+  @Post("voiceover/jobs")
+  async createVoiceoverJob(@Body() body: SpeakBody): Promise<{ id: string; chars: number }> {
+    return this.createJob(body);
+  }
+
+  /**
    * Long-running speech job. A 25k-character script takes hours on CPU, far
    * beyond a reliable HTTP request; the job keeps running while the page
    * navigates and is polled through GET /tts/jobs/:id.
    */
   @Post("jobs")
-  createJob(@Body() body: SpeakBody): { id: string; chars: number } {
+  async createJob(@Body() body: SpeakBody): Promise<{ id: string; chars: number }> {
     const text = normalizeSpeakText(body);
     if (!text) throw new BadRequestException("text/markdown 不能为空");
     const id = crypto.randomUUID();
@@ -435,7 +537,7 @@ export class TtsController implements OnModuleInit {
       input: { ...body, text, markdown: undefined },
     });
     this.pruneJobs();
-    this.persistJobs();
+    await this.persistJobs();
     // One job at a time: the local TTS service serializes generation anyway.
     this.enqueue(id);
     return { id, chars: text.length };
@@ -457,17 +559,17 @@ export class TtsController implements OnModuleInit {
     return this.jobView(job);
   }
 
-  /** Per-segment audit trail persisted in SQLite (quality metrics, status). */
+  /** Per-segment audit trail persisted in PostgreSQL (quality metrics, status). */
   @Get("jobs/:id/segments")
-  jobSegments(@Param("id") id: string): unknown {
+  async jobSegments(@Param("id") id: string): Promise<unknown> {
     if (!this.jobs.has(id)) throw new NotFoundException("配音任务不存在或已过期");
-    const ledger = new SqliteTtsSegmentLedger(this.sqlite);
-    return { summary: ledger.summary(id), segments: ledger.list(id) };
+    const ledger = new TtsSegmentLedgerStore(this.db);
+    return { summary: await ledger.summary(id), segments: await ledger.list(id) };
   }
 
   /** Re-run a failed/cancelled job from its retained text; cached chunks are reused. */
   @Post("jobs/:id/retry")
-  retryJob(@Param("id") id: string): unknown {
+  async retryJob(@Param("id") id: string): Promise<unknown> {
     const job = this.jobs.get(id);
     if (!job) throw new NotFoundException("配音任务不存在或已过期");
     if (job.status === "queued" || job.status === "running") return this.jobView(job);
@@ -484,18 +586,18 @@ export class TtsController implements OnModuleInit {
     job.chunkDone = undefined;
     job.chunkTotal = undefined;
     job.attempts = 0;
-    this.persistJobs();
+    await this.persistJobs();
     this.enqueue(id);
     return this.jobView(job);
   }
 
   /**
    * Stop a queued/running job. The in-flight segment is aborted; every
-   * finished, validated segment stays in the SQLite cache, so POST
+   * finished, validated segment stays in the PostgreSQL cache, so POST
    * /tts/jobs/:id/retry resumes without re-synthesizing them.
    */
   @Post("jobs/:id/cancel")
-  cancelJob(@Param("id") id: string): unknown {
+  async cancelJob(@Param("id") id: string): Promise<unknown> {
     const job = this.jobs.get(id);
     if (!job) throw new NotFoundException("配音任务不存在或已过期");
     if (job.status === "done" || job.status === "failed" || job.status === "cancelled") {
@@ -505,7 +607,7 @@ export class TtsController implements OnModuleInit {
     job.status = "cancelled";
     job.error = undefined;
     job.finishedAt = Date.now();
-    this.persistJobs();
+    await this.persistJobs();
     return this.jobView(job);
   }
 
@@ -517,6 +619,10 @@ export class TtsController implements OnModuleInit {
       job.status === "running" && progress > 0.02 && progress < 1
         ? Math.round((elapsedSec * (1 - progress)) / progress)
         : undefined;
+    const endpoint = String(process.env.INDEXTTS2_URL || process.env.INDEXTTS2_FALLBACK_URL || "http://127.0.0.1:8787")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
     return {
       id: job.id,
       status: job.status,
@@ -533,6 +639,9 @@ export class TtsController implements OnModuleInit {
       attempts: job.attempts ?? 0,
       retryable: (job.status === "failed" || job.status === "cancelled") && Boolean(job.input),
       cancellable: job.status === "queued" || job.status === "running",
+      endpoints: endpoint,
+      lastEndpoint: job.lastEndpoint,
+      endpointsHit: job.endpointsHit ?? [],
       createdAt: job.createdAt,
       updatedAt: job.finishedAt ?? job.startedAt ?? job.createdAt,
     };
@@ -547,12 +656,9 @@ export class TtsController implements OnModuleInit {
     this.queue = this.queue.then(() => this.runJob(id)).catch(() => undefined);
   }
 
-  private restoreJobs(): void {
+  private async restoreJobs(): Promise<void> {
     try {
-      const rows = this.sqlite
-        .get()
-        .prepare("SELECT record FROM tts_jobs ORDER BY created_at ASC")
-        .all() as Array<{ record?: string }>;
+      const rows = await this.db.query<{ record?: string }>("SELECT record FROM tts_jobs ORDER BY created_at ASC");
       for (const row of rows) {
         if (!row.record) continue;
         const job = JSON.parse(String(row.record)) as TtsJobRecord;
@@ -583,9 +689,9 @@ export class TtsController implements OnModuleInit {
           // resuming: a crash between cache.put and ledger.done (or a pruned
           // cache entry) must not cause a double synthesis or a skipped segment.
           try {
-            const report = reconcileTtsLedger(
-              new SqliteTtsSegmentLedger(this.sqlite),
-              new SqliteTtsChunkCache(this.sqlite),
+            const report = await reconcileTtsLedger(
+              new TtsSegmentLedgerStore(this.db),
+              new TtsChunkCacheStore(this.db),
               job.id,
             );
             if (report.recovered || report.reset || report.relinked) {
@@ -604,56 +710,42 @@ export class TtsController implements OnModuleInit {
       // registered in TtsModule.onModuleInit, which may run after this hook.
       const pending = [...this.jobs.values()].filter((job) => job.status === "queued").map((job) => job.id);
       if (pending.length) setTimeout(() => pending.forEach((id) => this.enqueue(id)), 0);
-      this.persistJobs();
+      await this.persistJobs();
     } catch (err) {
       console.warn(`[tts] 恢复配音任务失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
   /**
-   * Persist job state to SQLite so a restart can restore in-flight work.
+   * Persist job state to PostgreSQL so a restart can restore in-flight work.
    * The whole job record is stored as JSON; status/updated_at are duplicated
    * as columns so the table stays inspectable and prunable.
    */
-  private persistJobs(): void {
+  private async persistJobs(): Promise<void> {
     try {
-      const db = this.sqlite.get();
-      const now = this.sqlite.now();
-      const upsert = db.prepare(
-        `INSERT INTO tts_jobs (id, status, record, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           status = excluded.status,
-           record = excluded.record,
-           updated_at = excluded.updated_at`,
-      );
-      db.exec("BEGIN");
-      try {
+      const now = this.db.now();
+      await this.db.transaction(async (tx) => {
         for (const job of this.jobs.values()) {
-          upsert.run(
-            job.id,
-            job.status,
-            JSON.stringify(job),
-            new Date(job.createdAt).toISOString(),
-            now,
+          await tx.run(
+            `INSERT INTO tts_jobs (id, status, record, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               status = excluded.status,
+               record = excluded.record,
+               updated_at = excluded.updated_at`,
+            [job.id, job.status, JSON.stringify(job), new Date(job.createdAt).toISOString(), now],
           );
         }
         const known = new Set([...this.jobs.keys()]);
-        const ids = db.prepare("SELECT id FROM tts_jobs").all() as Array<{ id?: string }>;
-        const remove = db.prepare("DELETE FROM tts_jobs WHERE id = ?");
-        const removeSegments = db.prepare("DELETE FROM tts_job_segments WHERE job_id = ?");
+        const ids = await tx.query<{ id?: string }>("SELECT id FROM tts_jobs");
         for (const row of ids) {
           if (row.id && !known.has(String(row.id))) {
-            remove.run(String(row.id));
+            await tx.run("DELETE FROM tts_jobs WHERE id = ?", [String(row.id)]);
             // Do not leave ledger rows behind for a pruned job.
-            removeSegments.run(String(row.id));
+            await tx.run("DELETE FROM tts_job_segments WHERE job_id = ?", [String(row.id)]);
           }
         }
-        db.exec("COMMIT");
-      } catch (err) {
-        db.exec("ROLLBACK");
-        throw err;
-      }
+      });
     } catch (err) {
       console.warn(`[tts] 保存配音任务状态失败: ${String((err as Error)?.message ?? err)}`);
     }
@@ -667,7 +759,7 @@ export class TtsController implements OnModuleInit {
     job.status = "running";
     job.startedAt = Date.now();
     job.attempts = (job.attempts ?? 0) + 1;
-    this.persistJobs();
+    await this.persistJobs();
     let lastPersist = 0;
     try {
       const result = await this.synthesizeSpeech(job.input, (done, total) => {
@@ -679,9 +771,14 @@ export class TtsController implements OnModuleInit {
         // full input text in the persisted record.
         if (done === total || now - lastPersist > 2_000) {
           lastPersist = now;
-          this.persistJobs();
+          void this.persistJobs();
         }
-      }, abort.signal, job.id);
+      }, abort.signal, job.id, (endpoint) => {
+        job.lastEndpoint = endpoint;
+        const hits = job.endpointsHit ?? [];
+        if (!hits.includes(endpoint)) hits.push(endpoint);
+        job.endpointsHit = hits;
+      });
       job.status = "done";
       job.progress = 1;
       job.url = result.url;
@@ -724,7 +821,7 @@ export class TtsController implements OnModuleInit {
         job.finishedAt = Date.now();
         job.input = undefined;
       }
-      this.persistJobs();
+      await this.persistJobs();
     }
   }
 
@@ -746,6 +843,7 @@ export class TtsController implements OnModuleInit {
     onProgress?: (done: number, total: number) => void,
     signal?: AbortSignal,
     jobId?: string,
+    onEndpoint?: (endpoint: string) => void,
   ): Promise<{
     audioPath: string;
     url: string;
@@ -776,7 +874,8 @@ export class TtsController implements OnModuleInit {
         onProgress,
         signal,
         jobId,
-      }, { dir, basename: base }, builtinTtsContext);
+        onEndpoint,
+      } as any, { dir, basename: base }, builtinTtsContext);
 
       let finalPath = voice.audioPath;
       let durationSec = voice.durationSec;
@@ -814,7 +913,7 @@ export class TtsController implements OnModuleInit {
 
       // Register the generated file in the SQLite uploads table: the TTS
       // output is a first-class stored asset, not just bytes on disk.
-      const upload = this.storage.register(
+      const upload = await this.storage.register(
         finalPath,
         path.basename(finalPath),
         "tts",
@@ -845,7 +944,7 @@ export class TtsController implements OnModuleInit {
 export class TtsModule implements OnModuleInit {
   constructor(
     private readonly registry: TtsRegistry,
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly gpuLock: GpuResourceLockService,
   ) {}
 
@@ -856,8 +955,8 @@ export class TtsModule implements OnModuleInit {
     this.registry.register(new MockTtsAdapter());
     this.registry.register(
       new IndexTts2Adapter({
-        cache: new SqliteTtsChunkCache(this.sqlite),
-        ledger: new SqliteTtsSegmentLedger(this.sqlite),
+        cache: new TtsChunkCacheStore(this.db),
+        ledger: new TtsSegmentLedgerStore(this.db),
         gpuLock: this.gpuLock,
       }),
     );

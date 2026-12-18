@@ -9,17 +9,19 @@
 | 进程 | 位置 | 默认地址 | 作用 |
 |---|---|---|---|
 | Web 编辑器 | `apps/web`（Vite） | http://localhost:5173（`start.sh` 用 5174） | 时间线编辑器 + 右侧 AI Studio 面板 |
-| API 服务端 | `apps/server`（NestJS） | http://localhost:4000/api | LLM 对话/工具、分镜与成片、TTS 调度、FFmpeg 渲染队列、发布连接器、插件运行时、SQLite |
+| API 服务端 | `apps/server`（NestJS） | http://localhost:4000/api | LLM 对话/工具、分镜与成片、TTS 调度、FFmpeg 渲染队列、发布连接器、插件运行时、PostgreSQL |
 | indexTTS2 本地配音 | `services/indextts2`（Python/FastAPI + Docker） | http://127.0.0.1:8787 | 唯一配音适配器，支持情绪指令、去 AI 味与参考音频克隆（可选） |
 | 2.5D 运镜（视差） | `services/motion`（Python/OpenCV） | 无端口 | 静态图生成立体视差运镜，无 ComfyUI 时也能出动态镜头（可选） |
 | FFmpeg / ffprobe | 系统或 `FFMPEG_PATH` | — | 合成、转码、字幕、探时长（**必需**） |
 
-数据默认落在 `~/.openreel/server`：`openreel-server.db`（SQLite）、`uploads/`（上传与单独合成的音频）、
-`jobs/`（成片与渲染产物）。成片通过 `/api/files/jobs/<id>.mp4` 提供给编辑器。
+数据库是 PostgreSQL：默认由 docker compose 的 `postgres` 服务提供（数据卷 `openreel_pgdata`），
+连接串用 `DATABASE_URL` 配置（默认 `postgres://openreel:openreel@127.0.0.1:5432/openreel`）。
+媒体文件落在 `~/.openreel/server`：`uploads/`（上传与单独合成的音频）、`jobs/`（成片与渲染产物）。
+成片通过 `/api/files/jobs/<id>.mp4` 提供给编辑器。
 
 ## 依赖
 
-- Node.js ≥ 22.13（服务端用内置 `node:sqlite`，22.13 起不再需要 `--experimental-sqlite`；
+- Node.js ≥ 22.13 + PostgreSQL（compose 的 `postgres` 服务或自备实例，`DATABASE_URL` 指向它；
   仓库声明 `packageManager: pnpm@11.7.0`，版本不匹配时 pnpm 会报
   `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE`，用 `corepack enable && corepack prepare pnpm@11.7.0 --activate` 对齐）
 - FFmpeg（含 `ffprobe`）。想要字幕烧录效果，构建需带 libfreetype（drawtext）或 libass；
@@ -121,19 +123,74 @@ FFMPEG_PATH=ffmpeg
 
 | 适配器 | 启用条件 | 说明 |
 |---|---|---|
-| `indextts2` | `services/indextts2` 在 `INDEXTTS2_URL`（默认 8787）可访问 | 本地、免费，支持情绪指令与参考音频克隆 |
+| `indextts2` | `services/indextts2` 在 `INDEXTTS2_URL`（默认 8787，可逗号分隔多台）可访问 | 本地、免费，支持情绪指令与参考音频克隆 |
 | `mock` | 始终注册 | 合成提示音，用于纯离线冒烟 |
 
 要点：
 
 - 先启动 indexTTS2，再启动/重启 API 服务端。`curl http://127.0.0.1:8787/health` 可确认服务在线。
-- 长文配音是后台任务：状态落在 SQLite，服务重启或睡眠唤醒后会从已完成分段继续，
+- 长文配音是后台任务：状态落在 PostgreSQL，服务重启或睡眠唤醒后会从已完成分段继续，
   网络/休眠类错误默认自动续跑 3 次（`INDEXTTS2_MAX_AUTO_RESUME` 可调）。
 - 可选配置：`INDEXTTS2_VOICES`（音色列表）、`INDEXTTS2_PROMPT_WAV`（参考音频）、
   `INDEXTTS2_SPEED`（默认 0.86，数值越小越慢）、`INDEXTTS2_EMOTION`（默认 warm）、
   `INDEXTTS2_EMO_GAIN`（情感强度，默认 1.35）。
 - 显式传 `adapterId` 可指定适配器（见 `POST /api/tts/synthesize`）。
 - `GET /api/tts/adapters` 列出的是**已注册**的适配器，不代表服务已就绪。
+
+### 两台机器一起配音
+
+`INDEXTTS2_URL` 支持逗号分隔的主机列表（按顺序优先），也可以把附加机器写在
+`INDEXTTS2_FALLBACK_URL`：
+
+```bash
+INDEXTTS2_URL=http://127.0.0.1:8787,http://192.168.1.23:8787
+# 等价写法：
+# INDEXTTS2_URL=http://127.0.0.1:8787
+# INDEXTTS2_FALLBACK_URL=http://192.168.1.23:8787
+```
+
+- 某台机器拒绝连接、建连超时或返回 5xx 时，当前分段自动改由下一台合成；
+  429（正在生成上一段）会先尝试另一台，再退避重试。
+- 建连超时由 `INDEXTTS2_CONNECT_TIMEOUT_MS`（默认 8000 毫秒）控制，只限制 TCP 握手；
+  合成本身仍由 `INDEXTTS2_TIMEOUT_MS`（默认 2 小时）保护，所以一台机器睡眠时
+  不会把整段配音卡住。
+- 分段缓存按“文本 + 音色 + 情感参数”的内容哈希命中，换机器、重启服务都继续用已完成的段。
+- GPU 锁是本机互斥（`docs/gpu-resource-lock-protocol.md`），只在至少一个地址是
+  本机（`127.0.0.1` / `localhost`）时获取；纯远程配音不会阻塞本机 ComfyUI。
+- 两台机器需要能访问同一个参考音频路径（`INDEXTTS2_PROMPT_WAV` / `INDEXTTS2_VOICE_MAP`），
+  或把参考音频分别放到各自 `services/indextts2` 可见的位置。
+- 跨机器访问时，非 Docker 启动的 indexTTS2 要加 `--host 0.0.0.0`
+  （Docker 镜像已默认）；ComfyUI 同理需要 `--listen 0.0.0.0`，并放行 8787/8188 端口。
+
+## M6 口播 / 数字人（文字转语音 + 口型同步）
+
+M6 方案下口播分三种形态（都走本地栈，不另起 `factory.py`）：
+
+| 形态 | API | 说明 |
+|---|---|---|
+| A. 口播音频 | `POST /api/tts/script` → `POST /api/tts/voiceover`（或 `/api/tts/voiceover/jobs`） | Markdown/文本先口语化，再合成语音；长文用 jobs 断点续跑 |
+| B. 数字人口播视频（轻量） | `POST /api/videogen/voiceover`（= `/live`） | 脚本+参考脸+人设 → 分镜 I2V 成片（不要求口型模型） |
+| C. 口型同步视频（重型） | `POST /api/videogen/lipsync` / `POST /api/videogen/voiceover/compose` | 参考人像+口播音频 → 口型驱动 MP4；需 ComfyUI `lipsync.json` |
+| D. 服务端一键编排 | `POST /api/videogen/voiceover/run` | text/markdown→TTS→（可选人像 lipsync），单次请求返回统一产物 |
+
+验收命令：
+
+```bash
+# TTS 健康/短文/任务 smoke
+node scripts/tts-smoke.mjs --mode all --base http://127.0.0.1:4000 --tts http://127.0.0.1:8787
+
+# 一键口播（CLI 串联：TTS -> 可选 lipsync）
+node scripts/factory.mjs voiceover --file script.md --dry-run
+node scripts/factory.mjs voiceover --file script.md --face uploads/face.png --voice-id default --emotion warm
+
+# 已有音频 + 人像 -> 口型视频
+node scripts/factory.mjs compose --face uploads/face.png --audio uploads/narration.wav --fps 25
+```
+
+口型工作流契约：`apps/server/comfy-workflows/lipsync.README.md`（token：`__IMAGE__`/`__AUDIO__`/`__FPS__` 等）。
+模板骨架：`apps/server/comfy-workflows/lipsync.json.template`（需替换为真实 MuseTalk/Wav2Lip 节点后导出为 `lipsync.json`）。
+
+M6 默认：`INDEXTTS2_SPEED=0.86`、`INDEXTTS2_EMOTION=warm`、`INDEXTTS2_EMO_GAIN=1.35`；术语读音表 `TTS_PRONUNCIATION_MAP`。
 
 ## LLM 与限额自动切换
 
@@ -215,6 +272,32 @@ Agent 也可调用 `adapt_article_to_video` 工具。
 > 旧的 Apple 幻灯片引擎（`local-compose`）仍保留为显式逃生舱，但不再出现在适配器列表，
 > 也不会被默认选中。
 
+### 两台机器分工（视频在 mac mini，配音在两台）
+
+- **视频**：ComfyUI 跑在 mac mini（32GB 统一内存），API 服务端只需配置
+  `COMFYUI_BASE_URL=http://<mac-mini>:8188`。参考图经 `/upload/image` 上传、镜头成片经
+  `/view` 下载，不要求两台机器共享磁盘；每个镜头下载后由 API 服务端本机 FFmpeg 合成最终 MP4。
+- **32GB 内存**：保持 `OPENREEL_RENDER_CONCURRENCY=1` 与 `VIDEOGEN_RESOLUTION=720`，
+  一次只跑一个重任务。分段结果会即时落盘（`scene-N.mp4` + `clips.json`），
+  进程重启或机器睡眠后从已完成镜头续跑。完整生产/验收清单见
+  `docs/M6_Mac本地AI文生视频工厂技术落地方案.md`（档位 `m6-32gb`）。
+  视频引擎由服务端自动侦测（`apps/server/src/videogen/device-route.ts`，结果见
+  `GET /api/videogen/device`，也显示在 `/api/health` 的 `device` 字段）：
+  - 当前 Intel Mac（`darwin/x64`，如 i5-1038NG7 / 32GB）：`route=legacy`，
+    跳过 FastMetal 与 ComfyUI 本地视频扩散，只保留静帧/2.5D 视差/补帧/TTS/FFmpeg，
+    不用于生成真视频（只有显式配置 `VIDEO_BASE_URL` 才调用外部 I2V）。
+  - Mac mini M6 或其他 Apple Silicon（`darwin/arm64`，统一内存 ≥30GB）：`route=fastmetal`，
+    优先用 FastMetal-5B-QAD 生成 720P T2V（需本机启动 `fastmetal-console`，默认
+    `http://127.0.0.1:8766`），失败/未启动时回退 ComfyUI I2V/FLF2V；FastMetal 目前只有
+    T2V（无首帧/尾帧输入），首尾帧衔接与角色连续性仍由 ComfyUI 负责。
+  - 可用 `VIDEOGEN_ROUTE=auto|legacy|comfyui|fastmetal` 强制覆盖；FastMetal 变量
+    （`FASTMETAL_ENABLED`、`FASTMETAL_BASE_URL`、`FASTMETAL_FAST` 等）见 `.env.example`。
+  每个镜头的 `kind_meta.deviceRoute` / `kind_meta.engine` 会记录实际路由与引擎。
+- **配音**：两台机器都启动 `services/indextts2`，服务端配置
+  `INDEXTTS2_URL=http://127.0.0.1:8787,http://<mac-mini>:8787`（或
+  `INDEXTTS2_FALLBACK_URL`）。GPU 锁只在配置了本机 TTS 地址时获取，纯远程配音不会
+  占用本机 ComfyUI 的锁；两台机器各自的 ComfyUI / indexTTS2 仍由各自机器的锁串行。
+
 配音旁白会先经 `spoken-text` 归一化（去掉 Markdown、符号、镜头术语），再交给 TTS。
 
 ## 生成后质量自检（eval）
@@ -241,7 +324,7 @@ Agent 也可调用 `adapt_article_to_video` 工具。
 
 - 连接器是插件，位于 `plugins/publish-*`；在 **插件中心** 启用并填凭据，或用
   `OPENREEL_PLUGIN_<ID>_<KEY>` 环境变量兜底（优先级低于 UI 保存值）。
-- 凭据写入 SQLite 时用 `OPENREEL_SECRET` 做 AES-256-GCM 加密。**修改 `OPENREEL_SECRET`
+- 凭据写入 PostgreSQL 时用 `OPENREEL_SECRET` 做 AES-256-GCM 加密。**修改 `OPENREEL_SECRET`
   会让已保存的凭据无法解密**，需要在插件中心重新填写；服务端日志会提示"凭据无法解密"。
 - 旧版本留下的明文凭据仍可读取，下次保存时自动升级为密文。
 - `OPENREEL_DISABLE_PUBLISH=1` 可整体关闭发布接口（演示或对外暴露时建议开启）。
@@ -278,6 +361,14 @@ curl -s http://localhost:4000/api/llm/models | jq '.[0:5]'
 | ComfyUI 报 `value_not_in_list` / 工作流被拒绝 400 | ComfyUI 的 `models/` 目录、服务端日志 | 服务会自动改用已安装的同名模型；同类模型为空时按错误提示放入模型（如 `models/checkpoints`）或用 `COMFYUI_*` 指定，亦可换 `COMFYUI_T2I_WORKFLOW` 模板 |
 | `pnpm` 报 `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE` | pnpm 版本 | 用 corepack 切到 `pnpm@11.7.0`，或删除自定义 pnpm 包装器 |
 | 端口被占用 | `PORT`、Vite `--port` | 换端口时同步改 `OPENREEL_CORS` 与面板里的服务器地址 |
+
+## 长文视频（无镜头数 / 时长上限）
+
+- MD/TXT 正文不再按 12,000 字符截断；`POST /api/videogen/scripts` 接收完整文章。服务端按段落切成约 4,000 字符的段依次改编，每段完成即写入 PostgreSQL 检查点；服务重启后从缺失段继续，不会重跑已完成段落。
+- 镜头数量由模型根据台词和关键分镜需要决定，不再限制 12 个镜头、单镜 60 秒或全片 300 秒。PromptDirector 按批处理全部镜头，单次输出预算不会变成镜头上限。
+- 长文需要更大的 HTTP 请求体：服务端 JSON body 上限已提高到 50 MB，前端附件上限 20 MB。普通聊天附件也不再静默截断前 60,000 字符。
+- 渲染耗时随镜头数增长；目标机器为 M6 / 32GB。成片编码超时按片长 ×20 计算，不再固定 1 小时上限。
+- 可调参数：`VIDEOGEN_SCRIPT_SECTION_CHARS`（默认 4000）、`VIDEOGEN_SCRIPT_MAX_TOKENS`（默认 16000）、`VIDEOGEN_DIRECTOR_BATCH_SIZE`（默认 12，内部批大小，不是总镜头上限）、`VIDEOGEN_DIRECTOR_MAX_TOKENS`（默认 12000）。
 
 ## 关键帧 → 24fps 视频（I2V / 补帧）
 

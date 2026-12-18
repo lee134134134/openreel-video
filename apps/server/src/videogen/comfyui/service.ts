@@ -327,7 +327,10 @@ export class ComfyUiService {
     const workflowFile = String(process.env.COMFYUI_LIPSYNC_WORKFLOW ?? "").trim()
       || path.join(config.workflowDir, "lipsync.json");
     if (!fs.existsSync(workflowFile)) {
-      throw new Error(`未配置口型驱动工作流：设置 COMFYUI_LIPSYNC_WORKFLOW 或添加 ${workflowFile}`);
+      throw new Error(
+        `未配置口型驱动工作流：设置 COMFYUI_LIPSYNC_WORKFLOW 或添加 ${workflowFile}。` +
+          `契约见 apps/server/comfy-workflows/lipsync.README.md（需要 __IMAGE__/__AUDIO__ 等 token 的 ComfyUI API 工作流，如 MuseTalk）。`,
+      );
     }
 
     const image = await client.uploadImage(input.image);

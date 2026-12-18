@@ -1,8 +1,9 @@
 import { Injectable } from "@nestjs/common";
+import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { VideogenPlan, VideogenJobDTO, VideogenPlanOptions, VideogenScenePlan, VideogenClip, VideoEvalReport } from "@openreel/plugin-sdk";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { VideogenRegistry, TtsRegistry } from "../registry/registry.module";
 import { StorageService } from "../storage/storage.service";
 import { SettingsService } from "../config/settings.module";
@@ -14,6 +15,7 @@ import { isLocalOnly } from "./local-mode";
 import { readImageGenConfig } from "./image-generation.client";
 import { ComfyUiService } from "./comfyui/service";
 import { extractLastUsableFrame, isBlackMedia } from "./media-quality";
+import { readClipCheckpoint, writeClipCheckpoint } from "./clip-checkpoint";
 
 export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number): { width: number; height: number } {
   const base = res;
@@ -28,6 +30,29 @@ export function dimsFor(ratio: VideogenPlanOptions["aspectRatio"], res: number):
 /** How many times a sleep/network-interrupted video job resumes by itself. */
 const MAX_VIDEO_AUTO_RESUME = Math.max(0, Number(process.env.VIDEOGEN_MAX_AUTO_RESUME ?? 3) || 0);
 
+/**
+ * Identity of one media file for compose-resume. A regenerated scene keeps the
+ * same path and often the same metadata, but its size/mtime changes: including
+ * both prevents reusing a stale final MP4 after "regenerate this shot".
+ */
+function mediaFingerprint(file: string | undefined): string {
+  if (!file) return "";
+  try {
+    const stat = fs.statSync(file);
+    return `${file}|${stat.size}|${stat.mtimeMs}`;
+  } catch {
+    return `${file}|missing`;
+  }
+}
+
+function clipFingerprint(clip: VideogenClip): string {
+  const still = typeof clip.kind_meta?.still === "string" ? mediaFingerprint(clip.kind_meta.still) : "";
+  const frames = Array.isArray(clip.frames)
+    ? clip.frames.map((frame) => mediaFingerprint(String(frame))).join(",")
+    : "";
+  return [mediaFingerprint(clip.mediaPath), mediaFingerprint(clip.audioPath), still, frames].join(";");
+}
+
 function isTransientVideogenError(message: string): boolean {
   return /超时|timeout|socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed|连接中断|网络|服务不可达|restart|重启|terminated|killed/i.test(
     message,
@@ -39,7 +64,7 @@ export class VideogenService {
   private readonly active = new Set<string>();
 
   constructor(
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly registry: VideogenRegistry,
     private readonly storage: StorageService,
     private readonly settings: SettingsService,
@@ -48,13 +73,14 @@ export class VideogenService {
     private readonly evaluator: VideoEvalService,
   ) {}
 
-  create(plan: VideogenPlan, adapterId?: string, projectId?: string): VideogenJobDTO {
+  async create(plan: VideogenPlan, adapterId?: string, projectId?: string): Promise<VideogenJobDTO> {
     const id = crypto.randomUUID();
-    const now = this.sqlite.now();
-    this.sqlite.get().prepare(
+    const now = this.db.now();
+    await this.db.run(
       "INSERT INTO videogen_jobs (id, state, progress, stage, error, plan, adapter_id, project_id, duration_sec, video_path, created_at, updated_at) VALUES (?, 'draft', 0, NULL, NULL, ?, ?, ?, NULL, NULL, ?, ?)",
-    ).run(id, JSON.stringify(this.normalizePlan(plan)), this.resolveAdapterId(adapterId), projectId ?? null, now, now);
-    return this.get(id)!;
+      [id, JSON.stringify(this.normalizePlan(plan)), this.resolveAdapterId(adapterId), projectId ?? null, now, now],
+    );
+    return (await this.get(id))!;
   }
 
   /**
@@ -86,18 +112,22 @@ export class VideogenService {
       ? (forced as VideogenPlanOptions["resolution"])
       : options.resolution ?? 720;
     const rawScenes = Array.isArray(source.scenes) ? source.scenes : [];
-    const scenes = rawScenes.slice(0, 12).map((scene, index) => {
+    const scenes = rawScenes.map((scene, index) => {
       const item = (scene ?? {}) as Partial<VideogenScenePlan>;
       const beats = Array.isArray(item.beats)
         ? item.beats.map((beat) => String(beat ?? "").trim()).filter(Boolean).slice(0, 4)
         : [];
+      const narration = String(item.narration ?? item.subtitle ?? "").trim() || " ";
+      // The plan decides its own shot length. Keep a technical floor so a
+      // zero-length scene cannot break ffmpeg, but never clamp long takes or
+      // drop scenes beyond an arbitrary count.
       const durationSec = Number.isFinite(item.durationSec) && Number(item.durationSec) > 0
-        ? Math.min(12, Math.max(2, Number(item.durationSec)))
-        : 3;
+        ? Math.max(2, Number(item.durationSec))
+        : Math.max(3, Math.round((narration.length / 4.5) * 10) / 10);
       return {
         ...item,
         index: Number.isFinite(item.index) ? Number(item.index) : index,
-        narration: String(item.narration ?? item.subtitle ?? "").trim() || " ",
+        narration,
         subtitle: item.subtitle ?? item.narration ?? item.narration,
         durationSec,
         visualPrompt: item.visualPrompt ?? item.narration ?? options.title,
@@ -116,30 +146,30 @@ export class VideogenService {
     } as VideogenPlan;
   }
 
-  start(id: string): void {
+  async start(id: string): Promise<void> {
     if (this.active.has(id)) return;
-    this.update(id, { state: "queued", stage: "等待执行", progress: 0, error: "" });
+    await this.update(id, { state: "queued", stage: "等待执行", progress: 0, error: "" });
     void this.execute(id).catch((err) => {
-      this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+      void this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
   }
 
-  retry(id: string): VideogenJobDTO {
-    const job = this.get(id);
+  async retry(id: string): Promise<VideogenJobDTO> {
+    const job = await this.get(id);
     if (!job) throw new Error(`videogen job not found: ${id}`);
     if (this.active.has(id)) return job;
-    this.sqlite.get().prepare("UPDATE videogen_jobs SET attempts = 0 WHERE id = ?").run(id);
-    this.update(id, { state: "queued", stage: "重新排队", progress: 0, error: "" });
+    await this.db.run("UPDATE videogen_jobs SET attempts = 0 WHERE id = ?", [id]);
+    await this.update(id, { state: "queued", stage: "重新排队", progress: 0, error: "" });
     void this.execute(id).catch((err) => {
-      this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+      void this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
-    return this.get(id)!;
+    return (await this.get(id))!;
   }
 
-  update(
+  async update(
     id: string,
     patch: Partial<{ state: string; progress: number; stage: string; error: string; durationSec: number; videoPath: string; adapterId: string; warnings: string[]; eval: VideoEvalReport; sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> }>,
-  ): void {
+  ): Promise<void> {
     const sets: string[] = [];
     const values: Array<string | number> = [];
     if (patch.state !== undefined) { sets.push("state = ?"); values.push(patch.state); }
@@ -154,12 +184,12 @@ export class VideogenService {
     if (patch.sceneStatus !== undefined) { sets.push("scene_status_json = ?"); values.push(JSON.stringify(patch.sceneStatus)); }
     if (!sets.length) return;
     sets.push("updated_at = ?");
-    values.push(this.sqlite.now(), id);
-    this.sqlite.get().prepare(`UPDATE videogen_jobs SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    values.push(this.db.now(), id);
+    await this.db.run(`UPDATE videogen_jobs SET ${sets.join(", ")} WHERE id = ?`, values);
   }
 
-  get(id: string): VideogenJobDTO | undefined {
-    const row = this.sqlite.get().prepare("SELECT * FROM videogen_jobs WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  async get(id: string): Promise<VideogenJobDTO | undefined> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM videogen_jobs WHERE id = ?", [id]);
     if (!row) return undefined;
     const videoPath = row.video_path ? String(row.video_path).replace(/^\/+/, "") : undefined;
     return {
@@ -181,20 +211,25 @@ export class VideogenService {
     };
   }
 
-  list(projectId?: string): VideogenJobDTO[] {
+  async list(projectId?: string): Promise<VideogenJobDTO[]> {
+    // Jobs created before jobs carried a project id (legacy agent runs) are
+    // included in every project view. Hiding them made finished videos look
+    // deleted after a refresh; their files are still on disk.
     const query = projectId
-      ? "SELECT id FROM videogen_jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 100"
+      ? "SELECT id FROM videogen_jobs WHERE project_id = ? OR project_id IS NULL ORDER BY created_at DESC LIMIT 100"
       : "SELECT id FROM videogen_jobs ORDER BY created_at DESC LIMIT 100";
-    const rows = this.sqlite.get().prepare(query).all(...(projectId ? [projectId] : [])) as Array<Record<string, unknown>>;
-    return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
+    const rows = await this.db.query<Record<string, unknown>>(query, projectId ? [projectId] : []);
+    const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));
+    return jobs.filter((job): job is VideogenJobDTO => Boolean(job));
   }
 
   /** Jobs left queued/running by a previous server process (crash or restart). */
-  listRecoverable(): VideogenJobDTO[] {
-    const rows = this.sqlite.get()
-      .prepare("SELECT id FROM videogen_jobs WHERE state IN ('queued', 'running') ORDER BY created_at ASC")
-      .all() as Array<Record<string, unknown>>;
-    return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
+  async listRecoverable(): Promise<VideogenJobDTO[]> {
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id FROM videogen_jobs WHERE state IN ('queued', 'running') ORDER BY created_at ASC",
+    );
+    const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));
+    return jobs.filter((job): job is VideogenJobDTO => Boolean(job));
   }
 
   /**
@@ -202,60 +237,65 @@ export class VideogenService {
    * the queue so the UI keeps showing them as 进行中 instead of a stuck task.
    * execute() reuses the per-scene checkpoint, so finished shots are not redone.
    */
-  resumeAfterRestart(): void {
-    for (const job of this.listRecoverable()) {
-      if (this.active.has(job.id)) continue;
-      this.update(job.id, { state: "queued", stage: "服务重启后继续执行", error: "" });
-      void this.execute(job.id).catch((err) => {
-        this.update(job.id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
-      });
+  async resumeAfterRestart(): Promise<void> {
+    try {
+      for (const job of await this.listRecoverable()) {
+        if (this.active.has(job.id)) continue;
+        await this.update(job.id, { state: "queued", stage: "服务重启后继续执行", error: "" });
+        void this.execute(job.id).catch((err) => {
+          void this.update(job.id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+        });
+      }
+    } catch (err) {
+      console.warn(`[videogen] resume skipped (DB unavailable): ${String((err as Error)?.message ?? err).slice(0, 240)}`);
     }
   }
 
-  updateScene(jobId: string, sceneIndex: number, patch: Partial<VideogenScenePlan>): VideogenJobDTO {
-    const job = this.get(jobId);
+  async updateScene(jobId: string, sceneIndex: number, patch: Partial<VideogenScenePlan>): Promise<VideogenJobDTO> {
+    const job = await this.get(jobId);
     if (!job) throw new Error(`videogen job not found: ${jobId}`);
     const scenes = job.plan.scenes.map((scene, i) => (i === sceneIndex ? { ...scene, ...patch, index: scene.index ?? i } : scene));
     if (!scenes[sceneIndex]) throw new Error(`scene not found: ${sceneIndex}`);
     const plan = { ...job.plan, scenes, estimatedDurationSec: scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0) };
-    this.sqlite.get().prepare("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(plan), this.sqlite.now(), jobId);
-    return this.get(jobId)!;
+    await this.db.run("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?", [JSON.stringify(plan), this.db.now(), jobId]);
+    return (await this.get(jobId))!;
   }
 
-  regenerateScene(jobId: string, sceneIndex: number, patch?: Partial<VideogenScenePlan>): VideogenJobDTO {
-    const job = this.get(jobId);
+  async regenerateScene(jobId: string, sceneIndex: number, patch?: Partial<VideogenScenePlan>): Promise<VideogenJobDTO> {
+    const job = await this.get(jobId);
     if (!job) throw new Error(`videogen job not found: ${jobId}`);
     if (this.active.has(jobId)) throw new Error("任务正在执行中，请稍后再重生成单镜头");
-    if (patch && Object.keys(patch).length > 0) this.updateScene(jobId, sceneIndex, { ...patch, locked: false });
+    if (patch && Object.keys(patch).length > 0) await this.updateScene(jobId, sceneIndex, { ...patch, locked: false });
     // Invalidate cached clip for that scene so execute() regenerates it.
     const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
     const checkpointPath = path.join(outDir, "clips.json");
     if (fs.existsSync(checkpointPath)) {
       try {
-        const checkpoint = JSON.parse(fs.readFileSync(checkpointPath, "utf-8")) as Record<string, unknown>;
-        const scene = this.get(jobId)?.plan.scenes[sceneIndex];
+        const checkpoint = readClipCheckpoint(checkpointPath);
+        const scene = (await this.get(jobId))?.plan.scenes[sceneIndex];
         const key = String(scene?.index ?? sceneIndex);
         delete checkpoint[key];
-        fs.writeFileSync(checkpointPath, JSON.stringify(checkpoint));
+        writeClipCheckpoint(checkpointPath, checkpoint);
       } catch { /* ignore */ }
     }
-    this.update(jobId, { state: "queued", stage: `重新生成第 ${sceneIndex + 1} 个镜头`, progress: 0, error: "" });
+    await this.update(jobId, { state: "queued", stage: `重新生成第 ${sceneIndex + 1} 个镜头`, progress: 0, error: "" });
     void this.execute(jobId).catch((err) => {
-      this.update(jobId, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
+      void this.update(jobId, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
-    return this.get(jobId)!;
+    return (await this.get(jobId))!;
   }
 
   async execute(jobId: string): Promise<VideogenJobDTO | undefined> {
-    const initial = this.get(jobId);
+    const initial = await this.get(jobId);
     if (!initial) throw new Error(`videogen job not found: ${jobId}`);
     if (this.active.has(jobId) || initial.state === "done") return initial;
     this.active.add(jobId);
-    const attemptRow = this.sqlite.get()
-      .prepare("SELECT attempts FROM videogen_jobs WHERE id = ?")
-      .get(jobId) as { attempts?: number } | undefined;
+    const attemptRow = await this.db.get<{ attempts?: number }>(
+      "SELECT attempts FROM videogen_jobs WHERE id = ?",
+      [jobId],
+    );
     const attempt = Number(attemptRow?.attempts ?? 0) + 1;
-    this.sqlite.get().prepare("UPDATE videogen_jobs SET attempts = ? WHERE id = ?").run(attempt, jobId);
+    await this.db.run("UPDATE videogen_jobs SET attempts = ? WHERE id = ?", [attempt, jobId]);
     let sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> = [];
     try {
       const adapter = this.registry.resolve(initial.adapterId);
@@ -271,7 +311,7 @@ export class VideogenService {
         fallbackWarnings.push("未检测到 ComfyUI/图像模型，已自动使用本地幻灯片模式生成成片（可配置 IMAGE_BASE_URL 或 ComfyUI 解锁 AI 电影画面）。");
       }
       sceneStatus = (initial.plan.scenes || []).map((scene, i) => ({ index: i, state: (scene.locked ? "locked" : "pending") as "pending" | "running" | "done" | "failed" | "locked" }));
-      this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "", warnings: fallbackWarnings.length ? fallbackWarnings : undefined, sceneStatus });
+      await this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "", warnings: fallbackWarnings.length ? fallbackWarnings : undefined, sceneStatus });
       const clips: VideogenClip[] = [];
       const count = initial.plan.scenes.length;
       // Resolve user-supplied key images ("/api/files/...", "uploads/...") to
@@ -282,12 +322,10 @@ export class VideogenService {
         : undefined;
       let chainedFirstFrame: string | undefined;
       if (preparation?.warnings?.length) {
-        this.update(jobId, { warnings: preparation.warnings });
+        await this.update(jobId, { warnings: preparation.warnings });
       }
       const checkpointPath = path.join(outDir, "clips.json");
-      const checkpoint: Record<string, VideogenClip> = fs.existsSync(checkpointPath)
-        ? JSON.parse(fs.readFileSync(checkpointPath, "utf-8")) as Record<string, VideogenClip>
-        : {};
+      const checkpoint = readClipCheckpoint(checkpointPath);
       for (let index = 0; index < count; index += 1) {
         const scene = initial.plan.scenes[index];
         const key = String(scene.index ?? index);
@@ -296,11 +334,11 @@ export class VideogenService {
           clips.push(cached);
           chainedFirstFrame = await this.lastFrame(cached, outDir, index);
           sceneStatus[index] = { index, state: scene.locked ? "locked" : "done", message: "reused" };
-          this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
+          await this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
           continue;
         }
         sceneStatus[index] = { index, state: "running" };
-        this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5, sceneStatus: [...sceneStatus] });
+        await this.update(jobId, { stage: `第 ${index + 1}/${count} 个电影镜头与配音`, progress: (index / count) * 0.5, sceneStatus: [...sceneStatus] });
         const clip = await adapter.generateScene(scene, {
           outDir,
           width: dims.width,
@@ -319,37 +357,75 @@ export class VideogenService {
         }
         chainedFirstFrame = await this.lastFrame(clip, outDir, index);
         checkpoint[key] = clip;
-        fs.writeFileSync(checkpointPath, JSON.stringify(checkpoint));
+        writeClipCheckpoint(checkpointPath, checkpoint);
         sceneStatus[index] = { index, state: "done" };
-        this.update(jobId, { progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
+        await this.update(jobId, { progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
       }
-      this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
+      await this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
       const audioTracks = await this.resolveBgmTracks(initial.plan.options, outDir);
-      const render = this.render.create("videogen-compose", {
+      const composeClips = clips.map((clip, index) => ({
+        path: clip.mediaPath,
+        audioPath: clip.audioPath,
+        subtitle: clip.subtitle,
+        durationSec: clip.durationSec,
+        motion: initial.plan.scenes[index]?.motion,
+        frames: clip.frames,
+        still: typeof clip.kind_meta?.still === "string" ? clip.kind_meta.still : undefined,
+        loop: clip.kind_meta?.loop === true,
+      }));
+      const composePayload = {
         videogenJobId: jobId,
-        clips: clips.map((clip, index) => ({
-          path: clip.mediaPath,
-          audioPath: clip.audioPath,
-          subtitle: clip.subtitle,
-          durationSec: clip.durationSec,
-          motion: initial.plan.scenes[index]?.motion,
-          frames: clip.frames,
-          still: typeof clip.kind_meta?.still === "string" ? clip.kind_meta.still : undefined,
-          loop: clip.kind_meta?.loop === true,
-        })),
+        clips: composeClips,
         width: dims.width,
         height: dims.height,
         fps,
         renderPlan: dims,
         outputFormat: "mp4",
         audioTracks,
-      });
+      };
+      // The final encode is expensive on CPU too: on resume, adopt the render
+      // that was already queued/running/finished for exactly these inputs.
+      // Media fingerprints change when a shot is regenerated in place.
+      const composeSignature = createHash("sha1")
+        .update(JSON.stringify({
+          clips: clips.map((clip, index) => ({
+            media: clipFingerprint(clip),
+            subtitle: clip.subtitle ?? "",
+            durationSec: clip.durationSec,
+            motion: composeClips[index]?.motion ?? "",
+            loop: clip.kind_meta?.loop === true,
+          })),
+          audioTracks: audioTracks.map((track) => ({
+            file: mediaFingerprint(track.fileRef),
+            volume: track.volume,
+            delaySec: track.delaySec,
+            loop: track.loop,
+            role: track.role,
+          })),
+          width: dims.width,
+          height: dims.height,
+          fps,
+          outputFormat: "mp4",
+        }))
+        .digest("hex");
+      let render = await this.render.findReusableVideogenCompose(jobId, composeSignature);
+      if (render?.state === "done") {
+        const finished = render.outputUrl
+          ? path.join(this.storage.jobsDir(), path.basename(render.outputUrl))
+          : "";
+        if (!finished || !fs.existsSync(finished)) render = undefined;
+      }
+      if (!render) {
+        render = await this.render.create("videogen-compose", { ...composePayload, renderSignature: composeSignature });
+        // A re-generated scene changes the inputs; stop the previous encode.
+        await this.render.supersedeVideogenComposes(jobId, render.id);
+      }
       for (;;) {
         await new Promise((resolve) => setTimeout(resolve, 400));
-        const row = this.render.get(render.id);
+        const row = await this.render.get(render.id);
         if (!row) throw new Error(`合成任务丢失: ${render.id}`);
         if (row.state === "failed" || row.state === "cancelled") throw new Error(row.error || "FFmpeg 合成失败");
-        this.update(jobId, { stage: "合成电影成片", progress: Math.min(0.98, 0.5 + row.progress * 0.48) });
+        await this.update(jobId, { stage: "合成电影成片", progress: Math.min(0.98, 0.5 + row.progress * 0.48) });
         if (row.state === "done") {
           if (!row.outputUrl) throw new Error("合成完成但缺少输出地址");
           const filename = path.basename(row.outputUrl);
@@ -367,7 +443,11 @@ export class VideogenService {
           if (clips.some((clip) => clip.placeholder)) {
             warnings.push("部分场景未使用电影级画面（电影引擎未配置图像模型或生成失败）");
           }
-          if (clips.length > 1 && !clips.some((clip) => clip.kind_meta?.engine === "comfyui-flf2v")) {
+          const engines = new Set(clips.map((clip) => String(clip.kind_meta?.engine ?? "")));
+          const hasFastmetal = engines.has("fastmetal-t2v");
+          if (clips.length > 1 && hasFastmetal && !engines.has("comfyui-flf2v")) {
+            warnings.push("FastMetal T2V 不读取上一镜末帧：镜头间为独立生成画面；需要像素级首尾帧衔接时由 ComfyUI FLF2V 兜底");
+          } else if (clips.length > 1 && !engines.has("comfyui-flf2v")) {
             warnings.push("未启用首尾帧视频模型：镜头间以分镜图保证连续性；配置 ComfyUI FLF2V 工作流可实现末帧接首帧无缝衔接");
           }
           const tts = selectPreferredTts(this.ttsRegistry.list());
@@ -391,8 +471,8 @@ export class VideogenService {
             : warnings.length ? `完成 · ${warnings.length} 项降级提示` : "完成";
           // 持久化回写后的计划（实测时长）与总时长
           initial.plan.estimatedDurationSec = initial.plan.scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0);
-          this.sqlite.get().prepare("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?").run(JSON.stringify(initial.plan), this.sqlite.now(), jobId);
-          this.update(jobId, {
+          await this.db.run("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?", [JSON.stringify(initial.plan), this.db.now(), jobId]);
+          await this.update(jobId, {
             state: "done",
             progress: 1,
             stage,
@@ -406,28 +486,30 @@ export class VideogenService {
           break;
         }
       }
-      return this.get(jobId);
+      return await this.get(jobId);
     } catch (err) {
       const msg = String((err as Error)?.message ?? err);
-      const job = this.get(jobId);
+      const job = await this.get(jobId);
       const ss = (job?.sceneStatus ?? []).map((s) => s.state === "running" ? { ...s, state: "failed" as const, message: msg.slice(0, 200) } : s);
       if (isTransientVideogenError(msg) && attempt < MAX_VIDEO_AUTO_RESUME) {
         // Sleep/wake or a child-process blip: keep the job queued so a timer
         // (or resumeAfterRestart after a crash) continues from clips.json.
         const delay = Math.min(60_000, 5_000 * 2 ** Math.max(0, attempt - 1));
-        this.update(jobId, {
+        await this.update(jobId, {
           state: "queued",
           stage: `中断，${Math.round(delay / 1000)} 秒后自动续跑（${attempt}/${MAX_VIDEO_AUTO_RESUME}）`,
           error: msg,
           sceneStatus: ss,
         });
         setTimeout(() => {
-          if (this.get(jobId)?.state === "queued") this.start(jobId);
+          void this.get(jobId).then((next) => {
+            if (next?.state === "queued") void this.start(jobId);
+          });
         }, delay);
       } else {
-        this.update(jobId, { state: "failed", stage: "失败", error: msg, sceneStatus: ss });
+        await this.update(jobId, { state: "failed", stage: "失败", error: msg, sceneStatus: ss });
       }
-      return this.get(jobId);
+      return await this.get(jobId);
     } finally {
       this.active.delete(jobId);
     }

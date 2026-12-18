@@ -21,6 +21,10 @@ export interface TtsJobSummary {
   retryable?: boolean;
   /** Queued/running job that can be stopped. */
   cancellable?: boolean;
+  attempts?: number;
+  endpoints?: string[];
+  lastEndpoint?: string;
+  endpointsHit?: string[];
   createdAt: number;
   updatedAt: number;
 }

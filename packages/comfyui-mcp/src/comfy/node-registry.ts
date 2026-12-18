@@ -80,6 +80,20 @@ export const BUILTIN_NODE_PACKS: NodePack[] = [
     source: "builtin",
   },
   {
+    name: "ComfyUI-MuseTalk",
+    repo: "https://github.com/chaojie/ComfyUI-MuseTalk",
+    patterns: ["^MuseTalk", "^MuseTalkRun", "^MuseTalkCupAudio"],
+    description: "MuseTalk 口型驱动（数字人对口型）",
+    source: "builtin",
+  },
+  {
+    name: "ComfyUI_wav2lip",
+    repo: "https://github.com/ShmuelRonen/ComfyUI_wav2lip",
+    patterns: ["^Wav2Lip", "Wav2Lip"],
+    description: "Wav2Lip 口型同步（轻量）",
+    source: "builtin",
+  },
+  {
     name: "ComfyUI-KJNodes",
     repo: "https://github.com/kijai/ComfyUI-KJNodes",
     patterns: ["KJNodes", "^GetNode", "^SetNode", "^ImageResizeKJ"],

@@ -50,6 +50,8 @@ export interface TtsSynthesisOptions {
    * after each chunk so the server can show real progress in the job list.
    */
   onProgress?: (done: number, total: number) => void;
+  /** Optional observability callback: which TTS endpoint actually served a chunk. */
+  onEndpoint?: (endpoint: string) => void;
   /**
    * Abort signal for a user-requested cancel. Adapters should stop between
    * chunks and abort the in-flight request; work finished before the abort

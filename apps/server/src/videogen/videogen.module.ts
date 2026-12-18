@@ -1,14 +1,24 @@
 import { Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Query, Res } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import type { Response } from "express";
 import type { AdaptArticleArgs, VideogenPlan } from "@openreel/plugin-sdk";
+import { probeVideoDurationUse } from "../render/ffmpeg.utils";
+import { builtinTtsContext, resolveTts } from "../tts/adapter-context";
+import { ensureTerminalPunctuationForSpeech, toSpokenNarration } from "../tts/spoken-text";
+import { applyPronunciationMap } from "../tts/tts-pronunciation";
 import { VideogenService } from "./videogen.service";
 import { ProposalService, type ProposePlanInput } from "./proposal.service";
 import { LocalComposeAdapter } from "./local-compose.adapter";
 import { CinematicAdapter } from "./cinematic.adapter";
 import { VideoEvalService } from "./video-eval.service";
 import { ComfyUiService } from "./comfyui/service";
+import { FastmetalService } from "./fastmetal/service";
+import { detectDeviceProfile } from "./device-route";
 import { ComfyUiEnvironmentService } from "./comfyui/environment";
 import { ComfyUiInstallerService } from "./comfyui/installer";
 import { PromptDirectorService } from "./prompt-director.service";
@@ -16,7 +26,7 @@ import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { ParallaxMotionService } from "./parallax-motion.service";
-import { VideogenRegistry } from "../registry/registry.module";
+import { RegistryModule, VideogenRegistry, TtsRegistry } from "../registry/registry.module";
 import { LlmModule } from "../llm/llm.module";
 import { ToolRegistry } from "../llm/tool-registry.service";
 import { RenderModule } from "../render/render.module";
@@ -37,6 +47,7 @@ export class VideogenController {
     private readonly comfyEnvironment: ComfyUiEnvironmentService,
     private readonly comfyInstaller: ComfyUiInstallerService,
     private readonly comfy: ComfyUiService,
+    private readonly ttsRegistry: TtsRegistry,
   ) {}
 
   @Post("plans")
@@ -67,54 +78,61 @@ export class VideogenController {
   }
 
   @Post("jobs")
-  create(@Body() body: { plan: VideogenPlan; adapterId?: string; projectId?: string }): unknown {
-    const job = this.videogen.create(body.plan, body.adapterId, body.projectId);
-    this.videogen.start(job.id);
-    return this.videogen.get(job.id);
+  async create(@Body() body: { plan: VideogenPlan; adapterId?: string; projectId?: string }): Promise<unknown> {
+    const job = await this.videogen.create(body.plan, body.adapterId, body.projectId);
+    await this.videogen.start(job.id);
+    return await this.videogen.get(job.id);
   }
 
   /** Digital human / 口播直播台：text/md + face reference + outfit -> videogen job. */
   @Post("live")
-  async createLive(@Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; }): Promise<unknown> {
+  async createLive(@Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; skills?: ProposePlanInput["skills"]; }): Promise<unknown> {
     const plan = await this.live.buildPlan(body);
-    const job = this.videogen.create(plan, undefined, body.projectId);
-    this.videogen.start(job.id);
-    return this.videogen.get(job.id);
+    const job = await this.videogen.create(plan, undefined, body.projectId);
+    await this.videogen.start(job.id);
+    return await this.videogen.get(job.id);
+  }
+
+  /** 口播视频（M6 语义别名）：等价于 /videogen/live，脚本+参考脸+人设+配音 -> 数字人口播任务。 */
+  @Post("voiceover")
+  async createVoiceover(@Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; skills?: ProposePlanInput["skills"]; }): Promise<unknown> {
+    return this.createLive(body);
   }
 
   /** 一句话/MD -> 口语化脚本+分镜+关键帧/视频+配音配乐合成（全流程 opencode-go free 驱动） */
   @Post("pipeline")
-  async pipeline(@Body() body: { text: string; title?: string; aspectRatio?: "16:9"|"9:16"|"1:1"|"4:5"; sceneCount?: number; targetDurationSec?: number; bgmMood?: "calm"|"uplifting"|"cinematic"|"none"; voiceId?: string; projectId?: string; }): Promise<unknown> {
+  async pipeline(@Body() body: { text: string; title?: string; aspectRatio?: "16:9"|"9:16"|"1:1"|"4:5"; sceneCount?: number; targetDurationSec?: number; bgmMood?: "calm"|"uplifting"|"cinematic"|"none"; voiceId?: string; projectId?: string; skills?: AdaptArticleArgs["skills"]; }): Promise<unknown> {
     const result = await this.scripts.adaptArticle({
       article: body.text,
       title: body.title,
       sceneCount: body.sceneCount,
       targetDurationSec: body.targetDurationSec,
       aspectRatio: body.aspectRatio,
+      skills: body.skills,
     });
     const plan = result.plan;
     if (body.bgmMood && body.bgmMood !== "none") plan.options.bgmRef = body.bgmMood;
     if (body.voiceId) plan.options.ttsVoiceId = body.voiceId;
-    const job = this.videogen.create(plan, undefined, body.projectId);
-    this.videogen.start(job.id);
-    return { script: result.script, plan, job: this.videogen.get(job.id) };
+    const job = await this.videogen.create(plan, undefined, body.projectId);
+    await this.videogen.start(job.id);
+    return { script: result.script, plan, job: await this.videogen.get(job.id) };
   }
 
   @Get("jobs")
-  list(@Query("projectId") projectId?: string): unknown {
-    return this.videogen.list(projectId);
+  async list(@Query("projectId") projectId?: string): Promise<unknown> {
+    return await this.videogen.list(projectId);
   }
 
   @Get("jobs/:id/events")
-  events(@Param("id") id: string, @Res() res: Response): void {
-    if (!this.videogen.get(id)) throw new NotFoundException(`videogen job ${id} not found`);
+  async events(@Param("id") id: string, @Res() res: Response): Promise<void> {
+    if (!(await this.videogen.get(id))) throw new NotFoundException(`videogen job ${id} not found`);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
     let previous = "";
-    const send = (): void => {
-      const job = this.videogen.get(id);
+    const send = async (): Promise<void> => {
+      const job = await this.videogen.get(id);
       if (!job || res.writableEnded) return;
       const serialized = JSON.stringify(job);
       if (serialized !== previous) {
@@ -127,15 +145,15 @@ export class VideogenController {
         res.end();
       }
     };
-    const poller = setInterval(send, 300);
+    const poller = setInterval(() => void send(), 300);
     const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(": heartbeat\n\n"); }, 15000);
     res.on("close", () => { clearInterval(poller); clearInterval(heartbeat); });
-    send();
+    void send();
   }
 
   @Get("jobs/:id")
-  get(@Param("id") id: string): unknown {
-    const job = this.videogen.get(id);
+  async get(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
     return job;
   }
@@ -146,8 +164,8 @@ export class VideogenController {
    * the locked character faces and the per-shot keyframes.
    */
   @Get("jobs/:id/assets")
-  assets(@Param("id") id: string): unknown {
-    const job = this.videogen.get(id);
+  async assets(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
     const dirName = `videogen-${id.slice(0, 8)}`;
     const dir = path.join(this.storage.uploadDir(), dirName);
@@ -181,43 +199,43 @@ export class VideogenController {
   }
 
   @Post("jobs/:id/retry")
-  retry(@Param("id") id: string): unknown {
-    const job = this.videogen.get(id);
+  async retry(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
-    return this.videogen.retry(id);
+    return await this.videogen.retry(id);
   }
 
   @Post("jobs/:id/scenes/:index")
-  updateScene(
+  async updateScene(
     @Param("id") id: string,
     @Param("index") index: string,
     @Body() body: Partial<import("@openreel/plugin-sdk").VideogenScenePlan>,
-  ): unknown {
-    const job = this.videogen.get(id);
+  ): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
-    return this.videogen.updateScene(id, Number(index), body ?? {});
+    return await this.videogen.updateScene(id, Number(index), body ?? {});
   }
 
   @Post("jobs/:id/scenes/:index/regenerate")
-  regenerateScene(
+  async regenerateScene(
     @Param("id") id: string,
     @Param("index") index: string,
     @Body() body: Partial<import("@openreel/plugin-sdk").VideogenScenePlan>,
-  ): unknown {
-    const job = this.videogen.get(id);
+  ): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
-    return this.videogen.regenerateScene(id, Number(index), body ?? {});
+    return await this.videogen.regenerateScene(id, Number(index), body ?? {});
   }
 
   @Post("jobs/:id/run")
-  run(@Param("id") id: string): unknown {
-    if (!this.videogen.get(id)) throw new NotFoundException(`videogen job ${id} not found`);
-    this.videogen.start(id);
-    return { ok: true, job: this.videogen.get(id) };
+  async run(@Param("id") id: string): Promise<unknown> {
+    if (!(await this.videogen.get(id))) throw new NotFoundException(`videogen job ${id} not found`);
+    await this.videogen.start(id);
+    return { ok: true, job: await this.videogen.get(id) };
   }
 
   @Post("jobs/run/:id")
-  runLegacy(@Param("id") id: string): unknown {
+  runLegacy(@Param("id") id: string): Promise<unknown> {
     return this.run(id);
   }
 
@@ -231,6 +249,12 @@ export class VideogenController {
     const available = this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
     // Keep local-compose visible as a reliable fallback (works without image/video models).
     return available;
+  }
+
+  /** Auto-detected hardware route (Intel legacy vs Apple Silicon/FastMetal). */
+  @Get("device")
+  device(): unknown {
+    return detectDeviceProfile();
   }
 
   /** Internal pipeline / MCP bridge: run an API-format workflow under the shared GPU mutex. */
@@ -337,7 +361,166 @@ export class VideogenController {
       output,
     });
     const dataDir = path.dirname(this.storage.uploadDir());
-    return { ...result, videoUrl: `/api/files/${path.relative(dataDir, result.path).replace(/\\/g, "/")}` };
+    const ffprobe = process.env.FFPROBE_PATH || "ffprobe";
+    const [videoDurationSec, audioDurationSec, quality] = await Promise.all([
+      probeVideoDurationUse(ffprobe, result.path).catch(() => undefined),
+      probeVideoDurationUse(ffprobe, audio).catch(() => undefined),
+      this.probeLipSyncQuality(result.path),
+    ]);
+    const durationDriftSec =
+      typeof videoDurationSec === "number" && typeof audioDurationSec === "number"
+        ? Math.round((videoDurationSec - audioDurationSec) * 1000) / 1000
+        : undefined;
+    const warnings = [...quality.warnings];
+    if (typeof durationDriftSec === "number" && Math.abs(durationDriftSec) > 1) {
+      warnings.push(`音画时长偏差 ${durationDriftSec}s（>1s），请检查 lipsync 工作流输出时长`);
+    }
+    return {
+      ...result,
+      videoUrl: `/api/files/${path.relative(dataDir, result.path).replace(/\\/g, "/")}`,
+      videoDurationSec,
+      audioDurationSec,
+      durationDriftSec,
+      freezeRatio: quality.freezeRatio,
+      blackRatio: quality.blackRatio,
+      warning: warnings[0],
+      warnings: warnings.length ? warnings : undefined,
+    };
+  }
+
+  /**
+   * M6 口播一键编排（服务端单次调用）：
+   * text/markdown -> TTS 口播音频 ->（可选）参考人像 lipsync 口型视频。
+   * 适合短文案/实时口播；长文建议先 /api/tts/jobs 再 /api/videogen/voiceover/compose。
+   */
+  @Post("voiceover/run")
+  async runVoiceover(@Body() body: {
+    text?: string; markdown?: string; faceImage?: string; image?: string;
+    voiceId?: string; speed?: number; emotion?: string; styleDegree?: number;
+    promptWav?: string; fps?: number; prompt?: string; outputName?: string;
+    adapterId?: string;
+  }): Promise<unknown> {
+    const raw = String(body?.markdown ?? body?.text ?? "").trim();
+    if (!raw) throw new NotFoundException("text/markdown 不能为空");
+    const text = ensureTerminalPunctuationForSpeech(toSpokenNarration(applyPronunciationMap(raw.replace(/\s+/g, " "))).trim());
+    const adapter = resolveTts(this.ttsRegistry, body.adapterId);
+    const dir = this.storage.uploadDir();
+    this.storage.ensureDir(dir);
+    const base = `voiceover-${Date.now()}`;
+    const voice = await adapter.synthesize(text, {
+      voiceId: body.voiceId || "default",
+      speed: body.speed,
+      emotion: body.emotion,
+      styleDegree: typeof body.styleDegree === "number" ? Math.max(0.3, Math.min(0.9, body.styleDegree)) : 0.55,
+      promptWav: body.promptWav,
+      format: "mp3",
+    }, { dir, basename: base }, builtinTtsContext);
+    const dataDir = path.dirname(this.storage.uploadDir());
+    const audioUrl = `/api/files/${path.relative(dataDir, voice.audioPath).replace(/\\/g, "/")}`;
+    const face = String(body?.faceImage ?? body?.image ?? "").trim();
+    let video: unknown = undefined;
+    if (face) {
+      video = await this.composeVoiceover({
+        faceImage: face,
+        audio: audioUrl,
+        prompt: body?.prompt,
+        fps: body?.fps,
+        outputName: body?.outputName,
+      });
+    }
+    return {
+      kind: face ? "voiceover-full" : "voiceover-audio",
+      text,
+      chars: text.replace(/\s+/g, "").length,
+      audio: { ...voice, audioPath: path.relative(dataDir, voice.audioPath).replace(/\\/g, "/"), url: audioUrl },
+      video,
+    };
+  }
+
+  /**
+   * M6 口播编排（音频+人像 -> 口型视频）：
+   * 传入已生成的口播音频（/api/tts/voiceover 产物）与参考人像，返回口型同步视频。
+   * 文本->音频请先走 /api/tts/voiceover 或 /api/tts/jobs；此接口专注 lipsync 合成。
+   */
+  @Post("voiceover/compose")
+  async composeVoiceover(@Body() body: { faceImage?: string; image?: string; audio: string; prompt?: string; fps?: number; outputName?: string }): Promise<unknown> {
+    const image = this.resolveMediaPath(String(body?.faceImage ?? body?.image ?? ""));
+    const audio = this.resolveMediaPath(String(body?.audio ?? ""));
+    if (!image) throw new NotFoundException("faceImage/image 不能为空");
+    if (!audio) throw new NotFoundException("audio 不能为空（可先调用 /api/tts/voiceover 生成口播音频）");
+    const outDir = path.join(this.storage.uploadDir(), "voiceover");
+    this.storage.ensureDir(outDir);
+    const name = String(body?.outputName ?? `voiceover-${Date.now()}`).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `voiceover-${Date.now()}`;
+    const output = path.join(outDir, name.endsWith(".mp4") ? name : `${name}.mp4`);
+    const result = await this.comfy.generateLipSync({
+      image,
+      audio,
+      prompt: body?.prompt ? String(body.prompt) : undefined,
+      fps: body?.fps ? Number(body.fps) : undefined,
+      output,
+    });
+    const dataDir = path.dirname(this.storage.uploadDir());
+    const videoPath = result.path;
+    const ffprobe = process.env.FFPROBE_PATH || "ffprobe";
+    const [videoDurationSec, audioDurationSec, quality] = await Promise.all([
+      probeVideoDurationUse(ffprobe, videoPath).catch(() => undefined),
+      probeVideoDurationUse(ffprobe, audio).catch(() => undefined),
+      this.probeLipSyncQuality(videoPath),
+    ]);
+    const durationDriftSec =
+      typeof videoDurationSec === "number" && typeof audioDurationSec === "number"
+        ? Math.round((videoDurationSec - audioDurationSec) * 1000) / 1000
+        : undefined;
+    const warnings = [...quality.warnings];
+    if (typeof durationDriftSec === "number" && Math.abs(durationDriftSec) > 1) {
+      warnings.push(`音画时长偏差 ${durationDriftSec}s（>1s），请检查 lipsync 工作流输出时长`);
+    }
+    return {
+      kind: "voiceover-lipsync",
+      ...result,
+      videoUrl: `/api/files/${path.relative(dataDir, result.path).replace(/\\/g, "/")}`,
+      audioInput: String(body.audio),
+      imageInput: String(body.faceImage ?? body.image ?? ""),
+      videoDurationSec,
+      audioDurationSec,
+      durationDriftSec,
+      freezeRatio: quality.freezeRatio,
+      blackRatio: quality.blackRatio,
+      warning: warnings[0],
+      warnings: warnings.length ? warnings : undefined,
+    };
+  }
+
+  private async probeLipSyncQuality(videoPath: string): Promise<{ freezeRatio?: number; blackRatio?: number; warnings: string[] }> {
+    const warnings: string[] = [];
+    const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+    try {
+      const { stderr } = await execFileAsync(ffmpeg, [
+        "-v", "info", "-i", videoPath,
+        "-vf", "freezedetect=n=0.003:d=0.4,blackdetect=d=0.3:pix_th=0.10",
+        "-map", "0:v:0", "-f", "null", "-",
+      ], { timeout: 120_000, maxBuffer: 4 * 1024 * 1024 });
+      const out = String(stderr || "");
+      let freeze = 0;
+      let black = 0;
+      for (const m of out.matchAll(/freeze_duration:\s*([0-9.]+)/g)) freeze += Number(m[1]) || 0;
+      for (const m of out.matchAll(/black_duration:\s*([0-9.]+)/g)) black += Number(m[1]) || 0;
+      // get duration
+      let duration = 0;
+      const dur = out.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (dur) duration = Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]);
+      if (!duration) {
+        try { duration = await probeVideoDurationUse(process.env.FFPROBE_PATH || "ffprobe", videoPath); } catch { /* ignore */ }
+      }
+      const freezeRatio = duration > 0 ? freeze / duration : undefined;
+      const blackRatio = duration > 0 ? black / duration : undefined;
+      if (typeof freezeRatio === "number" && freezeRatio > 0.2) warnings.push(`静止画面占比 ${(freezeRatio * 100).toFixed(1)}%（>20%）`);
+      if (typeof blackRatio === "number" && blackRatio > 0.05) warnings.push(`黑屏占比 ${(blackRatio * 100).toFixed(1)}%（>5%）`);
+      return { freezeRatio, blackRatio, warnings };
+    } catch (err) {
+      warnings.push(`质检跳过（ffmpeg 不可用或超时）: ${String((err as Error)?.message ?? err).slice(0, 160)}`);
+      return { warnings };
+    }
   }
 
   private resolveMediaPath(value: string): string {
@@ -363,19 +546,19 @@ export class VideogenController {
   /** Re-run the quality self-check on an existing finished job. */
   @Post("jobs/:id/eval")
   async reevaluate(@Param("id") id: string): Promise<unknown> {
-    const job = this.videogen.get(id);
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
     if (!job.videoUrl) throw new NotFoundException(`videogen job ${id} has no finished video`);
     const outputPath = path.join(this.storage.jobsDir(), path.basename(job.videoUrl!));
     const evalDir = path.join(this.storage.uploadDir(), `videogen-eval-${id.slice(0, 8)}`);
     const report = await this.evaluator.evaluate(outputPath, job.plan, evalDir);
-    this.videogen.update(id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
-    return this.videogen.get(id);
+    await this.videogen.update(id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
+    return await this.videogen.get(id);
   }
 
   @Get("jobs/:id/publish-pack")
-  publishPack(@Param("id") id: string): unknown {
-    const job = this.videogen.get(id);
+  async publishPack(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
     const scenes = job.plan.scenes ?? [];
     let cursor = 0;
@@ -415,7 +598,7 @@ function fmtSrt(sec: number): string {
 }
 
 @Module({
-  imports: [LlmModule, RenderModule, StorageModule],
+  imports: [LlmModule, RenderModule, StorageModule, RegistryModule],
   controllers: [VideogenController],
   providers: [
     VideogenService,
@@ -424,6 +607,7 @@ function fmtSrt(sec: number): string {
     LocalComposeAdapter,
     VideoEvalService,
     ComfyUiService,
+    FastmetalService,
     ComfyUiEnvironmentService,
     ComfyUiInstallerService,
     PromptDirectorService,
@@ -432,7 +616,7 @@ function fmtSrt(sec: number): string {
     ParallaxMotionService,
     KeyframeAnimationService,
   ],
-  exports: [VideogenService, ProposalService, ScriptService, LiveService, ComfyUiService, KeyframeAnimationService, ParallaxMotionService],
+  exports: [VideogenService, ProposalService, ScriptService, LiveService, ComfyUiService, FastmetalService, KeyframeAnimationService, ParallaxMotionService],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(
@@ -449,7 +633,7 @@ export class VideogenModule implements OnModuleInit {
     private readonly comfyInstaller: ComfyUiInstallerService,
   ) {}
 
-  onModuleInit(): void {
+  async onModuleInit(): Promise<void> {
     this.registry.register(this.cinematic);
     this.registry.register(this.localCompose);
     this.tools.register({
@@ -460,15 +644,15 @@ export class VideogenModule implements OnModuleInit {
         brief: String(args.brief ?? ""), sceneCount: Number(args.sceneCount ?? 4),
         aspectRatio: args.aspectRatio as ProposePlanInput["aspectRatio"], styleHint: args.styleHint ? String(args.styleHint) : undefined,
         language: args.language ? String(args.language) : undefined,
-        skills: Array.isArray(args.skills) ? args.skills.map(String) : undefined,
+        skills: Array.isArray(args.skills) ? (args.skills as ProposePlanInput["skills"]) : undefined,
         keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
         keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
       }),
     });
     // Restore jobs interrupted by a server restart before registering tools so
     // the adapters above are ready when execute() resolves them.
-    this.scripts.resumeAfterRestart();
-    this.videogen.resumeAfterRestart();
+    await this.scripts.resumeAfterRestart();
+    await this.videogen.resumeAfterRestart();
     this.tools.register({
       name: "adapt_article_to_video",
       description: "把用户粘贴的文章改编成短片剧本与分镜计划（自动识别角色、锁定形象、生成可直接渲染的提示词），返回后以卡片展示供用户确认",
@@ -498,6 +682,7 @@ export class VideogenModule implements OnModuleInit {
           aspectRatio: args.aspectRatio as AdaptArticleArgs["aspectRatio"],
           styleHint: args.styleHint ? String(args.styleHint) : undefined,
           language: args.language ? String(args.language) : undefined,
+          skills: Array.isArray(args.skills) ? (args.skills as AdaptArticleArgs["skills"]) : undefined,
           keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
           keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
         });
@@ -508,10 +693,17 @@ export class VideogenModule implements OnModuleInit {
       name: "create_videogen_job",
       description: "创建并排队执行视频生成任务",
       parameters: { type: "object", properties: { plan: { type: "object" }, adapterId: { type: "string" } }, required: ["plan"] },
-      execute: async (args) => {
-        const job = this.videogen.create(args.plan as VideogenPlan, args.adapterId ? String(args.adapterId) : undefined);
-        this.videogen.start(job.id);
-        return this.videogen.get(job.id);
+      execute: async (args, ctx) => {
+        // Attach the job to the editor project: the studio lists jobs per
+        // project, so an unassigned job would vanish from the thread after a
+        // refresh even though it was rendered successfully.
+        const job = await this.videogen.create(
+          args.plan as VideogenPlan,
+          args.adapterId ? String(args.adapterId) : undefined,
+          ctx.projectId,
+        );
+        await this.videogen.start(job.id);
+        return await this.videogen.get(job.id);
       },
     });
     this.tools.register({
@@ -519,7 +711,7 @@ export class VideogenModule implements OnModuleInit {
       description: "查询视频生成任务状态",
       parameters: { type: "object", properties: { jobId: { type: "string" } }, required: ["jobId"] },
       execute: async (args) => {
-        const job = this.videogen.get(String(args.jobId ?? ""));
+        const job = await this.videogen.get(String(args.jobId ?? ""));
         if (!job) throw new Error("视频任务不存在");
         return job;
       },
@@ -529,13 +721,13 @@ export class VideogenModule implements OnModuleInit {
       description: "对已生成的视频启动质量自检（eval）：检查帧率/分辨率/静止感/可观看性并给出评分与改进建议",
       parameters: { type: "object", properties: { jobId: { type: "string" } }, required: ["jobId"] },
       execute: async (args) => {
-        const job = this.videogen.get(String(args.jobId ?? ""));
+        const job = await this.videogen.get(String(args.jobId ?? ""));
         if (!job) throw new Error("视频任务不存在");
         if (!job.videoUrl) throw new Error("视频尚未生成完成，无法自检");
         const outputPath = path.join(this.storage.jobsDir(), path.basename(job.videoUrl));
         const evalDir = path.join(this.storage.uploadDir(), `videogen-eval-${job.id.slice(0, 8)}`);
         const report = await this.evaluator.evaluate(outputPath, job.plan, evalDir);
-        this.videogen.update(job.id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
+        await this.videogen.update(job.id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
         return { jobId: job.id, eval: report };
       },
     });
@@ -544,10 +736,11 @@ export class VideogenModule implements OnModuleInit {
       description: "用户想修改某个已生成的视频成片时调用：按 job id 取原分镜计划，结合用户的修改要求生成修订后的新计划（返回的计划会以卡片展示，用户确认后创建新任务渲染）",
       parameters: { type: "object", properties: { jobId: { type: "string" }, feedback: { type: "string" } }, required: ["jobId", "feedback"] },
       execute: async (args) => {
-        const job = this.videogen.get(String(args.jobId ?? ""));
+        const job = await this.videogen.get(String(args.jobId ?? ""));
         if (!job) throw new Error("视频任务不存在");
         const feedback = String(args.feedback ?? "");
-        const revised = await this.proposals.revisePlan(job.plan, feedback);
+        const skills = Array.isArray(args.skills) ? (args.skills as ProposePlanInput["skills"]) : undefined;
+        const revised = await this.proposals.revisePlan(job.plan, feedback, skills);
         return { basedOn: job.id, originalTitle: job.plan?.options?.title, plan: revised };
       },
     });

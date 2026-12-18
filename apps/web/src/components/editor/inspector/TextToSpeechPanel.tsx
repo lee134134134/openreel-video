@@ -3,7 +3,6 @@ import {
   Mic,
   Loader2,
   Volume2,
-  Settings,
   Sparkles,
   AlertTriangle,
   FileText,
@@ -12,7 +11,6 @@ import {
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
-import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
 import { ToolcraftTextAreaControl } from "@openreel/ui";
 import {
@@ -23,13 +21,16 @@ import {
   ToolcraftLayoutFooter as LayoutFooter,
 } from "@openreel/ui";
 import { useSettingsStore } from "../../../stores/settings-store";
+import { useSkillsStore } from "../../../stores/skills-store";
+import { useProjectStore } from "../../../stores/project-store";
 import { useIndexTts2Api } from "./hooks/useIndexTts2Api";
 import { useTtsJobs } from "./hooks/useTtsJobs";
 import { useTtsActions } from "./hooks/useTtsActions";
 import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
-import { oralizeMarkdown } from "../../../services/server-ai/tts";
+import { getScriptDraft, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import { apiRequest } from "../../../services/server-ai/api";
 import type { ElevenLabsVoice } from "./tts-types";
 
 /** Target spoken length for an oral script generated from a document. */
@@ -45,7 +46,8 @@ const LONG_FORM_THRESHOLD = 1_200;
  *   2. 口播稿 -> 语音 (local indexTTS2, long-form background job)
  */
 export const TextToSpeechPanel: React.FC = () => {
-  const { openSettings, favoriteVoices } = useSettingsStore();
+  const { favoriteVoices } = useSettingsStore();
+  const projectId = useProjectStore((state) => state.project.id);
   const localTts = useIndexTts2Api();
   const ttsJobs = useTtsJobs();
   const hasLocalTts = localTts.available;
@@ -58,9 +60,47 @@ export const TextToSpeechPanel: React.FC = () => {
   const [isOralizing, setIsOralizing] = useState(false);
   const [oralizeElapsed, setOralizeElapsed] = useState(0);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
+  const [faceImage, setFaceImage] = useState("");
+  const [voiceoverVideoBusy, setVoiceoverVideoBusy] = useState(false);
+  const [voiceoverVideoResult, setVoiceoverVideoResult] = useState<string | null>(null);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  // Set as soon as the user changes the script: a late draft fetch must not
+  // overwrite what they typed.
+  const editedRef = useRef(false);
+
+  // Restore the saved 口播稿 draft for this project after a refresh/remount.
+  useEffect(() => {
+    let cancelled = false;
+    editedRef.current = false;
+    void getScriptDraft(projectId)
+      .then((draft) => {
+        if (cancelled || editedRef.current) return;
+        if (!draft) {
+          // Project switch: never leave the previous project's script on screen.
+          setText("");
+          setDocName(null);
+          setDocSource("");
+          return;
+        }
+        setText(draft.script ?? "");
+        setDocName(draft.docName ?? null);
+        setDocSource(draft.docSource ?? "");
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [projectId]);
+
+  // Persist quietly: a save failure is surfaced in the panel's error card but
+  // never blocks editing or generation.
+  const persistDraft = (script: string): void => {
+    void saveScriptDraft({ projectId, script, docName, docSource }).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "保存口播稿失败");
+    });
+  };
 
   // Oralization runs several LLM calls; show elapsed time so a long wait
   // never looks like a frozen button.
@@ -141,15 +181,18 @@ export const TextToSpeechPanel: React.FC = () => {
   };
 
   const saveScript = (): void => {
+    editedRef.current = true;
     setText(scriptDraft);
     setOralizeNote(null);
     setScriptOpen(false);
+    persistDraft(scriptDraft);
   };
 
   const pickDocument = async (file: File | null): Promise<void> => {
     if (!file) return;
     setError(null);
     setOralizeNote(null);
+    editedRef.current = true;
     if (file.size > 2_000_000) {
       setError("文档超过 2 MB，请拆分后再上传");
       return;
@@ -164,7 +207,7 @@ export const TextToSpeechPanel: React.FC = () => {
     }
   };
 
-  const handleOralize = async (): Promise<void> => {
+  const handleOralize = async (targetMinChars: number = MIN_ORAL_CHARS): Promise<void> => {
     if (!docSource.trim()) {
       setError("请先上传 MD/文本 文档");
       return;
@@ -173,12 +216,18 @@ export const TextToSpeechPanel: React.FC = () => {
     setError(null);
     setOralizeNote(null);
     try {
-      const result = await oralizeMarkdown({ markdown: docSource, minChars: MIN_ORAL_CHARS });
+      const result = await oralizeMarkdown({
+        markdown: docSource,
+        minChars: targetMinChars,
+        skills: useSkillsStore.getState().activeSkillInputs("tts"),
+      });
+      editedRef.current = true;
       setText(result.script);
+      persistDraft(result.script);
       if (result.warning) {
         setOralizeNote(result.warning);
       } else if (!result.meetsMinimum) {
-        setOralizeNote(`当前 ${result.chars} 字，未达到 ${MIN_ORAL_CHARS} 字`);
+        setOralizeNote(`当前 ${result.chars} 字，未达到 ${targetMinChars} 字`);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "生成口播稿失败");
@@ -193,6 +242,33 @@ export const TextToSpeechPanel: React.FC = () => {
     !text.trim() ||
     !selectedVoice ||
     !hasLocalTts;
+
+  const runVoiceoverVideo = async (): Promise<void> => {
+    if (!text.trim()) {
+      setError("请先输入或生成口播稿");
+      return;
+    }
+    setVoiceoverVideoBusy(true);
+    setError(null);
+    setVoiceoverVideoResult(null);
+    try {
+      const result = await apiRequest<any>("/videogen/voiceover/run", {
+        method: "POST",
+        body: JSON.stringify({
+          markdown: text,
+          faceImage: faceImage.trim() || undefined,
+          voiceId: selectedVoice || undefined,
+        }),
+      });
+      const videoUrl = result?.video?.videoUrl || result?.audio?.url;
+      setVoiceoverVideoResult(videoUrl ? String(videoUrl) : "已提交生成");
+      // show result URL/message in result box
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "数字人口播生成失败");
+    } finally {
+      setVoiceoverVideoBusy(false);
+    }
+  };
 
   return (
     <div className="space-y-3 w-full min-w-0 max-w-full">
@@ -214,14 +290,6 @@ export const TextToSpeechPanel: React.FC = () => {
             </Text>
           </div>
         </div>
-        <IconButton
-          label="API 密钥设置"
-          icon={<Settings size={14} aria-hidden />}
-          variant="ghost"
-          size="sm"
-          onClick={() => openSettings("api-keys")}
-          className="text-fg-3 hover:text-fg"
-        />
       </Card>
 
       {!hasLocalTts && (
@@ -269,8 +337,8 @@ export const TextToSpeechPanel: React.FC = () => {
         <Button
           label={
             isOralizing
-              ? `AI 改写中… ${oralizeElapsed}s（约 2.5 万字，需要几分钟）`
-              : "AI 生成口播稿（约 2.5 万字）"
+              ? `AI 改写中… ${oralizeElapsed}s`
+              : "AI 生成口播稿（默认 2.5 万字）"
           }
           icon={
             isOralizing ? (
@@ -281,11 +349,16 @@ export const TextToSpeechPanel: React.FC = () => {
           }
           variant="secondary"
           size="md"
-          onClick={() => void handleOralize()}
+          onClick={() => void handleOralize(MIN_ORAL_CHARS)}
           isDisabled={isOralizing || !docSource.trim()}
           isLoading={isOralizing}
           className="w-full"
         />
+        <div className="grid grid-cols-3 gap-1.5">
+          <Button label="短视频 60s" variant="secondary" size="sm" onClick={() => void handleOralize(220)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
+          <Button label="3 分钟" variant="secondary" size="sm" onClick={() => void handleOralize(700)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
+          <Button label="10 分钟" variant="secondary" size="sm" onClick={() => void handleOralize(2200)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
+        </div>
       </Card>
 
       {/* 第二步：口播稿（点击弹窗查看 / 编辑 / 保存） -> 语音 */}
@@ -356,15 +429,6 @@ export const TextToSpeechPanel: React.FC = () => {
           <Text type="supporting" className="text-[10px] text-red-400">
             {error}
           </Text>
-          {(error.includes("API key") || error.includes("API 密钥") || error.includes("Session locked") || error.includes("Unlock") || error.includes("大模型")) && (
-            <Button
-              label="打开设置"
-              variant="secondary"
-              size="sm"
-              onClick={() => openSettings("api-keys")}
-              className="shrink-0 text-[9px]"
-            />
-          )}
         </Card>
       )}
 
@@ -421,6 +485,38 @@ export const TextToSpeechPanel: React.FC = () => {
           onDelete={() => void deleteGeneratedAudio()}
         />
       )}
+
+      <Card variant="default" padding={2} className="space-y-2 border border-border/70">
+        <div className="flex items-center justify-between gap-2">
+          <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
+            数字人口播（M6）
+          </Text>
+          <Text type="supporting" color="secondary" className="text-[9px]">
+            文本→TTS→可选口型视频
+          </Text>
+        </div>
+        <input
+          value={faceImage}
+          onChange={(e) => setFaceImage(e.target.value)}
+          placeholder="参考人像路径/URL（可选，填写后生成口型视频）"
+          className="w-full rounded-md border border-border/70 bg-bg-2 px-2 py-1.5 text-[10px] text-fg outline-none placeholder:text-fg-3"
+        />
+        <Button
+          label={voiceoverVideoBusy ? "口播生成中…" : "一键生成口播（音频/视频）"}
+          icon={voiceoverVideoBusy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Sparkles size={13} aria-hidden />}
+          variant="secondary"
+          size="md"
+          onClick={() => void runVoiceoverVideo()}
+          isDisabled={voiceoverVideoBusy || !text.trim()}
+          isLoading={voiceoverVideoBusy}
+          className="w-full"
+        />
+        {voiceoverVideoResult && (
+          <Text type="supporting" className="text-[9px] text-green-400 break-all">
+            产物：{voiceoverVideoResult}
+          </Text>
+        )}
+      </Card>
 
       <Text type="supporting" color="secondary" display="block" className="text-[9px] text-center">
         Powered by indexTTS2（本地服务）

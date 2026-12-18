@@ -19,11 +19,15 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
     private readonly storage: StorageService,
   ) {}
 
-  onModuleInit(): void {
+  async onModuleInit(): Promise<void> {
     this.render.setQueue(this);
-    for (const row of this.render.listRecoverable()) {
-      this.render.update(row.id, { state: "queued", stage: "服务重启后重新排队", error: "" });
-      this.enqueue(row.id);
+    try {
+      for (const row of await this.render.listRecoverable()) {
+        await this.render.update(row.id, { state: "queued", stage: "服务重启后重新排队", error: "" });
+        this.enqueue(row.id);
+      }
+    } catch (err) {
+      this.logger.warn(`Render queue recovery skipped (DB unavailable): ${String((err as Error)?.message ?? err).slice(0, 240)}`);
     }
   }
 
@@ -38,8 +42,8 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
     this.pump();
   }
 
-  cancel(id: string): boolean {
-    const row = this.render.get(id);
+  async cancel(id: string): Promise<boolean> {
+    const row = await this.render.get(id);
     if (!row) return false;
     if (row.state === "done" || row.state === "failed" || row.state === "cancelled") return true;
     if (this.pendingSet.delete(id)) {
@@ -47,7 +51,7 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
       if (index >= 0) this.pending.splice(index, 1);
     }
     this.controllers.get(id)?.abort();
-    this.render.update(id, { state: "cancelled", stage: "已取消", error: "用户取消渲染" });
+    await this.render.update(id, { state: "cancelled", stage: "已取消", error: "用户取消渲染" });
     return true;
   }
 
@@ -55,10 +59,8 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
     while (this.active < this.concurrency && this.pending.length) {
       const id = this.pending.shift()!;
       this.pendingSet.delete(id);
-      const row = this.render.get(id);
-      if (!row || row.state === "done" || row.state === "failed" || row.state === "cancelled") continue;
       this.active += 1;
-      void this.runOne(row).finally(() => {
+      void this.startOne(id).finally(() => {
         this.active -= 1;
         this.controllers.delete(id);
         this.pump();
@@ -66,32 +68,38 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
     }
   }
 
+  private async startOne(id: string): Promise<void> {
+    const row = await this.render.get(id);
+    if (!row || row.state === "done" || row.state === "failed" || row.state === "cancelled") return;
+    await this.runOne(row);
+  }
+
   private async runOne(row: RenderJobRow): Promise<void> {
     const controller = new AbortController();
     this.controllers.set(row.id, controller);
     const compose = row.kind !== "transcode";
-    this.render.update(row.id, { state: "running", progress: Math.max(0.01, row.progress), stage: compose ? "FFmpeg 合成" : "FFmpeg 转码", error: "" });
+    await this.render.update(row.id, { state: "running", progress: Math.max(0.01, row.progress), stage: compose ? "FFmpeg 合成" : "FFmpeg 转码", error: "" });
     try {
-      const result = await executeRenderJob(row, this.render.payload(row.id), {
+      const result = await executeRenderJob(row, await this.render.payload(row.id), {
         jobsDir: this.storage.jobsDir(),
         ffmpegPath: this.settings.settings.ffmpegPath,
         ffprobePath: this.settings.settings.ffprobePath || "ffprobe",
         signal: controller.signal,
         onProgress: (fraction) => {
           if (!controller.signal.aborted) {
-            this.render.update(row.id, { progress: Math.max(0.01, Math.min(0.99, fraction)), stage: compose ? "FFmpeg 合成" : "FFmpeg 转码" });
+            void this.render.update(row.id, { progress: Math.max(0.01, Math.min(0.99, fraction)), stage: compose ? "FFmpeg 合成" : "FFmpeg 转码" });
           }
         },
       });
-      if (controller.signal.aborted || this.render.get(row.id)?.state === "cancelled") return;
-      this.render.update(row.id, { state: "done", progress: 1, stage: "完成", outputUrl: result.outputUrl, error: "" });
+      if (controller.signal.aborted || (await this.render.get(row.id))?.state === "cancelled") return;
+      await this.render.update(row.id, { state: "done", progress: 1, stage: "完成", outputUrl: result.outputUrl, error: "" });
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
-      if (controller.signal.aborted || this.render.get(row.id)?.state === "cancelled") {
-        this.render.update(row.id, { state: "cancelled", stage: "已取消", error: "用户取消渲染" });
+      if (controller.signal.aborted || (await this.render.get(row.id))?.state === "cancelled") {
+        await this.render.update(row.id, { state: "cancelled", stage: "已取消", error: "用户取消渲染" });
       } else {
         this.logger.error(`render ${row.id} failed: ${message}`);
-        this.render.update(row.id, { state: "failed", stage: "失败", error: message, logTail: message.slice(-8192) });
+        await this.render.update(row.id, { state: "failed", stage: "失败", error: message, logTail: message.slice(-8192) });
       }
     }
   }

@@ -56,6 +56,7 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 |---|---|---|
 | GET | /api/videogen/avatars | Person presets |
 | GET | /api/videogen/adapters | Registered videogen adapters (builtin + plugins) |
+| GET | /api/videogen/device | 硬件自动路由判定：`{id,label,platform,arch,memoryGb,chip?,route,realVideo,videoEngines,reason}`（Intel → `legacy`；Apple Silicon ≥30GB / M6 32GB → `fastmetal`） |
 | POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM (+ prompt director) |
 | POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} → {script, plan} |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
@@ -73,7 +74,10 @@ ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/insta
 | GET | /api/videogen/comfyui/environment | 只读探查：版本、Python、已装节点、custom_nodes、可写性、口型工作流 |
 | POST | /api/videogen/comfyui/install/plan | {nodeClasses? 或 workflowFile?} → dry-run 计划 + 一次性确认令牌 |
 | POST | /api/videogen/comfyui/install/execute | {planId, confirmationToken} → 安装缺失节点（白名单、日志、健康检查、失败回滚） |
-| POST | /api/videogen/lipsync | {image, audio, prompt?, fps?, outputName?} → 口型驱动并混回配音的 MP4 |
+| POST | /api/videogen/lipsync | {image, audio, prompt?, fps?, outputName?} → 口型驱动并混回配音的 MP4（返回时长/漂移/freezeRatio/blackRatio/warnings） |
+| POST | /api/videogen/voiceover | 语义别名（= /api/videogen/live）：脚本+参考脸+人设 → 数字人口播任务 |
+| POST | /api/videogen/voiceover/run | {text/markdown, faceImage?, voiceId?, speed?, emotion?, fps?} → 服务端一键编排：TTS 音频（+可选 lipsync 口型视频） |
+| POST | /api/videogen/voiceover/compose | {faceImage/image, audio, prompt?, fps?, outputName?} → 已有口播音频+参考人像合成口型视频（返回时长/漂移/freezeRatio/blackRatio/warnings） |
 
 Pipeline state: draft → queued → running(prepare anchors → per-scene keyframe + video + TTS) →
 composing(FFmpeg) → done | failed. Final MP4 at `/api/files/jobs/<id>.mp4`.
@@ -112,20 +116,24 @@ LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经
 | GET | /api/tts/voices | Voices grouped by adapter |
 | POST | /api/tts/synthesize | {text, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?} → {audioPath, url, durationSec, voiceId} |
 | POST | /api/tts/speak | {text? or markdown?, voiceId?, speed?, bgmMood?, bgmVolume?, format?} → {audioPath, url, durationSec, voiceId, text, chars} |
+| POST | /api/tts/voiceover | M6 语义别名（= /api/tts/speak）：Markdown/文本 → 口播音频（可选 BGM） |
+| POST | /api/tts/voiceover/jobs | M6 语义别名（= /api/tts/jobs）：长文口播后台任务 |
 | POST | /api/tts/script | {markdown, minChars?, style?, concurrency?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?} |
+| GET | /api/tts/script/draft?projectId= | saved 口播稿 draft {script, docName, docSource, updatedAt} or null |
+| PUT | /api/tts/script/draft | {projectId, script, docName?, docSource?} → upsert the draft in PostgreSQL so a refresh restores it |
 | POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?} → {id, chars}; long synthesis runs in the background |
-| GET | /api/tts/jobs/:id | {id, status, chars, elapsedSec, durationSec, url, error} |
-| GET | /api/tts/jobs/:id/segments | {summary, segments}: per-segment ledger (status, attempts, duration, loudness, quality issues) persisted in SQLite |
-| POST | /api/tts/jobs/:id/cancel | stop a queued/running job (中断); validated segments stay in the SQLite cache |
+| GET | /api/tts/jobs/:id | {id, status, chars, elapsedSec, durationSec, url, error, attempts, endpoints} |
+| GET | /api/tts/jobs/:id/segments | {summary, segments}: per-segment ledger (status, attempts, duration, loudness, quality issues) persisted in PostgreSQL |
+| POST | /api/tts/jobs/:id/cancel | stop a queued/running job (中断); validated segments stay in the PostgreSQL cache |
 | POST | /api/tts/jobs/:id/retry | resume a failed/cancelled job from its retained text without re-synthesizing cached segments |
 
 `emotion` is a style hint (e.g. neutral / calm / gentle / serious / friendly) or a free-form Chinese instruction (≤40 chars) for indexTTS2.
 `promptWav` optionally supplies a reference sample for zero-shot voice cloning.
 Adapters: `indextts2` (default, local) and `mock` (safety fallback). Passing `adapterId` selects one explicitly; otherwise the default is `indextts2` with mock fallback.
 
-`/tts/script` rewrites a Markdown document into a spoken script with the server-side LLM pool. Sections are rewritten in parallel, then expanded until `minChars` (default 25000) is reached.
+`/tts/script` rewrites a Markdown document into a spoken script with the server-side LLM pool. Sections are rewritten in parallel, then expanded until `minChars` (default 25000) is reached. The generated script is kept as the output of an `oralize_script` row in `generation_jobs`; the edited/saved 口播稿 is stored per project in `tts_script_drafts` and restored by the panel after a refresh.
 
-Long scripts are split into sentence-aligned chunks before synthesis. Each segment has its edge silence trimmed (configurable threshold), is encoded to MP3, machine-checked (decodes, audible, duration fits its text, edge-silence warning), and only then cached in SQLite; the next segment starts only after the previous one passed. Every segment's lifecycle is also written to the `tts_job_segments` ledger so an interrupted job is auditable and resumable. Validated segments are merged into one MP3 with a final loudness pass (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`, `INDEXTTS2_QUALITY_RETRIES`, `INDEXTTS2_MAX_CHARS_PER_SEC`, `INDEXTTS2_MIN_MEAN_VOLUME_DB`, `INDEXTTS2_TRIM_SILENCE`, `INDEXTTS2_TRIM_SILENCE_DB`, `INDEXTTS2_TRIM_SILENCE_KEEP_MS`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
+Long scripts are split into sentence-aligned chunks before synthesis. Each segment has its edge silence trimmed (configurable threshold), is encoded to MP3, machine-checked (decodes, audible, duration fits its text, edge-silence warning), and only then cached in PostgreSQL; the next segment starts only after the previous one passed. Every segment's lifecycle is also written to the `tts_job_segments` ledger so an interrupted job is auditable and resumable. Validated segments are merged into one MP3 with a final loudness pass (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`, `INDEXTTS2_QUALITY_RETRIES`, `INDEXTTS2_MAX_CHARS_PER_SEC`, `INDEXTTS2_MIN_MEAN_VOLUME_DB`, `INDEXTTS2_TRIM_SILENCE`, `INDEXTTS2_TRIM_SILENCE_DB`, `INDEXTTS2_TRIM_SILENCE_KEEP_MS`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
 
 ## Render queue (FFmpeg)
 
@@ -191,10 +199,13 @@ invalidates stored credentials: re-enter them in Plugin Center (or via
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/health | `{ok, app, ffmpeg, db, dataDir, pluginDir, llm:{baseUrl,model,keyConfigured}}` |
+| GET | /api/health | `{ok, app, ffmpeg, db, dataDir, pluginDir, device, llm:{baseUrl,model,keyConfigured}}` |
 
 `ffmpeg` is a real `-version` probe, `db` a `SELECT 1`, so this doubles as the server readiness check
-used by the AI Studio panel.
+used by the AI Studio panel. `device` is the same auto-detected hardware route served by
+`GET /api/videogen/device`; `route=legacy` on Intel Mac (no local video diffusion), `route=fastmetal`
+on Apple Silicon with ≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/FLF2V fallback).
+`VIDEOGEN_ROUTE=auto|legacy|comfyui|fastmetal` overrides detection.
 
 ## Projects
 

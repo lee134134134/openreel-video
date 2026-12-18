@@ -1,0 +1,45 @@
+{
+  "_comment": "M6 lipsync 模板骨架（不可直接运行）。请用 ComfyUI 'Save (API Format)' 导出真实 MuseTalk/Wav2Lip/LatentSync 工作流后替换节点，仅保留这些 token 位置。保存为 lipsync.json 或通过 COMFYUI_LIPSYNC_WORKFLOW 指向。",
+  "_tokens": {
+    "__IMAGE__": "说话人参考图（也可用 __SPEAKER_IMAGE__ / __FIRST_FRAME__）",
+    "__AUDIO__": "口播音频（也可用 __DRIVING_AUDIO__）",
+    "__PROMPT__": "可选提示词",
+    "__NEGATIVE__": "可选负面提示词",
+    "__SEED__": "随机种子",
+    "__FPS__": "输出帧率",
+    "__PREFIX__": "输出文件名前缀"
+  },
+  "1": {
+    "class_type": "LoadImage",
+    "inputs": {
+      "image": "__IMAGE__"
+    },
+    "_note": "参考图输入；如果你的节点需要不同字段名，保留 __IMAGE__ token 值即可。"
+  },
+  "2": {
+    "class_type": "LoadAudio",
+    "inputs": {
+      "audio": "__AUDIO__"
+    },
+    "_note": "口播音频输入；字段名按实际节点调整。"
+  },
+  "3": {
+    "class_type": "TODO_MuseTalk_Or_LipSync_Node",
+    "inputs": {
+      "image": ["1", 0],
+      "audio": ["2", 0],
+      "seed": "__SEED__",
+      "fps": "__FPS__"
+    },
+    "_note": "替换为实际口型驱动节点（如 MuseTalk/Wav2Lip/LatentSync 等）。输入/输出连线按该节点定义调整。"
+  },
+  "4": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": ["3", 0],
+      "filename_prefix": "__PREFIX__",
+      "fps": "__FPS__"
+    },
+    "_note": "替换为你的 ComfyUI 视频输出节点（如 VHS_VideoCombine/SaveAnimatedWEBP 等）；服务端会从 history 取回产物并 mux 原始音频。"
+  }
+}

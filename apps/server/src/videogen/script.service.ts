@@ -12,13 +12,49 @@ import { extractPlanJson } from "./plan-json";
 import { completeStructuredJson } from "../llm/structured-output";
 import { PromptDirectorService } from "./prompt-director.service";
 import { CINEMATIC_LAW } from "./prompting";
+import { resolveSkillPrompt } from "../llm/skills";
 import { applyKeyImages } from "./key-images";
+import {
+  DEFAULT_SCRIPT_SECTION_CHARS,
+  MIN_SCRIPT_SPLIT_CHARS,
+  mergeScriptSectionPlans,
+  splitScriptSections,
+  type ScriptSection,
+} from "./script-sectioning";
 
-const MAX_ARTICLE_CHARS = 12_000;
 const SCRIPT_JOB_KIND = "videogen_script";
 
+/** Section size is a model-output concern, not a product cap on the film. */
+const SCRIPT_SECTION_CHARS = Math.max(
+  MIN_SCRIPT_SPLIT_CHARS,
+  Number(process.env.VIDEOGEN_SCRIPT_SECTION_CHARS) || DEFAULT_SCRIPT_SECTION_CHARS,
+);
+
+/**
+ * One section must be able to return a complete JSON scene list. The old
+ * 7k-token budget was sized for the old 12-shot cap; long-form sections need
+ * more room. Override with VIDEOGEN_SCRIPT_MAX_TOKENS on gateways with a
+ * different output ceiling.
+ */
+const SCRIPT_SECTION_MAX_TOKENS = Math.max(
+  4_000,
+  Number(process.env.VIDEOGEN_SCRIPT_MAX_TOKENS) || 16_000,
+);
+
+interface ScriptSectionCheckpoint {
+  index: number;
+  plan: VideogenPlan;
+  title?: string;
+  logline?: string;
+  synopsis?: string;
+}
+
 interface ScriptJobState {
-  /** Validated shot plan; the LLM phase is skipped once this exists. */
+  /** Completed sections, in article order; the resume cursor. */
+  sections?: ScriptSectionCheckpoint[];
+  /** Number of sections at the time the job started (guards upgrades). */
+  sectionCount?: number;
+  /** Merged plan; the LLM sectioning phase is skipped once this exists. */
   plan?: VideogenPlan;
   /** Plan after the prompt-director pass. */
   directed?: VideogenPlan;
@@ -29,20 +65,6 @@ interface ScriptJobState {
   result?: VideogenScriptResult;
 }
 
-const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
-
-function sceneBudget(article: string, targetDurationSec?: number, requested?: number): number {
-  if (Number.isFinite(Number(requested)) && Number(requested) > 0) {
-    return clamp(Math.round(Number(requested)), 1, 12);
-  }
-  if (Number.isFinite(Number(targetDurationSec)) && Number(targetDurationSec) > 0) {
-    return clamp(Math.round(Number(targetDurationSec) / 6), 3, 12);
-  }
-  // ~6s per shot, but never more shots than the article can support.
-  const sentences = article.split(/[。！？!?\n]+/).filter((line) => line.trim().length > 6).length;
-  return clamp(Math.min(10, Math.max(3, Math.round(article.length / 320))), 1, Math.max(1, Math.min(12, sentences)));
-}
-
 function firstSentence(text: string): string {
   const match = text.match(/^[\s\S]*?[。！？!?\n]/);
   return (match?.[0] ?? text).trim().slice(0, 160);
@@ -51,12 +73,15 @@ function firstSentence(text: string): string {
 /**
  * Turns a pasted article into a short-film screenplay and shot list. The LLM
  * rewrites (never copies) the source, identifies recurring characters, and
- * budgets shots for the requested runtime; PromptDirectorService then locks
- * prompts and character anchors.
+ * decides how many shots the narration and key storyboard actually need.
  *
- * Every phase is checkpointed in SQLite under one generation_jobs row:
- * script/plan -> directed prompts -> final artifact. A crash resumes at the
- * first missing phase instead of paying for the LLM call again.
+ * There is no fixed shot count, runtime or source-length cap. A short article
+ * is one LLM call; a long markdown article is split into ordered sections,
+ * each checkpointed in SQLite, then merged. If one section is too large for a
+ * model's output budget it is split further before falling back. A crash
+ * resumes at the first missing section instead of paying for the whole article
+ * again. PromptDirectorService then locks prompts and character anchors in
+ * batches, so its own output budget does not become a shot cap either.
  */
 @Injectable()
 export class ScriptService {
@@ -71,77 +96,84 @@ export class ScriptService {
   async adaptArticle(input: AdaptArticleArgs): Promise<VideogenScriptResult> {
     const article = String(input.article ?? "").trim();
     if (!article) throw new Error("article 不能为空");
-    const job = this.jobs.create(
+    // Keep the full source in the durable job. Truncating here made the last
+    // part of a long markdown document silently disappear from the film.
+    const job = await this.jobs.create(
       SCRIPT_JOB_KIND,
-      { ...input, article: article.slice(0, MAX_ARTICLE_CHARS) },
+      { ...input, article },
       { stage: "生成剧本与分镜" },
     );
     return this.runScriptJob(job.id, input);
   }
 
-  listJobs(): unknown {
-    return this.jobs.list(SCRIPT_JOB_KIND);
+  async listJobs(): Promise<unknown> {
+    return await this.jobs.list(SCRIPT_JOB_KIND);
   }
 
-  getJob(id: string): unknown {
-    return this.jobs.get(id) ?? null;
+  async getJob(id: string): Promise<unknown> {
+    return await this.jobs.get(id) ?? null;
   }
 
   /** Manual retry for a failed script job (the LLM phase is skipped if the plan survived). */
-  retry(jobId: string): unknown {
-    const job = this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
+  async retry(jobId: string): Promise<unknown> {
+    const job = await this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
     if (!job?.input?.article) return null;
-    this.jobs.update(jobId, { status: "queued", stage: "重新执行", error: "" });
+    await this.jobs.update(jobId, { status: "queued", stage: "重新执行", error: "" });
     void this.runScriptJob(jobId, job.input).catch((err) => {
-      this.jobs.update(jobId, {
+      void this.jobs.update(jobId, {
         status: "failed",
         stage: "失败",
         error: String((err as Error)?.message ?? err),
       });
     });
-    return this.jobs.get(jobId);
+    return await this.jobs.get(jobId);
   }
 
   /** Re-run screenplay jobs interrupted by a server restart. */
-  resumeAfterRestart(): void {
-    for (const job of this.jobs.listRecoverable<AdaptArticleArgs, ScriptJobState>(SCRIPT_JOB_KIND)) {
-      if (!job.input?.article) {
-        this.jobs.update(job.id, { status: "failed", error: "缺少原始文章，无法恢复" });
-        continue;
-      }
-      this.jobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
-      void this.runScriptJob(job.id, job.input).catch((err) => {
-        this.jobs.update(job.id, {
-          status: "failed",
-          stage: "失败",
-          error: String((err as Error)?.message ?? err),
+  async resumeAfterRestart(): Promise<void> {
+    try {
+      for (const job of await this.jobs.listRecoverable<AdaptArticleArgs, ScriptJobState>(SCRIPT_JOB_KIND)) {
+        if (!job.input?.article) {
+          await this.jobs.update(job.id, { status: "failed", error: "缺少原始文章，无法恢复" });
+          continue;
+        }
+        await this.jobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+        void this.runScriptJob(job.id, job.input).catch((err) => {
+          void this.jobs.update(job.id, {
+            status: "failed",
+            stage: "失败",
+            error: String((err as Error)?.message ?? err),
+          });
         });
-      });
+      }
+    } catch (err) {
+      console.warn(`[videogen-script] resume skipped (DB unavailable): ${String((err as Error)?.message ?? err).slice(0, 240)}`);
     }
   }
 
   private async runScriptJob(jobId: string, input: AdaptArticleArgs): Promise<VideogenScriptResult> {
     const article = String(input.article ?? "").trim();
-    const count = sceneBudget(article, input.targetDurationSec, input.sceneCount);
+    const sections = splitScriptSections(article, SCRIPT_SECTION_CHARS);
     const request: ProposePlanInput = {
-      brief: article.slice(0, 2_000),
-      sceneCount: count,
+      brief: article,
+      // Kept only as an optional hint for the offline fallback. The LLM is
+      // explicitly told to decide the shot count from the writing.
+      sceneCount: Number(input.sceneCount) > 0 ? Math.round(Number(input.sceneCount)) : undefined,
       aspectRatio: input.aspectRatio,
       styleHint: input.styleHint,
       language: input.language,
     };
-    const job = this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
+    const job = await this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
     const state: ScriptJobState = job?.state ?? {};
     if (state.result) {
-      this.jobs.update(jobId, { status: "done", stage: "完成", progress: 1, state, output: state.result });
+      await this.jobs.update(jobId, { status: "done", stage: "完成", progress: 1, state, output: state.result });
       return state.result;
     }
     try {
       if (!state.plan) {
-        this.jobs.update(jobId, { status: "running", stage: "生成剧本与分镜", progress: 0.05, state, error: "" });
         if (!hasOpencodeCredentials(this.client)) {
           const offline = this.fallback(article, request, input);
-          this.jobs.update(jobId, {
+          await this.jobs.update(jobId, {
             status: "done",
             stage: "离线分镜",
             progress: 1,
@@ -150,57 +182,74 @@ export class ScriptService {
           });
           return offline;
         }
-        const structured = await completeStructuredJson(this.client, {
-          maxTokens: 7_000,
-          reasoningEffort: "low",
-          messages: [
-            {
-              role: "system",
-              content: [
-                "你是短视频编剧兼导演。用户会给一篇文章，你要把它改写成可直接拍摄的口语化短片剧本与分镜计划。",
-                "改编原则：不照抄原文，不逐句复述；提炼核心事实，重构成『钩子 → 展开 → 收束』的短视频叙事。旁白要口语化、松弛自然、带轻微日常对话感，语气平实不夸张；短句为主（每句尽量不超过 18 字），长句拆短；情绪强度 0.5–0.6。",
-                "对应原则：每个镜头的 narration（台词）必须和 visualPrompt（画面动作）一一对应，观众听到的话能在画面里看到。",
-                "角色原则：识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态）与锚点肖像提示词；同一人物在所有镜头中的描述必须逐字一致。",
-                "分镜原则：每个镜头必须是可实拍的写实动态画面（地点、时间、天气、人物、动作、道具、光源方向、景别、焦段）；镜头之间有景别递进、动作匹配或视线匹配；全片复用同一 continuityBible。requiresVideo 必须为 true。",
-                "24fps 原则：默认 fps=24；按 24 帧连贯运动设计，通过关键帧/帧序列生成连贯画面，禁止静止图片感、禁止呆板 PPT 感。",
-                "禁止：幻灯片、PPT、卡片、信息图、图表、画面内文字、字幕、logo、水印、卡通、动漫、插画、3D 渲染、静止图展示。",
-                CINEMATIC_LAW,
-                `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。共 ${count} 个镜头；fps 默认 24（只能 24/30/60）；resolution 只能 720/1080/2160；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`,
-              ].join("\n"),
-            },
-            {
-              role: "user",
-              content: JSON.stringify({
-                title: input.title,
-                targetDurationSec: input.targetDurationSec,
-                sceneCount: count,
-                aspectRatio: input.aspectRatio,
-                styleHint: input.styleHint,
-                language: input.language,
-                article: article.slice(0, MAX_ARTICLE_CHARS),
-              }),
-            },
-          ],
-          label: "剧本分镜",
-          extract: (content) => extractPlanJson(content),
-          validate: (raw) => validatePlan(raw as Record<string, unknown>, request),
-          onRepair: (error, attempt) =>
-            this.logger.warn(`剧本分镜 JSON 不合法（第 ${attempt} 次修复）: ${error.slice(0, 200)}`),
+
+        // The split algorithm can change between server versions. If the
+        // section count moved, old checkpoints no longer describe this article.
+        if (state.sectionCount !== undefined && state.sectionCount !== sections.length) {
+          state.sections = [];
+          state.directed = undefined;
+          state.scriptTitle = undefined;
+          state.logline = undefined;
+          state.synopsis = undefined;
+        }
+        state.sectionCount = sections.length;
+        const completed = Array.isArray(state.sections) ? [...state.sections] : [];
+        if (completed.length > sections.length) completed.length = sections.length;
+        await this.jobs.update(jobId, {
+          status: "running",
+          stage: sections.length > 1
+            ? `生成剧本与分镜（${completed.length}/${sections.length} 段）`
+            : "生成剧本与分镜",
+          progress: sections.length > 0 ? 0.05 + 0.35 * (completed.length / sections.length) : 0.05,
+          state,
+          error: "",
         });
-        const payload = structured.raw as Record<string, unknown>;
-        state.plan = structured.value;
-        state.scriptTitle =
-          String(payload.title ?? state.plan.options.title).trim().slice(0, 120) || state.plan.options.title;
-        state.logline = String(payload.logline ?? "").trim().slice(0, 240);
-        state.synopsis = String(payload.synopsis ?? "").trim().slice(0, 1_200);
-        this.jobs.update(jobId, { stage: "剧本与分镜已生成", progress: 0.4, state });
+
+        for (let index = completed.length; index < sections.length; index += 1) {
+          const section = sections[index]!;
+          const generated = await this.generateSection(
+            section,
+            sections.length,
+            completed,
+            input,
+            request,
+            0,
+          );
+          completed.push({
+            index,
+            plan: generated.plan,
+            title: generated.title,
+            logline: generated.logline,
+            synopsis: generated.synopsis,
+          });
+          state.sections = completed;
+          state.scriptTitle = state.scriptTitle || generated.title;
+          state.logline = state.logline || generated.logline;
+          state.synopsis = state.synopsis || generated.synopsis;
+          await this.jobs.update(jobId, {
+            stage: sections.length > 1
+              ? `剧本与分镜已生成（${index + 1}/${sections.length} 段）`
+              : "剧本与分镜已生成",
+            progress: 0.05 + 0.35 * ((index + 1) / sections.length),
+            state,
+          });
+        }
+
+        state.plan = mergeScriptSectionPlans(
+          completed.map((checkpoint) => checkpoint.plan),
+          input.title || firstSentence(article),
+        );
+        state.scriptTitle = state.scriptTitle || completed[0]?.title;
+        state.logline = state.logline || completed[0]?.logline;
+        state.synopsis = state.synopsis || completed[0]?.synopsis;
+        await this.jobs.update(jobId, { stage: "剧本与分镜已生成", progress: 0.4, state });
       }
 
       const plan = state.plan;
       if (!plan) throw new Error("剧本计划为空");
       if (!state.directed) {
         state.directed = await this.director.direct(plan);
-        this.jobs.update(jobId, { stage: "镜头提示词已锁定", progress: 0.7, state });
+        await this.jobs.update(jobId, { stage: "镜头提示词已锁定", progress: 0.7, state });
       }
       const withImages = applyKeyImages(state.directed, input.keyImages, input.keyImageMode);
       const script: VideogenScript = {
@@ -214,7 +263,7 @@ export class ScriptService {
         script: { ...script, scenes: withImages.scenes },
         plan: withImages,
       };
-      this.jobs.update(jobId, {
+      await this.jobs.update(jobId, {
         status: "done",
         stage: "完成",
         progress: 1,
@@ -224,10 +273,221 @@ export class ScriptService {
       return done;
     } catch (error) {
       const message = String((error as Error)?.message ?? error).slice(0, 500);
-      this.jobs.update(jobId, { status: "failed", stage: "失败", error: message, state });
+      await this.jobs.update(jobId, { status: "failed", stage: "失败", error: message, state });
       this.logger.warn(`文章改编失败，使用离线分镜兜底: ${message.slice(0, 240)}`);
       return this.fallback(article, request, input);
     }
+  }
+
+  /**
+   * Generate one article section. A section that cannot fit the model output
+   * budget is split in half and retried, so sectioning is adaptive rather than
+   * a new hidden shot cap. Only after the split fails do we use deterministic
+   * local shots for that section.
+   */
+  private async generateSection(
+    section: ScriptSection,
+    sectionCount: number,
+    previous: ScriptSectionCheckpoint[],
+    input: AdaptArticleArgs,
+    request: ProposePlanInput,
+    depth: number,
+  ): Promise<Omit<ScriptSectionCheckpoint, "index">> {
+    try {
+      return await this.completeSection(section, sectionCount, previous, input, request);
+    } catch (error) {
+      const message = String((error as Error)?.message ?? error);
+      const canSplit =
+        depth < 3 &&
+        section.text.length > MIN_SCRIPT_SPLIT_CHARS &&
+        this.isOutputLimitError(message);
+      if (canSplit) {
+        this.logger.warn(
+          `剧本分段 ${section.index + 1} 输出超限，拆分为更小段重试: ${message.slice(0, 200)}`,
+        );
+        const half = Math.max(MIN_SCRIPT_SPLIT_CHARS, Math.ceil(section.text.length / 2));
+        const parts = splitScriptSections(section.text, half);
+        const retryParts = parts.length > 1
+          ? parts
+          : [
+              { index: 0, text: section.text.slice(0, half) },
+              { index: 1, text: section.text.slice(half) },
+            ].filter((part) => part.text.trim());
+        const generated: Array<Omit<ScriptSectionCheckpoint, "index">> = [];
+        let context = [...previous];
+        for (const part of retryParts) {
+          const result = await this.generateSection(
+            { index: section.index, text: part.text },
+            sectionCount,
+            context,
+            input,
+            request,
+            depth + 1,
+          );
+          generated.push(result);
+          context = [
+            ...context,
+            {
+              index: section.index,
+              plan: result.plan,
+              title: result.title,
+              logline: result.logline,
+              synopsis: result.synopsis,
+            },
+          ];
+        }
+        const merged = mergeScriptSectionPlans(
+          generated.map((result) => result.plan),
+          section.text.slice(0, 120),
+        );
+        return {
+          plan: merged,
+          title: generated[0]?.title,
+          logline: generated[0]?.logline,
+          synopsis: generated[0]?.synopsis,
+        };
+      }
+
+      this.logger.warn(
+        `剧本分段 ${section.index + 1} 生成失败，使用离线分镜: ${message.slice(0, 240)}`,
+      );
+      const offline = this.fallback(
+        section.text,
+        { ...request, brief: section.text, sceneCount: undefined },
+        input,
+      );
+      return {
+        plan: offline.plan,
+        title: offline.script.title,
+        logline: offline.script.logline,
+        synopsis: offline.script.synopsis,
+      };
+    }
+  }
+
+  private async completeSection(
+    section: ScriptSection,
+    sectionCount: number,
+    previous: ScriptSectionCheckpoint[],
+    input: AdaptArticleArgs,
+    request: ProposePlanInput,
+  ): Promise<Omit<ScriptSectionCheckpoint, "index">> {
+    const isFirst = previous.length === 0;
+    const priorCharacters = previous.flatMap((checkpoint) => checkpoint.plan.characters ?? []);
+    const continuityBible = previous
+      .map((checkpoint) => checkpoint.plan.continuityBible)
+      .find(Boolean);
+    const previousScenes = previous
+      .flatMap((checkpoint) => checkpoint.plan.scenes)
+      .slice(-3)
+      .map((scene) => ({
+        index: scene.index,
+        narration: scene.narration,
+        visualPrompt: scene.visualPrompt,
+        motion: scene.motion,
+      }));
+    const sectionRequest: ProposePlanInput = {
+      ...request,
+      brief: section.text,
+      sceneCount: undefined,
+    };
+
+    const structured = await completeStructuredJson(this.client, {
+      maxTokens: SCRIPT_SECTION_MAX_TOKENS,
+      reasoningEffort: "low",
+      messages: [
+        {
+          role: "system",
+          content: this.sectionSystemPrompt(section, sectionCount, isFirst, input.skills),
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            title: input.title,
+            // Soft whole-film reference only; the model decides per section.
+            targetDurationSec: input.targetDurationSec,
+            sceneCountHint: input.sceneCount,
+            aspectRatio: input.aspectRatio,
+            styleHint: input.styleHint,
+            language: input.language,
+            sectionIndex: section.index + 1,
+            sectionCount,
+            article: section.text,
+            ...(isFirst
+              ? {}
+              : {
+                  continuityBible,
+                  characters: priorCharacters,
+                  previousScenes,
+                  instruction:
+                    "只改编本段：输出本段对应的 scenes 与新增 characters；已有角色必须沿用相同 id 和逐字一致的外观；不要重复前面已经拍过的场景。",
+                }),
+          }),
+        },
+      ],
+      label: sectionCount > 1
+        ? `剧本分镜（第 ${section.index + 1}/${sectionCount} 段）`
+        : "剧本分镜",
+      extract: (content) => extractPlanJson(content),
+      validate: (raw) => {
+        const record = raw && typeof raw === "object"
+          ? raw as Record<string, unknown>
+          : {};
+        if (!isFirst && priorCharacters.length) {
+          // A later section may reference a character defined earlier. Add the
+          // prior bible before validation so those ids are not filtered out.
+          const existing = Array.isArray(record.characters) ? record.characters : [];
+          record.characters = [...priorCharacters, ...existing];
+        }
+        return validatePlan(record, sectionRequest);
+      },
+      onRepair: (error, attempt) =>
+        this.logger.warn(
+          `剧本分镜 JSON 不合法（第 ${attempt} 次修复）: ${error.slice(0, 200)}`,
+        ),
+    });
+    const payload = structured.raw as Record<string, unknown>;
+    return {
+      plan: structured.value,
+      title:
+        String(payload.title ?? structured.value.options.title).trim().slice(0, 120) ||
+        structured.value.options.title,
+      logline: String(payload.logline ?? "").trim().slice(0, 240),
+      synopsis: String(payload.synopsis ?? "").trim().slice(0, 1_200),
+    };
+  }
+
+  private sectionSystemPrompt(
+    section: ScriptSection,
+    sectionCount: number,
+    isFirst: boolean,
+    skills?: AdaptArticleArgs["skills"],
+  ): string {
+    const format = isFirst
+      ? `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。fps 默认 24（只能 24/30/60）；resolution 只能 720/1080/2160；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`
+      : `只输出严格 JSON，不要 Markdown：{scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],characters:[{id,name,appearance,anchorPrompt,seed}]}。characters 只列本段新增人物，已有角色不要重复定义；本段 scene.index 从 0 开始，系统会统一重排。`;
+    return [
+      "你是短视频编剧兼导演。用户会给一篇文章（长文会按顺序分段给你），你要把它改写成可直接拍摄的口语化短片剧本与分镜计划。",
+      "改编原则：不照抄原文，不逐句复述；提炼核心事实，重构成『钩子 → 展开 → 收束』的短视频叙事。旁白要口语化、松弛自然、带轻微日常对话感，语气平实不夸张；短句为主（每句尽量不超过 18 字），长句拆短；情绪强度 0.5–0.6。",
+      "对应原则：每个镜头的 narration（台词）必须和 visualPrompt（画面动作）一一对应，观众听到的话能在画面里看到。",
+      "角色原则：识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态）与锚点肖像提示词；同一人物在所有镜头中的描述必须逐字一致。",
+      "分镜原则：每个镜头必须是可实拍的写实动态画面（地点、时间、天气、人物、动作、道具、光源方向、景别、焦段）；镜头之间有景别递进、动作匹配或视线匹配；全片复用同一 continuityBible。requiresVideo 必须为 true。",
+      "镜头数量原则：本段需要几个镜头就写几个镜头，完全由台词和关键分镜的需要决定；禁止套用固定镜头数，禁止为了压缩数量删掉关键信息，也禁止为了凑数重复画面。场景时长按台词长度与动作需要决定，不设固定上限。",
+      "若输入里给了 sceneCountHint 或 targetDurationSec，它们只是全片参考目标，不是上限；镜头数量和单镜时长仍由本段台词与分镜需要决定。",
+      "24fps 原则：默认 fps=24；按 24 帧连贯运动设计，通过关键帧/帧序列生成连贯画面，禁止静止图片感、禁止呆板 PPT 感。",
+      "禁止：幻灯片、PPT、卡片、信息图、图表、画面内文字、字幕、logo、水印、卡通、动漫、插画、3D 渲染、静止图展示。",
+      sectionCount > 1
+        ? `这是文章的第 ${section.index + 1}/${sectionCount} 段。只改编本段，不要提前拍后面段落的内容，也不要把前文重拍一遍。`
+        : "",
+      CINEMATIC_LAW,
+      resolveSkillPrompt(skills),
+      format,
+    ].filter(Boolean).join("\n");
+  }
+
+  /** A section failed because the model output was cut off, not because the gateway was down. */
+  private isOutputLimitError(message: string): boolean {
+    return /JSON|scenes|token|max_tokens|length|truncat|截断|超长|Unterminated/i.test(message);
   }
 
   private fallback(
@@ -235,13 +495,8 @@ export class ScriptService {
     request: ProposePlanInput,
     input: AdaptArticleArgs,
   ): VideogenScriptResult {
-    const sentences = article
-      .split(/[。！？!?\n]+/)
-      .map((line) => line.trim())
-      .filter(Boolean);
-    const brief = sentences.slice(0, Math.max(4, request.sceneCount ?? 4)).join("。") || article.slice(0, 600);
     const plan = this.director.withDeterministicPacks(
-      fallbackPlan({ ...request, brief, sceneCount: request.sceneCount }),
+      fallbackPlan({ ...request, brief: article }),
     );
     const script: VideogenScript = {
       title: String(input.title ?? "").trim() || firstSentence(article).replace(/[。！？!?\n]+$/g, "") || plan.options.title,

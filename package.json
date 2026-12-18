@@ -1,5 +1,5 @@
 {
-  "name": "openVideo",
+  "name": "runreel-video",
   "version": "0.1.2",
   "private": true,
   "description": "Professional video, audio, and photo editing in your browser",
@@ -19,6 +19,8 @@
     "spell": "cspell --no-progress --gitignore \"apps/**/*.{ts,tsx,js,mjs,cjs,md}\" \"packages/**/*.{ts,tsx,js,mjs,cjs,md}\" \"services/**/*.{ts,tsx,js,mjs,cjs,md,py}\" \"docs/**/*.md\" \"*.md\"",
     "check:mobile-offline": "node scripts/check-mobile-offline.mjs",
     "check:retired-cloud-gpu": "node scripts/check-retired-cloud-gpu.mjs",
+    "tts:smoke": "node scripts/tts-smoke.mjs",
+    "factory": "node scripts/factory.mjs",
     "typecheck": "pnpm -r typecheck",
     "clean": "pnpm -r clean",
     "claude:help": "cat scripts/claude-review.md",

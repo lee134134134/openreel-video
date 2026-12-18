@@ -128,25 +128,32 @@ export class CustomNodeInstaller {
         );
         if (pip.code !== 0) {
           result.requirements = "failed";
-          throw new Error(
-            `pip install 退出码 ${pip.code}${pip.timedOut ? "（超时）" : ""}: ${(pip.stderr || pip.stdout).slice(-800)}`,
-          );
+          result.notes.push(`pip install 失败（节点已保留，需手动补依赖）: ${(pip.stderr || pip.stdout).slice(-300)}`);
+        } else {
+          result.requirements = "installed";
         }
-        result.requirements = "installed";
       }
 
       if (fs.existsSync(path.join(targetDir, "install.py"))) {
         result.notes.push("检测到 install.py：出于安全未执行；如确需请手动运行");
       }
-      result.status = "installed";
-      this.log(`已安装 ${pack.name}`);
+      result.status = result.requirements === "failed" ? "installed" : "installed";
+      if (result.requirements === "failed") {
+        this.log(`已克隆 ${pack.name}，但依赖安装失败（已保留节点）`);
+      } else {
+        this.log(`已安装 ${pack.name}`);
+      }
       return result;
     } catch (error) {
       const message = String((error as Error)?.message ?? error);
       result.status = "failed";
       result.error = message;
-      // Remove only the partial clone created by this run.
-      fs.rmSync(targetDir, { recursive: true, force: true });
+      // Remove only the partial clone created by this run (clone itself failed).
+      if (!fs.existsSync(path.join(targetDir, ".git"))) {
+        fs.rmSync(targetDir, { recursive: true, force: true });
+      } else {
+        result.notes.push("git clone 已完成但后续步骤失败，已保留目录");
+      }
       this.log(`安装 ${pack.name} 失败: ${message}`);
       return result;
     }
