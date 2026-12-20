@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film } from "@/icons/lucide-compat";
+import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film, FileText } from "@/icons/lucide-compat";
 
 import {
   ToolcraftIconButton as IconButton,
@@ -18,22 +18,32 @@ import { ServerChatComposer } from "./ServerChatComposer";
 import { TextToSpeechPanel } from "../inspector/TextToSpeechPanel";
 import { useTtsJobs } from "../inspector/hooks/useTtsJobs";
 import { OralStudioPanel } from "./OralStudioPanel";
+import { PptStudioPanel } from "./PptStudioPanel";
 import { ReferenceLibraryPanel } from "./ReferenceLibraryPanel";
 import { createAgentSession } from "../../../services/server-ai/agents";
 import { toast } from "../../../stores/notification-store";
 
-type StudioTab = "chat" | "tts" | "oral" | "reference";
+type StudioTab = "video" | "tts" | "ppt" | "oral" | "remix";
 
 /** Which skill category the current studio tab consumes. */
 const SKILL_CATEGORY_BY_TAB: Record<StudioTab, SkillCategory> = {
-  chat: "video",
+  video: "video",
   tts: "tts",
+  ppt: "video",
   oral: "oral",
-  reference: "general",
+  remix: "general",
 };
 
+const STUDIO_TABS: ReadonlyArray<{ id: StudioTab; label: string; icon: JSX.Element }> = [
+  { id: "video", label: "视频生成", icon: <Sparkles size={12} aria-hidden /> },
+  { id: "tts", label: "口播配音", icon: <AudioLines size={12} aria-hidden /> },
+  { id: "ppt", label: "PPT + 口播", icon: <FileText size={12} aria-hidden /> },
+  { id: "oral", label: "数字人口播", icon: <Radio size={12} aria-hidden /> },
+  { id: "remix", label: "爆款复刻", icon: <Film size={12} aria-hidden /> },
+];
+
 export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Element {
-  const [tab, setTab] = useState<StudioTab>("chat");
+  const [tab, setTab] = useState<StudioTab>("video");
   const health = useServerChatStore((state) => state.health);
   const checking = useServerChatStore((state) => state.checkingHealth);
   const checkHealth = useServerChatStore((state) => state.checkHealth);
@@ -140,19 +150,14 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
         </div>
       </header>
       <div className="shrink-0 border-b border-border/70 px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1 rounded-[10px] bg-bg-2/60 p-0.5">
-          {([
-            { id: "chat", label: "视频创作", icon: <Sparkles size={12} aria-hidden /> },
-            { id: "tts", label: "文字转语音", icon: <AudioLines size={12} aria-hidden /> },
-            { id: "oral", label: "口播", icon: <Radio size={12} aria-hidden /> },
-            { id: "reference", label: "参考拆解", icon: <Film size={12} aria-hidden /> },
-          ] as const).map((item) => (
+        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-[10px] bg-bg-2/60 p-0.5">
+          {STUDIO_TABS.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => setTab(item.id)}
               aria-pressed={tab === item.id}
-              className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[8px] px-2 py-1.5 text-[11px] font-medium tracking-[-0.01em] transition-all duration-150 ${
+              className={`inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1.5 text-[10.5px] font-medium tracking-[-0.01em] transition-all duration-150 ${
                 tab === item.id
                   ? "bg-bg-elev text-fg shadow-[0_1px_2px_rgba(0,0,0,0.10),inset_0_0_0_1px_rgba(0,0,0,0.04)]"
                   : "text-fg-3 hover:text-fg-2"
@@ -179,10 +184,11 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
         </button>
       )}
       <ServerUnreachableBanner />
-      {tab === "chat" && (<><ServerChatThread /><ServerChatComposer /></>)}
+      {tab === "video" && (<><ServerChatThread /><ServerChatComposer /></>)}
       {tab === "tts" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
+      {tab === "ppt" && <div className="min-h-0 flex-1 overflow-hidden"><PptStudioPanel /></div>}
       {tab === "oral" && <div className="min-h-0 flex-1 overflow-hidden"><OralStudioPanel /></div>}
-      {tab === "reference" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel /></div>}
+      {tab === "remix" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel /></div>}
     </div>
   );
 }

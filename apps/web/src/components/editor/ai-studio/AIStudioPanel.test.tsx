@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { AIStudioPanel } from "./AIStudioPanel";
+
+vi.mock("./chat/ChatModeSwitch", () => ({ ChatModeSwitch: () => <div data-testid="chat-mode-switch" /> }));
+vi.mock("./ServerUnreachableBanner", () => ({ ServerUnreachableBanner: () => null }));
+vi.mock("./ServerChatThread", () => ({ ServerChatThread: () => <div data-testid="video-thread" /> }));
+vi.mock("./ServerChatComposer", () => ({ ServerChatComposer: () => <div data-testid="video-composer" /> }));
+vi.mock("../inspector/TextToSpeechPanel", () => ({ TextToSpeechPanel: () => <div data-testid="tts-panel" /> }));
+vi.mock("./PptStudioPanel", () => ({ PptStudioPanel: () => <div data-testid="ppt-panel" /> }));
+vi.mock("./OralStudioPanel", () => ({ OralStudioPanel: () => <div data-testid="oral-panel" /> }));
+vi.mock("./ReferenceLibraryPanel", () => ({ ReferenceLibraryPanel: () => <div data-testid="remix-panel" /> }));
+
+vi.mock("../../../stores/notification-store", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock("../../../stores/server-chat-store", () => {
+  const state = {
+    health: { ok: true },
+    checkingHealth: false,
+    checkHealth: vi.fn(async () => ({ ok: false })),
+    startNewChat: vi.fn(),
+    sending: false,
+    syncProject: vi.fn(),
+  };
+  const hook = (selector: (snapshot: typeof state) => unknown) => selector(state);
+  return { useServerChatStore: Object.assign(hook, { setState: vi.fn() }) };
+});
+
+vi.mock("../../../stores/project-store", () => ({
+  useProjectStore: (selector: (state: { project: { id: string } }) => unknown) =>
+    selector({ project: { id: "project-1" } }),
+}));
+
+vi.mock("../../../stores/skills-store", () => ({
+  useSkillsStore: (selector: (state: Record<string, unknown>) => unknown) =>
+    selector({
+      customSkills: [],
+      enabled: { video: ["fde-video-script"], tts: ["fde-oral-script"], oral: [], general: ["fde-quality-gate"] },
+      toggleSkill: vi.fn(),
+    }),
+}));
+
+vi.mock("../../../stores/videogen-jobs-store", () => ({
+  useVideogenJobsStore: (selector: (state: Record<string, unknown>) => unknown) =>
+    selector({ loadJobs: vi.fn(), resetJobs: vi.fn() }),
+}));
+
+vi.mock("../inspector/hooks/useTtsJobs", () => ({
+  useTtsJobs: () => ({ activeJobs: [] }),
+}));
+
+vi.mock("../../../services/server-ai/agents", () => ({
+  createAgentSession: vi.fn(async () => ({ id: "session-1" })),
+}));
+
+describe("AIStudioPanel unified creation entry", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it("exposes exactly the five creation tabs and defaults to video generation", () => {
+    render(<AIStudioPanel />);
+    const labels = ["视频生成", "口播配音", "PPT + 口播", "数字人口播", "爆款复刻"];
+    for (const label of labels) {
+      expect(screen.getByRole("button", { name: label })).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: "参考拆解" })).toBeNull();
+    expect(screen.getByRole("button", { name: "视频生成" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByTestId("video-thread")).toBeTruthy();
+    expect(screen.getByTestId("video-composer")).toBeTruthy();
+  });
+
+  it("switches between tts, ppt, oral and remix panels", () => {
+    render(<AIStudioPanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "口播配音" }));
+    expect(screen.getByTestId("tts-panel")).toBeTruthy();
+    expect(screen.queryByTestId("video-thread")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "PPT + 口播" }));
+    expect(screen.getByTestId("ppt-panel")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "数字人口播" }));
+    expect(screen.getByTestId("oral-panel")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "爆款复刻" }));
+    expect(screen.getByTestId("remix-panel")).toBeTruthy();
+  });
+});

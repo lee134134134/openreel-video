@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type JSX, type KeyboardEvent } from "react
 import { FileText, ImagePlus, Paperclip, Send, Square, X } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button, ToolcraftTextAreaControl } from "@openreel/ui";
 import { useServerChatStore } from "../../../stores/server-chat-store";
+import { useSkillsStore } from "../../../stores/skills-store";
 import { adaptArticle, describeImage, uploadSourceFile, type UploadDTO } from "../../../services/server-ai/agents";
 import {
   ATTACHMENT_ACCEPT,
@@ -12,11 +13,21 @@ import {
 } from "./attachment-context";
 import { toast } from "../../../stores/notification-store";
 
+export type KeyImageUseMode = "auto" | "character" | "style" | "keyframe";
+
+const KEY_IMAGE_MODES: ReadonlyArray<{ id: KeyImageUseMode; label: string; hint: string }> = [
+  { id: "auto", label: "自动判断", hint: "图片够每个镜头一张就逐镜当关键帧，否则当参考图" },
+  { id: "character", label: "数字人 / 角色参考", hint: "锁定人物面部、发型与服装，全片保持同一个数字人主角" },
+  { id: "style", label: "画面风格 / 精致度参考", hint: "锁定光线、色彩、质感与构图精致度，不照抄人物" },
+  { id: "keyframe", label: "逐镜关键帧", hint: "图片按顺序逐镜作为该镜头首帧" },
+];
+
 export function ServerChatComposer(): JSX.Element {
   const [value, setValue] = useState("");
   const [articleMode, setArticleMode] = useState(false);
   const [adapting, setAdapting] = useState(false);
   const [keyImages, setKeyImages] = useState<UploadDTO[]>([]);
+  const [keyImageMode, setKeyImageMode] = useState<KeyImageUseMode>("auto");
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
   const [describing, setDescribing] = useState(false);
@@ -59,12 +70,17 @@ export function ServerChatComposer(): JSX.Element {
         ];
         const result = await adaptArticle({
           article,
+          title: undefined,
+          targetDurationSec: undefined,
+          skills: useSkillsStore.getState().activeSkillInputs("video"),
           keyImages: keyImageUrls.length ? keyImageUrls : undefined,
+          keyImageMode: keyImageUrls.length ? keyImageMode : undefined,
         });
         addPlan(result.plan);
         setValue("");
         setKeyImages([]);
         setAttachments([]);
+        setKeyImageMode("auto");
         setArticleMode(false);
         toast.success("文章已改编成分镜", `${result.script.title} · ${result.plan.scenes.length} 个镜头`);
       } catch (error) {
@@ -235,6 +251,30 @@ export function ServerChatComposer(): JSX.Element {
               }}
             />
           </div>
+          <div className="mt-1.5 space-y-1" aria-label="图片用途">
+            <div className="text-[10px] text-fg-muted">上传图片的用途（数字人角色 / 画面风格 / 关键帧）</div>
+            <div className="flex flex-wrap items-center gap-1">
+              {KEY_IMAGE_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  title={mode.hint}
+                  aria-pressed={keyImageMode === mode.id}
+                  onClick={() => setKeyImageMode(mode.id)}
+                  className={`rounded border px-1.5 py-0.5 text-[10px] transition-colors ${
+                    keyImageMode === mode.id
+                      ? "border-accent/60 bg-accent px-1.5 text-white"
+                      : "border-accent/30 text-accent hover:bg-accent/10"
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <div className="text-[10px] leading-snug text-fg-muted">
+              {KEY_IMAGE_MODES.find((mode) => mode.id === keyImageMode)?.hint}
+            </div>
+          </div>
         </div>
       )}
       <ToolcraftTextAreaControl
@@ -273,7 +313,7 @@ export function ServerChatComposer(): JSX.Element {
           className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border px-1.5 py-0.5 text-[10px] text-fg-muted transition-colors hover:border-accent/40 hover:text-fg disabled:opacity-50"
         >
           <Paperclip size={11} aria-hidden />
-          {uploading ? "上传中…" : "附件"}
+          {uploading ? "上传中…" : articleMode ? "上传 MD / 附件" : "附件"}
         </button>
         <input
           ref={attachInputRef}

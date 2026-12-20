@@ -8,6 +8,7 @@ const execFileAsync = promisify(execFile);
 import type { Response } from "express";
 import type { AdaptArticleArgs, VideogenPlan } from "@openreel/plugin-sdk";
 import { probeVideoDurationUse } from "../render/ffmpeg.utils";
+import { markLegacy } from "../common/legacy-api";
 import { builtinTtsContext, resolveTts } from "../tts/adapter-context";
 import { ensureTerminalPunctuationForSpeech, toSpokenNarration } from "../tts/spoken-text";
 import { applyPronunciationMap } from "../tts/tts-pronunciation";
@@ -24,6 +25,7 @@ import { ComfyUiInstallerService } from "./comfyui/installer";
 import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
+import { PptService } from "./ppt.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { ParallaxMotionService } from "./parallax-motion.service";
 import { RegistryModule, VideogenRegistry, TtsRegistry } from "../registry/registry.module";
@@ -43,6 +45,7 @@ export class VideogenController {
     private readonly storage: StorageService,
     private readonly scripts: ScriptService,
     private readonly live: LiveService,
+    private readonly ppt: PptService,
     private readonly keyframeAnimation: KeyframeAnimationService,
     private readonly comfyEnvironment: ComfyUiEnvironmentService,
     private readonly comfyInstaller: ComfyUiInstallerService,
@@ -93,15 +96,49 @@ export class VideogenController {
     return await this.videogen.get(job.id);
   }
 
-  /** 口播视频（M6 语义别名）：等价于 /videogen/live，脚本+参考脸+人设+配音 -> 数字人口播任务。 */
+  /** PPT + 口播：Markdown → 一屏一观点的幻灯片分镜（要点 + 口播稿）→ 可排队成片。 */
+  @Post("ppt")
+  async createPpt(
+    @Body()
+    body: {
+      markdown: string;
+      title?: string;
+      slideCount?: number;
+      aspectRatio?: "16:9" | "9:16" | "1:1" | "4:5";
+      voiceId?: string;
+      language?: string;
+      skills?: AdaptArticleArgs["skills"];
+      createJob?: boolean;
+      adapterId?: string;
+      projectId?: string;
+    },
+  ): Promise<unknown> {
+    const result = await this.ppt.generate(body);
+    if (!body.createJob) return result;
+    const job = await this.videogen.create(result.plan, body.adapterId, body.projectId);
+    await this.videogen.start(job.id);
+    return { ...result, job: await this.videogen.get(job.id) };
+  }
+  /** @deprecated 兼容路由，请改用 `POST /api/videogen/live`。 */
   @Post("voiceover")
-  async createVoiceover(@Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; skills?: ProposePlanInput["skills"]; }): Promise<unknown> {
+  async createVoiceover(
+    @Body() body: { text: string; faceImage?: string; person?: string; outfit?: string; scene?: string; voiceId?: string; aspectRatio?: "16:9"|"9:16"|"1:1"; targetDurationSec?: number; projectId?: string; skills?: ProposePlanInput["skills"]; },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<unknown> {
+    markLegacy(res, "/api/videogen/live");
     return this.createLive(body);
   }
 
-  /** 一句话/MD -> 口语化脚本+分镜+关键帧/视频+配音配乐合成（全流程 opencode-go free 驱动） */
+  /**
+   * @deprecated 兼容路由，请改用 `POST /api/videogen/scripts` → `POST /api/videogen/jobs`。
+   * 一句话/MD -> 口语化脚本+分镜+关键帧/视频+配音配乐合成（全流程 opencode-go free 驱动）
+   */
   @Post("pipeline")
-  async pipeline(@Body() body: { text: string; title?: string; aspectRatio?: "16:9"|"9:16"|"1:1"|"4:5"; sceneCount?: number; targetDurationSec?: number; bgmMood?: "calm"|"uplifting"|"cinematic"|"none"; voiceId?: string; projectId?: string; skills?: AdaptArticleArgs["skills"]; }): Promise<unknown> {
+  async pipeline(
+    @Body() body: { text: string; title?: string; aspectRatio?: "16:9"|"9:16"|"1:1"|"4:5"; sceneCount?: number; targetDurationSec?: number; bgmMood?: "calm"|"uplifting"|"cinematic"|"none"; voiceId?: string; projectId?: string; skills?: AdaptArticleArgs["skills"]; },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<unknown> {
+    markLegacy(res, "/api/videogen/scripts + /api/videogen/jobs");
     const result = await this.scripts.adaptArticle({
       article: body.text,
       title: body.title,
@@ -234,8 +271,13 @@ export class VideogenController {
     return { ok: true, job: await this.videogen.get(id) };
   }
 
+  /** @deprecated 兼容路由，请改用 `POST /api/videogen/jobs/:id/run`。 */
   @Post("jobs/run/:id")
-  runLegacy(@Param("id") id: string): Promise<unknown> {
+  runLegacy(
+    @Param("id") id: string,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<unknown> {
+    markLegacy(res, `/api/videogen/jobs/${id}/run`);
     return this.run(id);
   }
 
@@ -389,17 +431,21 @@ export class VideogenController {
   }
 
   /**
+   * @deprecated 兼容路由，请改用 `POST /api/tts/synthesize` + `POST /api/videogen/lipsync`。
    * M6 口播一键编排（服务端单次调用）：
    * text/markdown -> TTS 口播音频 ->（可选）参考人像 lipsync 口型视频。
-   * 适合短文案/实时口播；长文建议先 /api/tts/jobs 再 /api/videogen/voiceover/compose。
    */
   @Post("voiceover/run")
-  async runVoiceover(@Body() body: {
-    text?: string; markdown?: string; faceImage?: string; image?: string;
-    voiceId?: string; speed?: number; emotion?: string; styleDegree?: number;
-    promptWav?: string; fps?: number; prompt?: string; outputName?: string;
-    adapterId?: string;
-  }): Promise<unknown> {
+  async runVoiceover(
+    @Body() body: {
+      text?: string; markdown?: string; faceImage?: string; image?: string;
+      voiceId?: string; speed?: number; emotion?: string; styleDegree?: number;
+      promptWav?: string; fps?: number; prompt?: string; outputName?: string;
+      adapterId?: string;
+    },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<unknown> {
+    markLegacy(res, "/api/tts/synthesize + /api/videogen/lipsync");
     const raw = String(body?.markdown ?? body?.text ?? "").trim();
     if (!raw) throw new NotFoundException("text/markdown 不能为空");
     const text = ensureTerminalPunctuationForSpeech(toSpokenNarration(applyPronunciationMap(raw.replace(/\s+/g, " "))).trim());
@@ -420,7 +466,7 @@ export class VideogenController {
     const face = String(body?.faceImage ?? body?.image ?? "").trim();
     let video: unknown = undefined;
     if (face) {
-      video = await this.composeVoiceover({
+      video = await this.composeVoiceoverCore({
         faceImage: face,
         audio: audioUrl,
         prompt: body?.prompt,
@@ -438,16 +484,30 @@ export class VideogenController {
   }
 
   /**
-   * M6 口播编排（音频+人像 -> 口型视频）：
-   * 传入已生成的口播音频（/api/tts/voiceover 产物）与参考人像，返回口型同步视频。
-   * 文本->音频请先走 /api/tts/voiceover 或 /api/tts/jobs；此接口专注 lipsync 合成。
+   * @deprecated 兼容路由，请改用 `POST /api/videogen/lipsync`。
+   * 传入已生成的口播音频（`/api/tts/synthesize` 产物）与参考人像，返回口型同步视频。
    */
   @Post("voiceover/compose")
-  async composeVoiceover(@Body() body: { faceImage?: string; image?: string; audio: string; prompt?: string; fps?: number; outputName?: string }): Promise<unknown> {
+  async composeVoiceover(
+    @Body() body: { faceImage?: string; image?: string; audio: string; prompt?: string; fps?: number; outputName?: string },
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<unknown> {
+    markLegacy(res, "/api/videogen/lipsync");
+    return this.composeVoiceoverCore(body);
+  }
+
+  private async composeVoiceoverCore(body: {
+    faceImage?: string;
+    image?: string;
+    audio: string;
+    prompt?: string;
+    fps?: number;
+    outputName?: string;
+  }): Promise<unknown> {
     const image = this.resolveMediaPath(String(body?.faceImage ?? body?.image ?? ""));
     const audio = this.resolveMediaPath(String(body?.audio ?? ""));
     if (!image) throw new NotFoundException("faceImage/image 不能为空");
-    if (!audio) throw new NotFoundException("audio 不能为空（可先调用 /api/tts/voiceover 生成口播音频）");
+    if (!audio) throw new NotFoundException("audio 不能为空（可先调用 /api/tts/synthesize 生成口播音频）");
     const outDir = path.join(this.storage.uploadDir(), "voiceover");
     this.storage.ensureDir(outDir);
     const name = String(body?.outputName ?? `voiceover-${Date.now()}`).replace(/[^a-zA-Z0-9._-]+/g, "-").replace(/^-+|-+$/g, "") || `voiceover-${Date.now()}`;
@@ -613,6 +673,7 @@ function fmtSrt(sec: number): string {
     PromptDirectorService,
     ScriptService,
     LiveService,
+    PptService,
     ParallaxMotionService,
     KeyframeAnimationService,
   ],
@@ -639,14 +700,14 @@ export class VideogenModule implements OnModuleInit {
     this.tools.register({
       name: "propose_videogen_plan",
       description: "根据brief生成分镜视频计划",
-      parameters: { type: "object", properties: { brief: { type: "string" }, sceneCount: { type: "number" }, aspectRatio: { type: "string" }, styleHint: { type: "string" }, language: { type: "string" }, skills: { type: "array", items: { type: "string" }, description: "要加载的创作技能，默认自动加载资深导演技能" }, keyImages: { type: "array", items: { type: "string" }, description: "用户关键图片（/api/files/... 或绝对路径）" }, keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference"] } }, required: ["brief", "sceneCount"] },
+      parameters: { type: "object", properties: { brief: { type: "string" }, sceneCount: { type: "number" }, aspectRatio: { type: "string" }, styleHint: { type: "string" }, language: { type: "string" }, skills: { type: "array", items: { type: "string" }, description: "要加载的创作技能，默认自动加载资深导演技能" }, keyImages: { type: "array", items: { type: "string" }, description: "用户关键图片（/api/files/... 或绝对路径）" }, keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference", "character", "style"] } }, required: ["brief", "sceneCount"] },
       execute: async (args) => this.proposals.proposePlan({
         brief: String(args.brief ?? ""), sceneCount: Number(args.sceneCount ?? 4),
         aspectRatio: args.aspectRatio as ProposePlanInput["aspectRatio"], styleHint: args.styleHint ? String(args.styleHint) : undefined,
         language: args.language ? String(args.language) : undefined,
         skills: Array.isArray(args.skills) ? (args.skills as ProposePlanInput["skills"]) : undefined,
         keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
-        keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
+        keyImageMode: ["keyframe", "reference", "character", "style"].includes(String(args.keyImageMode)) ? (args.keyImageMode as "keyframe" | "reference" | "character" | "style") : undefined,
       }),
     });
     // Restore jobs interrupted by a server restart before registering tools so
@@ -667,7 +728,7 @@ export class VideogenModule implements OnModuleInit {
           styleHint: { type: "string" },
           language: { type: "string" },
           keyImages: { type: "array", items: { type: "string" }, description: "用户提供的关键图片（/api/files/... URL 或绝对路径），按顺序对应镜头" },
-          keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference"], description: "关键图片用法：auto 自动判断，keyframe 逐镜作为关键帧，reference 作为画面参考" },
+          keyImageMode: { type: "string", enum: ["auto", "keyframe", "reference", "character", "style"], description: "关键图片用法：auto 自动判断，keyframe 逐镜关键帧，reference 通用画面参考，character 数字人/主角形象参考，style 画面风格与精致度参考" },
         },
         required: ["article"],
       },
@@ -684,7 +745,7 @@ export class VideogenModule implements OnModuleInit {
           language: args.language ? String(args.language) : undefined,
           skills: Array.isArray(args.skills) ? (args.skills as AdaptArticleArgs["skills"]) : undefined,
           keyImages: Array.isArray(args.keyImages) ? args.keyImages.map(String) : undefined,
-          keyImageMode: args.keyImageMode === "keyframe" || args.keyImageMode === "reference" ? args.keyImageMode : undefined,
+          keyImageMode: ["keyframe", "reference", "character", "style"].includes(String(args.keyImageMode)) ? (args.keyImageMode as "keyframe" | "reference" | "character" | "style") : undefined,
         });
         return { script: result.script, plan: result.plan };
       },

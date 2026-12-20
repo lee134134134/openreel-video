@@ -31,7 +31,6 @@ import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
 import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
-import { apiRequest } from "../../../services/server-ai/api";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 import type { ElevenLabsVoice } from "./tts-types";
 
@@ -52,11 +51,12 @@ const ORAL_TARGET_PRESETS = [
 type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
 
 /**
- * Minimal TTS workspace: one document in, one oral script out, one voice track.
- *
- * Only two transformations are supported here:
+ * 口播配音（统一创作入口 · 纯音频）：
  *   1. MD 文档 -> 口播稿 (LLM rewrite, editable)
  *   2. 口播稿 -> 语音 (local indexTTS2, long-form background job)
+ *
+ * 数字人口播视频在「数字人口播」页签，PPT + 口播在「PPT + 口播」页签，
+ * 这里只负责产出口播稿和 MP3，避免同一能力多处入口。
  */
 export const TextToSpeechPanel: React.FC = () => {
   const { favoriteVoices } = useSettingsStore();
@@ -77,9 +77,6 @@ export const TextToSpeechPanel: React.FC = () => {
   const [oralizeElapsed, setOralizeElapsed] = useState(0);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
   const [oralizeTarget, setOralizeTarget] = useState<number>(MIN_ORAL_CHARS);
-  const [faceImage, setFaceImage] = useState("");
-  const [voiceoverVideoBusy, setVoiceoverVideoBusy] = useState(false);
-  const [voiceoverVideoResult, setVoiceoverVideoResult] = useState<string | null>(null);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -292,33 +289,6 @@ export const TextToSpeechPanel: React.FC = () => {
     !text.trim() ||
     !selectedVoice ||
     !hasLocalTts;
-
-  const runVoiceoverVideo = async (): Promise<void> => {
-    if (!text.trim()) {
-      setError("请先输入或生成口播稿");
-      return;
-    }
-    setVoiceoverVideoBusy(true);
-    setError(null);
-    setVoiceoverVideoResult(null);
-    try {
-      const result = await apiRequest<any>("/videogen/voiceover/run", {
-        method: "POST",
-        body: JSON.stringify({
-          markdown: text,
-          faceImage: faceImage.trim() || undefined,
-          voiceId: selectedVoice || undefined,
-        }),
-      });
-      const videoUrl = result?.video?.videoUrl || result?.audio?.url;
-      setVoiceoverVideoResult(videoUrl ? String(videoUrl) : "已提交生成");
-      // show result URL/message in result box
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "数字人口播生成失败");
-    } finally {
-      setVoiceoverVideoBusy(false);
-    }
-  };
 
   return (
     <div className="space-y-3 w-full min-w-0 max-w-full">
@@ -584,38 +554,6 @@ export const TextToSpeechPanel: React.FC = () => {
           onDelete={() => void deleteGeneratedAudio()}
         />
       )}
-
-      <Card variant="default" padding={2} className="space-y-2 border border-border/70">
-        <div className="flex items-center justify-between gap-2">
-          <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
-            数字人口播（M6）
-          </Text>
-          <Text type="supporting" color="secondary" className="text-[9px]">
-            文本→TTS→可选口型视频
-          </Text>
-        </div>
-        <input
-          value={faceImage}
-          onChange={(e) => setFaceImage(e.target.value)}
-          placeholder="参考人像路径/URL（可选，填写后生成口型视频）"
-          className="w-full rounded-md border border-border/70 bg-bg-2 px-2 py-1.5 text-[10px] text-fg outline-none placeholder:text-fg-3"
-        />
-        <Button
-          label={voiceoverVideoBusy ? "口播生成中…" : "一键生成口播（音频/视频）"}
-          icon={voiceoverVideoBusy ? <Loader2 size={13} className="animate-spin" aria-hidden /> : <Sparkles size={13} aria-hidden />}
-          variant="secondary"
-          size="md"
-          onClick={() => void runVoiceoverVideo()}
-          isDisabled={voiceoverVideoBusy || !text.trim()}
-          isLoading={voiceoverVideoBusy}
-          className="w-full"
-        />
-        {voiceoverVideoResult && (
-          <Text type="supporting" className="text-[9px] text-green-400 break-all">
-            产物：{voiceoverVideoResult}
-          </Text>
-        )}
-      </Card>
 
       <Text type="supporting" color="secondary" display="block" className="text-[9px] text-center">
         Powered by indexTTS2（本地服务）

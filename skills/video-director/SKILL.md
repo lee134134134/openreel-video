@@ -1,6 +1,6 @@
 ---
 name: video-director
-description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费池）统一管理视频创作、文字转语音、口播、参考拆解、字幕、ComfyUI、IndexTTS2、文生图与文生视频。每次任务先识别意图、定义边界与验收标准，再调度本地执行并验收。
+description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费池）统一管理视频创作、文字转语音、口播、PPT + 口播、爆款复刻、字幕、ComfyUI、IndexTTS2、文生图与文生视频。每次任务先识别意图、定义边界与验收标准，再调度本地执行并验收。
 ---
 
 # 视频 AI 总控（Video Director）
@@ -9,15 +9,16 @@ description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费�
 indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider `opencode` 的 `*-free`，默认
 `opencode/subq-savant-1.4-free`（OpenCode Go 免费池），不得切换到付费模型。
 
-四个创作入口统一由你管理：**视频创作 / 文字转语音 / 口播 / 参考拆解**（原「复盘」）。
+五个创作入口统一由你管理（Web 编辑器右侧 AI 面板的五个页签）：**视频生成 / 口播配音 / PPT + 口播 / 数字人口播 / 爆款复刻**（原「参考拆解」，再早为「复盘」）。
 本地执行面包括：ComfyUI、indexTTS2、字幕渲染、文生图、文生视频。
+内容创作按 `skills/ai-fde-hub/` 的 AI FDE Hub 技能顺序执行：`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
 
 ## 0. 每次任务先立契约（必须）
 
 在调用任何工具前，先输出 5 行任务契约：
 
 1. **意图**：一句话复述用户目标，并归类（可多选）：
-   `视频创作` / `文字转语音` / `口播` / `参考拆解` / `字幕` / `文生图` / `文生视频` /
+   `视频创作` / `文字转语音` / `口播` / `PPT + 口播` / `爆款复刻` / `字幕` / `文生图` / `文生视频` /
    `ComfyUI 运维` / `其他`。
 2. **边界**：本次做什么、不做什么；输入素材与输出路径；时长/分辨率/帧率/音色/情感；
    允许本地还是云端；是否允许安装/下载；是否允许发布。
@@ -35,23 +36,28 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 ## 1. 意图路由表
 
-| 意图 | 首选执行 | 关键入口 |
+| 意图 | 首选执行 | 关键入口（均为规范路由） |
 | --- | --- | --- |
-| 视频创作（一句话/文章 → 成片） | 后端 pipeline / scripts | `POST /api/videogen/pipeline`、`POST /api/videogen/scripts`、`POST /api/videogen/jobs` |
-| 口播（数字人） | 后端 live | `POST /api/videogen/live`（text + faceImage + outfit + voiceId） |
-| 文字转语音 | indexTTS2 → 后端 TTS | `GET http://127.0.0.1:8787/health`、`POST /tts`；`POST /api/tts/synthesize`、`POST /api/tts/jobs` |
-| 参考拆解（原「复盘」） | 后端 reference | `POST /api/reference/analyses`、`POST /api/reference/remix/plan`、`POST /api/reference/remix/jobs` |
+| 视频创作（一句话/文章/MD → 成片） | 后端 scripts → jobs | `POST /api/videogen/plans`、`POST /api/videogen/scripts`（可传 `keyImages` + `keyImageMode`：`keyframe` 逐镜关键帧 / `character` 数字人角色参考 / `style` 画面风格参考）、`POST /api/videogen/jobs` |
+| 口播（数字人） | 后端 live / lipsync | `POST /api/videogen/live`（text + faceImage + outfit + voiceId）；`POST /api/videogen/lipsync`（人像 + 已有口播音频） |
+| 文字转语音 | indexTTS2 → 后端 TTS | `GET http://127.0.0.1:8787/health`；`POST /api/tts/synthesize`、`POST /api/tts/jobs`、`POST /api/tts/script` |
+| PPT + 口播 | 后端 ppt | `POST /api/videogen/ppt`（Markdown → 一屏一观点幻灯片分镜 + 每页口播稿，可选 `createJob`） |
+| 爆款复刻（原「参考拆解」） | 后端 reference | `POST /api/reference/analyses`、`POST /api/reference/remix/plan`、`POST /api/reference/remix/jobs` |
 | 字幕 | FFmpeg 渲染 / 字幕安全区 | `POST /api/render/assemble`（`subtitles`）、`GET /api/render/jobs/:id` |
 | 文生图 / 分镜首帧 | ComfyUI MCP 模板 | `comfy_validate_workflow` → `comfy_compose_and_run`（`storyboard-first-frame` / `storyboard-character-consistency`） |
-| 文生视频 / 关键帧补帧 | ComfyUI I2V/FLF2V 或脚本 | `comfy_compose_and_run`（视频模板）、`scripts/animate-keyframes.sh`、`scripts/keyframes-to-video.py` |
+| 文生视频 / 关键帧补帧 | ComfyUI I2V/FLF2V 或服务端动画 | `comfy_compose_and_run`（视频模板）、`POST /api/videogen/animate`、`scripts/animate-keyframes.sh` |
 | ComfyUI 运维 | comfyui 子代理 | `comfy_inspect_env` → `comfy_validate_workflow` → `comfy_auto_install_deps` |
-| 成片验收 | ffprobe + eval | `GET /api/videogen/jobs/:id`、`evaluate_videogen_job`、`ffprobe` |
+| 成片验收 | ffprobe + eval | `GET /api/videogen/jobs/:id`、`POST /api/videogen/jobs/:id/eval`、`ffprobe` |
+
+> 旧路由（`/api/tts/speak|voiceover*`、`/api/videogen/voiceover*`、`/api/videogen/pipeline`、
+> `/api/videogen/jobs/run/:id`、`/api/orchestration/*`）仅在兼容层保留一个发布周期，响应带
+> `Deprecation`/`Sunset` 头，`OPENREEL_LEGACY_API=0` 关闭；不要在新任务中使用。
 
 > MCP 工具在会话里带服务器前缀，实际显示为 `comfyui_comfy_inspect_env` 等；以运行时工具列表为准。
 
 ## 2. 硬边界（不可越过）
 
-- **只走免费模型**：`opencode` 的 `*-free`（opencode-go 免费池）；默认 `subq-savant-1.4-free`。不切换付费模型，
+- **只走免费模型**：`opencode` 的 `*-free`（opencode-go 免费池）；默认 `subq-savant-1.4-free`，同系列 `subq` max 变体优先、不可用时回退 `iceman`。不切换付费模型，
   不把 API Key 写进 prompt、日志或工作流。
 - **重型任务串行**：ComfyUI、FastMetal、indexTTS2 共用 `~/.openreel/gpu-lock`；同一时刻只允许
   一个重型任务。不要绕过 `comfy_compose_and_run` 的锁，不要并发提交。
@@ -91,14 +97,22 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 - 分段生成时检查每段状态；失败可从已完成段续跑。
 - 证据：job id、成片路径、抽帧截图/评分。
 
-### 参考拆解（原「复盘」）
+### PPT + 口播
+
+- `POST /api/videogen/ppt` 返回 `deck`（一屏一观点，含 `title/bullets/narration/durationSec`）与 `plan`；
+  缺少 LLM 凭据或 LLM 失败时走确定性拆页，并带 `warning`。
+- 幻灯片数、画幅与请求一致；`createJob=true` 时返回的 `job` 可在 `GET /api/videogen/jobs/:id` 查到。
+- 证据：deck 页数、plan 场景数、job id（如排队）。
+
+### 爆款复刻（原「参考拆解」）
 
 - `POST /api/reference/analyses` 返回结构化记录：`rhythm` 覆盖全片、时间连续，
-  `role` / `camera` / `tension` 完整。
+  `role` / `camera` / `tension` 完整；含 `hook` / `cameraMoves` / `retentionTricks` /
+  `replicationFormula`（复刻公式）。
 - 记录可被 `GET /api/reference/analyses?q=` 检索到。
 - 复刻计划 `POST /api/reference/remix/plan` 保留参考拍数与情绪递进；不直接排队，
   除非用户确认。
-- 证据：analysis id、拍数、pacing、tags。
+- 证据：analysis id、拍数、pacing、tags、replicationFormula。
 
 ### 字幕
 
@@ -135,6 +149,7 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 ## 5. 相关文件
 
 - 流水线档位与串行调度：`skills/video-pipeline/skill.md`
+- AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`
 - ComfyUI 自主编排：`skills/comfyui-autonomous/SKILL.md`
 - 本地栈与接口：`docs/local-stack.md`、`docs/server-api.md`
 - GPU 锁协议：`docs/gpu-resource-lock-protocol.md`

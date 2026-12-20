@@ -4,7 +4,9 @@
 固定脚本/工作流负责执行；同一时刻只允许一个重型模型驻留。目标机是
 Apple Mac mini M4（24GB 统一内存），本机 Intel 档位仅用于开发兼容。
 
-配套技能：[`skills/ppt-design`](../ppt-design/skill.md)（分镜 Schema、校验器、ComfyUI 最小闭环）。
+配套技能：[`skills/ppt-design`](../ppt-design/skill.md)（分镜 Schema、校验器、ComfyUI 最小闭环）、
+[`skills/ai-fde-hub`](../ai-fde-hub/README.md)（文章 → 口播稿 → 剧本/分镜 → 分发 → 质量门），
+统一入口路由见 [`skills/video-director/SKILL.md`](../video-director/SKILL.md) 与 [`docs/server-api.md`](../../docs/server-api.md)。
 
 ## 编排契约（轻模型只做轻活）
 

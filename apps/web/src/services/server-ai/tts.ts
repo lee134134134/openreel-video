@@ -1,33 +1,6 @@
 import type { SkillInput } from "@openreel/plugin-sdk";
 import { apiRequest, resolveServerUrl } from "./api";
 
-export interface SpeakInput {
-  text?: string;
-  markdown?: string;
-  voiceId?: string;
-  emotion?: string;
-  speed?: number;
-  bgmMood?: "calm" | "uplifting" | "cinematic" | "none";
-  bgmVolume?: number;
-  format?: "wav" | "mp3";
-}
-
-export interface SpeakResult {
-  audioPath: string;
-  url: string;
-  durationSec: number;
-  voiceId: string;
-  text: string;
-  chars: number;
-}
-
-export async function speakText(input: SpeakInput): Promise<SpeakResult> {
-  return apiRequest<SpeakResult>("/tts/speak", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
 export interface OralizeInput {
   /** Source Markdown/plain-text document. */
   markdown: string;

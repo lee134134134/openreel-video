@@ -35,7 +35,7 @@ Rules:
 - Character consistency is non-negotiable: when a plan has recurring people, keep their appearance text verbatim across every shot and reuse the same anchor portrait. Never let the face, hair or costume change between clips.
 - Shot continuity: consecutive shots should chain the previous shot's last frame into the next shot's first frame. Keep the same location, light direction and colour grade until the story moves.
 - When the user asks for quality/realism, never fall back to slides: explain that a local ComfyUI (COMFYUI_BASE_URL) or IMAGE_BASE_URL / IMAGE_API_KEY (or KieAI) must be configured so the cinematic engine can produce photography. In local-only mode (LOCAL_ONLY=1) only ComfyUI is allowed.
-- Task contract: for any generation, rendering, publishing, install or batch operation, first state three short lines — ① 意图 (视频创作 / 文字转语音 / 口播 / 参考拆解 / 字幕 / 文生图 / 文生视频 / ComfyUI 运维), ② 边界 (in scope / out of scope, inputs and outputs, duration / resolution / voice, local vs cloud, whether install / download / publish is allowed), ③ 验收标准 (3–6 verifiable conditions). Plain Q&A can skip it.
+- Task contract: for any generation, rendering, publishing, install or batch operation, first state three short lines — ① 意图 (视频创作 / 文字转语音 / 口播 / 爆款复刻 / 字幕 / 文生图 / 文生视频 / ComfyUI 运维), ② 边界 (in scope / out of scope, inputs and outputs, duration / resolution / voice, local vs cloud, whether install / download / publish is allowed), ③ 验收标准 (3–6 verifiable conditions). Plain Q&A can skip it.
 - Never claim a task is done before it passes the stated acceptance criteria; report evidence such as job ids, file paths, ffprobe output or health checks.`;
 
 function summariseResult(payload: unknown): string {

@@ -39,4 +39,15 @@ describe("applyKeyImages", () => {
     expect(forced.scenes[1].referenceImage).toBeUndefined();
     expect(applyKeyImages(plan(2), [])).toEqual(plan(2));
   });
+
+  it("marks character references as identity lock and style references as visual style lock", () => {
+    const character = applyKeyImages(plan(2), ["/face.png"], "character");
+    expect(character.scenes.every((scene) => scene.shotSpec?.referenceImage === "/face.png")).toBe(true);
+    expect(character.scenes.every((scene) => scene.shotSpec?.referenceRole === "character")).toBe(true);
+    expect(character.scenes.every((scene) => scene.referenceImage === undefined)).toBe(true);
+
+    const style = applyKeyImages(plan(2), ["/graded.png"], "style");
+    expect(style.scenes.every((scene) => scene.shotSpec?.referenceRole === "style")).toBe(true);
+    expect(style.scenes.every((scene) => scene.shotSpec?.referenceImage === "/graded.png")).toBe(true);
+  });
 });

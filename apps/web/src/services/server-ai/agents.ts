@@ -4,6 +4,7 @@ import type {
   PublishConnectorDTO,
   PublishRecord,
   PublishStatus,
+  SkillInput,
   VideogenAspectRatio,
   VideogenJobDTO,
   VideogenPlan,
@@ -65,7 +66,10 @@ export interface AdaptArticleInput {
   language?: string;
   /** Ordered key images (upload URLs). One per scene = verbatim keyframes. */
   keyImages?: string[];
-  keyImageMode?: "auto" | "keyframe" | "reference";
+  /** 图片用途：auto 自动 / keyframe 逐镜关键帧 / reference 通用参考 / character 数字人角色参考 / style 画面风格参考 */
+  keyImageMode?: "auto" | "keyframe" | "reference" | "character" | "style";
+  /** Creative skills to follow while writing the screenplay/shot list. */
+  skills?: SkillInput[];
 }
 
 /** Article → screenplay + shot list + locked prompts (server LLM, local fallback). */

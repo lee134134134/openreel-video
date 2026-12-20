@@ -3,9 +3,11 @@
  * M6 薄封装 CLI（只调现有 API，不重复实现业务逻辑）。
  *
  * 子命令：
- *   voice   文本/Markdown -> 口播音频（/api/tts/voiceover 或 /api/tts/jobs）
- *   avatar  脚本+参考脸 -> 数字人口播任务（/api/videogen/voiceover）
+ *   voice   文本/Markdown -> 口播音频（/api/tts/synthesize 或 /api/tts/jobs）
+ *   avatar  脚本+参考脸 -> 数字人口播任务（/api/videogen/live）
  *   lipsync 图片+音频 -> 口型同步视频（/api/videogen/lipsync）
+ *   compose 同 lipsync（兼容旧子命令名）
+ *   voiceover CLI 串联：/api/tts/synthesize ->（可选）→ /api/videogen/lipsync
  *
  * 示例：
  *   node scripts/factory.mjs voice --text "你好世界" --out out.json
@@ -90,13 +92,13 @@ async function main() {
         emotion: args.emotion ? String(args.emotion) : undefined,
         bgmMood: args.bgm && args.bgm !== "none" ? String(args.bgm) : undefined,
       };
-      const path = args.job ? "/api/tts/voiceover/jobs" : "/api/tts/voiceover";
+      const path = args.job ? "/api/tts/jobs" : "/api/tts/synthesize";
       result = await call("POST", path, body);
     }
   } else if (cmd === "avatar" || cmd === "voiceover-video") {
     const text = readTextArg();
     if (!text.trim()) throw new Error("avatar 需要 --text 或 --file");
-    result = await call("POST", "/api/videogen/voiceover", {
+    result = await call("POST", "/api/videogen/live", {
       text,
       faceImage: args.face ? String(args.face) : undefined,
       person: args.person ? String(args.person) : undefined,
@@ -121,8 +123,8 @@ async function main() {
     const face = String(args.face || args.image || "");
     const audio = String(args.audio || "");
     if (!face || !audio) throw new Error("compose 需要 --face 和 --audio（音频可先用 voice 子命令生成）");
-    result = await call("POST", "/api/videogen/voiceover/compose", {
-      faceImage: face,
+    result = await call("POST", "/api/videogen/lipsync", {
+      image: face,
       audio,
       prompt: args.prompt ? String(args.prompt) : undefined,
       fps: args.fps ? Number(args.fps) : undefined,
@@ -132,42 +134,28 @@ async function main() {
     const text = readTextArg();
     const face = String(args.face || args.image || "");
     if (!text.trim()) throw new Error("voiceover 需要 --text 或 --file");
-    if (args.server) {
-      // 服务端一键编排（单次请求）
-      result = await call("POST", "/api/videogen/voiceover/run", {
-        markdown: text,
-        faceImage: face || undefined,
-        voiceId: args["voice-id"] ? String(args["voice-id"]) : undefined,
-        speed: args.speed ? Number(args.speed) : undefined,
-        emotion: args.emotion ? String(args.emotion) : undefined,
-        fps: args.fps ? Number(args.fps) : undefined,
+    // CLI 侧串联规范 API：TTS 音频 ->（可选）人像口型同步
+    const ttsBody = {
+      markdown: text,
+      voiceId: args["voice-id"] ? String(args["voice-id"]) : undefined,
+      speed: args.speed ? Number(args.speed) : undefined,
+      emotion: args.emotion ? String(args.emotion) : undefined,
+      bgmMood: args.bgm && args.bgm !== "none" ? String(args.bgm) : undefined,
+    };
+    const tts = await call("POST", "/api/tts/synthesize", ttsBody);
+    if (!face) {
+      result = { kind: "voiceover-audio", tts };
+    } else {
+      const audioPath = dryRun ? "<TTS_OUTPUT: tts.audioPath|tts.url>" : (tts.audioPath || tts.url);
+      if (!audioPath) throw new Error("TTS 未返回 audioPath/url，无法继续 lipsync");
+      const composed = await call("POST", "/api/videogen/lipsync", {
+        image: face,
+        audio: audioPath,
         prompt: args.prompt ? String(args.prompt) : undefined,
+        fps: args.fps ? Number(args.fps) : undefined,
         outputName: args.name ? String(args.name) : undefined,
       });
-    } else {
-      // CLI 侧串联：TTS ->（可选）compose
-      const ttsBody = {
-        markdown: text,
-        voiceId: args["voice-id"] ? String(args["voice-id"]) : undefined,
-        speed: args.speed ? Number(args.speed) : undefined,
-        emotion: args.emotion ? String(args.emotion) : undefined,
-        bgmMood: args.bgm && args.bgm !== "none" ? String(args.bgm) : undefined,
-      };
-      const tts = await call("POST", "/api/tts/voiceover", ttsBody);
-      if (!face) {
-        result = { kind: "voiceover-audio", tts };
-      } else {
-        const audioPath = dryRun ? "<TTS_OUTPUT: tts.audioPath|tts.url>" : (tts.audioPath || tts.url);
-        if (!audioPath) throw new Error("TTS 未返回 audioPath/url，无法继续 lipsync");
-        const composed = await call("POST", "/api/videogen/voiceover/compose", {
-          faceImage: face,
-          audio: audioPath,
-          prompt: args.prompt ? String(args.prompt) : undefined,
-          fps: args.fps ? Number(args.fps) : undefined,
-          outputName: args.name ? String(args.name) : undefined,
-        });
-        result = { kind: "voiceover-full", tts, composed };
-      }
+      result = { kind: "voiceover-full", tts, composed };
     }
   } else {
     throw new Error(`未知子命令: ${cmd}`);

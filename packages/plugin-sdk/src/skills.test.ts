@@ -46,9 +46,14 @@ describe("skillsForCategory", () => {
     expect(video.some((skill) => skill.id === "custom-t")).toBe(false);
   });
 
-  it("has a default video skill and no implicit defaults elsewhere", () => {
+  it("has default video/oral-script skills and the FDE skill pack available", () => {
     expect(DEFAULT_SKILL_IDS_BY_CATEGORY.video).toContain("director");
-    expect(DEFAULT_SKILL_IDS_BY_CATEGORY.tts).toEqual([]);
+    expect(DEFAULT_SKILL_IDS_BY_CATEGORY.video).toContain("fde-video-script");
+    expect(DEFAULT_SKILL_IDS_BY_CATEGORY.tts).toContain("fde-oral-script");
+    expect(DEFAULT_SKILL_IDS_BY_CATEGORY.oral).toEqual([]);
     expect(BUILTIN_SKILLS.length).toBeGreaterThan(1);
+    expect(resolveSkillPrompt(["fde-video-script"])).toContain("AI FDE Hub");
+    expect(resolveSkillPrompt(["fde-oral-script"])).toContain("口播");
+    expect(resolveSkillPrompt(["fde-quality-gate"])).toContain("PASS");
   });
 });

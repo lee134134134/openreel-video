@@ -691,9 +691,9 @@ venhance upscale input.mp4 --scale 2 --model realesr-general --device mps --code
 - `opinion`：观点。
 - `summary`：总结。
 
-现有 `reference/remix` 能做"参考拆解 + 复刻计划"，但不等于"自动切片"。首版建议：
+现有 `reference/remix` 能做"爆款复刻（原参考拆解）拆解 + 复刻计划"，但不等于"自动切片"。首版建议：
 
-1. 用参考拆解的结果人工标记候选时间段。
+1. 用爆款复刻的拆解结果人工标记候选时间段。
 2. 每个候选片段重新生成独立短稿与分镜。
 3. 竖屏版重新构图：人物主体、关键图表和字幕必须处于 9:16 安全区。
 4. 无法安全裁切的镜头，为竖屏重新渲染图文布局或补生成竖屏镜头。
@@ -958,7 +958,7 @@ v1.0 建议的 `factory.py` 子命令，在现有项目里对应如下：
 | `graphics` | FFmpeg/ASS 或 Playwright 帧序列（待补封装） |
 | `assemble` | `POST /api/render/assemble` |
 | `upscale` | `storyboard-upscale-detail` 工作流 / venhance（可选） |
-| `cutdowns` | 待补（先用参考拆解 + 人工标记） |
+| `cutdowns` | 待补（先用爆款复刻拆解 + 人工标记） |
 | `package` | 待补（发布连接器已有，打包清单未实现） |
 
 建议保留一个薄的 `scripts/factory.mjs` 作为 CLI 糖衣，只调用上述 API，不重新实现业务逻辑；每个子命令支持 `--dry-run`、`--resume`、`--force`。

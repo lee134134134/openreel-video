@@ -15,22 +15,37 @@ import { storedOpencodeKey } from "./opencode-auth";
 export const OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1";
 export const OPENCODE_PERSONAL_URL = "https://opencode.ai/inference/openai/v1";
 
-/** Preferred free models, most capable first. Unknown free ids still work. */
+/** Preferred free models, most capable first. Unknown free ids still work.
+ *  Policy: subq (max variant first) → iceman as the automatic fallback. */
 const FREE_MODEL_PREFERENCE = [
   // Long-context reasoning + tool calling: best for MD scripts and the agent loop.
   "subq-savant-1.4-free",
+  // Fallback when subq is cooling or unavailable.
+  "iceman-contributor-free",
+  "iceman-free",
   "hy4-flash-free",
   "deepseek-v4.1-flash-free",
   "mimo-v2.6-flash-free",
   "longcat-2.5-free",
   "beam-free",
-  "iceman-contributor-free",
-  "iceman-free",
   "nemotron-3.5-lightning-free",
   "glm-5.3-flash-free",
   "qwen3.8-flash-free",
   "kimi-k3-free",
 ];
+
+/** Within one preferred family, the `max` variant wins over savant/regular. */
+function variantRank(id: string): number {
+  const lower = id.toLowerCase();
+  if (lower.includes("max")) return 0;
+  if (lower.includes("savant")) return 1;
+  return 2;
+}
+
+function staticRank(id: string): number {
+  const index = FREE_MODEL_PREFERENCE.indexOf(id);
+  return index === -1 ? FREE_MODEL_PREFERENCE.length : index;
+}
 
 /**
  * Model-name fragments the workspace should try first, in order. Defaults to
@@ -69,14 +84,16 @@ export function isFreeModel(id: string): boolean {
 }
 
 /** All free ids, de-duplicated and ordered: OPENCODE_PREFERRED_MODELS first
- * (subq, iceman by default), then the static capability preference. */
+ * (subq, iceman by default; max variants first inside a family), then the
+ * static capability preference. */
 export function orderFreeModels(ids: readonly string[]): string[] {
   const free = [...new Set(ids.filter((id) => isFreeModel(id) && !isExcludedModel(id)))];
   const ranked: string[] = [];
   for (const pattern of preferredModelPatterns()) {
-    for (const model of free) {
-      if (!ranked.includes(model) && model.toLowerCase().includes(pattern)) ranked.push(model);
-    }
+    const matches = free
+      .filter((model) => model.toLowerCase().includes(pattern) && !ranked.includes(model))
+      .sort((a, b) => variantRank(a) - variantRank(b) || staticRank(a) - staticRank(b));
+    ranked.push(...matches);
   }
   const preferred = FREE_MODEL_PREFERENCE.filter((model) => free.includes(model) && !ranked.includes(model));
   const rest = free.filter((model) => !ranked.includes(model) && !FREE_MODEL_PREFERENCE.includes(model));

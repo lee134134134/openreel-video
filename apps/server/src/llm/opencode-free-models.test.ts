@@ -179,4 +179,19 @@ describe("opencode free model discovery", () => {
       "hy4-flash-free",
     ]);
   });
+
+  it("picks the subq max variant first and falls back to iceman when subq is unavailable", () => {
+    expect(orderFreeModels(["subq-savant-1.4-free", "subq-max-free", "iceman-free", "hy4-flash-free"])).toEqual([
+      "subq-max-free",
+      "subq-savant-1.4-free",
+      "iceman-free",
+      "hy4-flash-free",
+    ]);
+    // No subq advertised: iceman takes over before every other free model.
+    expect(orderFreeModels(["hy4-flash-free", "iceman-free", "deepseek-v4.1-flash-free"])).toEqual([
+      "iceman-free",
+      "hy4-flash-free",
+      "deepseek-v4.1-flash-free",
+    ]);
+  });
 });

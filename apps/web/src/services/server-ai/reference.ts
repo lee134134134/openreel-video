@@ -26,6 +26,8 @@ export interface ReferenceAnalysis {
   rhythm: ReferenceRhythmBeat[];
   cameraMoves: ReferenceCameraMove[];
   retentionTricks: string[];
+  /** 可复刻公式：钩子 → 结构 → 节奏 → 声音 → CTA 的一句话模板。 */
+  replicationFormula?: string;
   tags: string[];
   sourceKind: "text" | "video";
   sourceRef?: string;

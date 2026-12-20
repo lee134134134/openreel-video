@@ -1,3 +1,9 @@
+> **状态说明（入口收敛后）**：规范路由为 `POST /api/tts/synthesize`、`POST /api/tts/jobs`、
+> `POST /api/videogen/live`、`POST /api/videogen/lipsync`、`POST /api/videogen/ppt`。
+> 本文提到的 `/api/tts/voiceover*`、`/api/videogen/voiceover*`、`/api/videogen/voiceover/run`、
+> `/api/videogen/voiceover/compose` 已迁入兼容层（`Deprecation`/`Sunset` 响应头，
+> `OPENREEL_LEGACY_API=0` 可关闭），新代码不要再使用。
+
 # M6 本地 AI 工厂：文字转语音 & 口播改造清单
 
 > 依据：`docs/M6_Mac本地AI文生视频工厂技术落地方案.md`（v1.2，对齐本仓库）

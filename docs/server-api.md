@@ -58,13 +58,13 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | GET | /api/videogen/adapters | Registered videogen adapters (builtin + plugins) |
 | GET | /api/videogen/device | 硬件自动路由判定：`{id,label,platform,arch,memoryGb,chip?,route,realVideo,videoEngines,reason}`（Intel → `legacy`；Apple Silicon ≥30GB / M6 32GB → `fastmetal`） |
 | POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM (+ prompt director) |
-| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} → {script, plan} |
+| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
+| POST | /api/videogen/ppt | {markdown, title?, slideCount?, aspectRatio?, voiceId?, language?, skills?, createJob?, adapterId?, projectId?} → {deck, plan, warning?}；`createJob=true` 时再返回 `job`。MD → 一屏一观点幻灯片分镜 + 每页口播稿 |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
 | GET | /api/videogen/jobs/:id | Job detail |
 | GET | /api/videogen/jobs/:id/assets | {characters:[{id,name,appearance,anchorUrl?}], stills:[{sceneIndex,url}], lastFrames:[{sceneIndex,url}]} |
 | POST | /api/videogen/jobs | {plan, adapterId?} → create + queue |
 | POST | /api/videogen/jobs/:id/run | Execute pipeline now |
-| POST | /api/videogen/jobs/run/:id | Legacy alias of the line above |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
 ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/installer.ts`）：
@@ -75,9 +75,6 @@ ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/insta
 | POST | /api/videogen/comfyui/install/plan | {nodeClasses? 或 workflowFile?} → dry-run 计划 + 一次性确认令牌 |
 | POST | /api/videogen/comfyui/install/execute | {planId, confirmationToken} → 安装缺失节点（白名单、日志、健康检查、失败回滚） |
 | POST | /api/videogen/lipsync | {image, audio, prompt?, fps?, outputName?} → 口型驱动并混回配音的 MP4（返回时长/漂移/freezeRatio/blackRatio/warnings） |
-| POST | /api/videogen/voiceover | 语义别名（= /api/videogen/live）：脚本+参考脸+人设 → 数字人口播任务 |
-| POST | /api/videogen/voiceover/run | {text/markdown, faceImage?, voiceId?, speed?, emotion?, fps?} → 服务端一键编排：TTS 音频（+可选 lipsync 口型视频） |
-| POST | /api/videogen/voiceover/compose | {faceImage/image, audio, prompt?, fps?, outputName?} → 已有口播音频+参考人像合成口型视频（返回时长/漂移/freezeRatio/blackRatio/warnings） |
 
 Pipeline state: draft → queued → running(prepare anchors → per-scene keyframe + video + TTS) →
 composing(FFmpeg) → done | failed. Final MP4 at `/api/files/jobs/<id>.mp4`.
@@ -91,19 +88,19 @@ FLF2V workflow the next shot opens on exactly that frame. Without ComfyUI the ad
 clear setup error instead of falling back to slides. `LOCAL_ONLY=1` disables every cloud
 image/video/BGM/TTS path.
 
-## Reference library (参考拆解 + 爆款复刻)
+## 爆款复刻（原「参考拆解」）
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/reference/analyses?q= | 检索参考库（标题/摘要/标签 LIKE） |
-| GET | /api/reference/analyses/:id | 单条参考拆解详情 |
-| POST | /api/reference/analyses | {title?, text?, videoPath?, tags?} → 拆解节奏/运镜并强制入库 |
-| DELETE | /api/reference/analyses/:id | 删除参考拆解 |
+| GET | /api/reference/analyses?q= | 检索爆款复刻库（标题/摘要/标签 LIKE） |
+| GET | /api/reference/analyses/:id | 单条爆款复刻拆解详情 |
+| POST | /api/reference/analyses | {title?, text?, videoPath?, tags?} → 拆解钩子/结构/节奏/运镜/声音/留存/CTA/复刻公式并强制入库 |
+| DELETE | /api/reference/analyses/:id | 删除爆款复刻拆解 |
 | POST | /api/reference/remix/plan | {analysisId, topic, title?, sceneCount?, aspectRatio?} → 复刻出的 VideogenPlan |
 | POST | /api/reference/remix/jobs | 同上，直接创建并排队 videogen 任务 → {plan, job} |
 
 `POST /analyses` 有视频路径时先用 ffprobe 取时长、ffmpeg 场景检测取切点，再由 LLM 产出
-`{summary, hook, pacing, rhythm:[{startSec,durationSec,role,beat,camera,tension}], cameraMoves, retentionTricks, tags}`；
+`{summary, hook, pacing, rhythm:[{startSec,durationSec,role,beat,camera,tension}], cameraMoves, retentionTricks, tags, replicationFormula}`；
 LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经过 `reference.types.ts` 的
 归一化与边界校验后才落库。`remix/plan` 保留参考节奏的拍数与情绪递进，替换台词与画面；
 无 LLM 时按参考拍生成确定性分镜。
@@ -114,10 +111,7 @@ LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经
 |---|---|---|
 | GET | /api/tts/adapters | Registered adapters `[{id,label}]` |
 | GET | /api/tts/voices | Voices grouped by adapter |
-| POST | /api/tts/synthesize | {text, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?} → {audioPath, url, durationSec, voiceId} |
-| POST | /api/tts/speak | {text? or markdown?, voiceId?, speed?, bgmMood?, bgmVolume?, format?} → {audioPath, url, durationSec, voiceId, text, chars} |
-| POST | /api/tts/voiceover | M6 语义别名（= /api/tts/speak）：Markdown/文本 → 口播音频（可选 BGM） |
-| POST | /api/tts/voiceover/jobs | M6 语义别名（= /api/tts/jobs）：长文口播后台任务 |
+| POST | /api/tts/synthesize | {text or markdown, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?, emotionPromptWav?, bgmMood?, bgmVolume?, format?, projectId?} → {audioPath, url, durationSec, voiceId, text, chars, uploadId} |
 | POST | /api/tts/script | {markdown, minChars?, style?, concurrency?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?} |
 | GET | /api/tts/script/draft?projectId= | saved 口播稿 draft {script, docName, docSource, updatedAt} or null |
 | PUT | /api/tts/script/draft | {projectId, script, docName?, docSource?} → upsert the draft in PostgreSQL so a refresh restores it |
@@ -210,3 +204,27 @@ on Apple Silicon with ≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/F
 ## Projects
 
 CRUD at /api/projects (list/get/post/put/delete). OpenReel project JSON from the web editor can be saved here for server-side pipelines.
+
+## Deprecated / compatibility routes
+
+These routes remain reachable for one release cycle so older clients and scripts do not break.
+Every response carries `Deprecation: true`, `Sunset: <date>` (override with `OPENREEL_LEGACY_SUNSET`)
+and `Link: <successor>; rel="successor-version"`. Set `OPENREEL_LEGACY_API=0` to turn the whole
+compatibility layer into 404s. New code must use the canonical route.
+
+| Deprecated | Successor |
+|---|---|
+| `POST /api/tts/speak` | `POST /api/tts/synthesize` |
+| `POST /api/tts/voiceover` | `POST /api/tts/synthesize` |
+| `POST /api/tts/voiceover/jobs` | `POST /api/tts/jobs` |
+| `POST /api/videogen/voiceover` | `POST /api/videogen/live` |
+| `POST /api/videogen/voiceover/run` | `POST /api/tts/synthesize` + `POST /api/videogen/lipsync` |
+| `POST /api/videogen/voiceover/compose` | `POST /api/videogen/lipsync` |
+| `POST /api/videogen/pipeline` | `POST /api/videogen/scripts` → `POST /api/videogen/jobs` |
+| `POST /api/videogen/jobs/run/:id` | `POST /api/videogen/jobs/:id/run` |
+| `POST /api/orchestration/plan` | `POST /api/videogen/plans` |
+| `POST /api/orchestration/storyboard` | `POST /api/videogen/scripts` |
+| `POST /api/orchestration/self-check` | `POST /api/videogen/jobs/:id/eval` |
+
+`/api/videogen/ppt` is the canonical entry for Markdown → slide deck + narration; it returns a
+`VideogenPlan` whose scenes map to slides and can create the job in the same request.

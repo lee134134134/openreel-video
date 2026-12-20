@@ -19,8 +19,8 @@ const ghostButton =
   "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
 
 /**
- * 参考拆解 + 爆款复刻：粘贴文案或填参考片路径 → 拆解节奏/运镜入库 →
- * 检索参考库 → 以新主题复刻出可渲染的分镜计划并直接排队。
+ * 爆款复刻（原「参考拆解」）：粘贴爆款文案或填参考片路径 → 拆解钩子/节奏/运镜/
+ * 声音/留存/复刻公式入库 → 检索爆款库 → 以新主题复刻出可渲染的分镜计划并直接排队。
  */
 export function ReferenceLibraryPanel(): JSX.Element {
   const [query, setQuery] = useState("");
@@ -44,7 +44,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
     try {
       setItems(await listReferenceAnalyses(q));
     } catch (error) {
-      toast.error("参考库加载失败", error instanceof Error ? error.message : "无法连接服务器");
+      toast.error("爆款复刻库加载失败", error instanceof Error ? error.message : "无法连接服务器");
     } finally {
       setLoading(false);
     }
@@ -73,9 +73,9 @@ export function ReferenceLibraryPanel(): JSX.Element {
       setText("");
       setVideoPath("");
       setTags("");
-      toast.success("参考拆解已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
+      toast.success("爆款复刻拆解已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
     } catch (error) {
-      toast.error("参考拆解失败", error instanceof Error ? error.message : "未知错误");
+      toast.error("爆款复刻拆解失败", error instanceof Error ? error.message : "未知错误");
     } finally {
       setAnalyzing(false);
     }
@@ -93,7 +93,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
 
   const handleRemixPlan = async (): Promise<void> => {
     if (!selected || !topic.trim()) {
-      toast.warning("缺少主题", "先选一条参考拆解记录并填写新主题。");
+      toast.warning("缺少主题", "先选一条爆款复刻记录并填写新主题。");
       return;
     }
     setRemixing(true);
@@ -142,14 +142,17 @@ export function ReferenceLibraryPanel(): JSX.Element {
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         <section className="mb-3 rounded-lg border border-border bg-bg-2/50 p-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-fg">
-            <Film size={12} aria-hidden /> 新建参考拆解
+            <Film size={12} aria-hidden /> 新建爆款复刻拆解
           </div>
+          <p className="mb-1.5 text-[10px] leading-relaxed text-fg-muted">
+            拆解维度：开头钩子 · 叙事结构 · 镜头节奏 · 运镜与画面 · 声音/字幕 · 留存设计 · CTA · 复刻公式。
+          </p>
           <input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="标题（可选）" className={`${inputClass} mb-1.5`} />
           <textarea
             value={text}
             onChange={(event) => setText(event.target.value)}
             rows={3}
-            placeholder="粘贴参考文案 / 字幕 / 转写文本…"
+            placeholder="粘贴爆款文案 / 字幕 / 转写文本…"
             className={`${inputClass} mb-1.5 resize-y leading-relaxed`}
           />
           <input value={videoPath} onChange={(event) => setVideoPath(event.target.value)} placeholder="参考视频路径（可选，/api/files/... 或绝对路径）" className={`${inputClass} mb-1.5`} />
@@ -162,7 +165,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
         </section>
 
         {items.length === 0 && !loading && (
-          <p className="px-1 py-6 text-center text-[11px] leading-relaxed text-fg-muted">参考库为空。贴一段爆款文案或填参考片路径，先拆一条节奏骨架。</p>
+          <p className="px-1 py-6 text-center text-[11px] leading-relaxed text-fg-muted">爆款复刻库为空。贴一段爆款文案或填参考片路径，先拆一条节奏骨架与复刻公式。</p>
         )}
 
         <ul className="space-y-1.5">
@@ -190,6 +193,11 @@ export function ReferenceLibraryPanel(): JSX.Element {
                 {open && (
                   <div className="border-t border-border/70 px-2.5 py-2">
                     {item.summary && <p className="mb-2 text-[10px] leading-relaxed text-fg-muted">{item.summary}</p>}
+                    {item.replicationFormula && (
+                      <p className="mb-2 rounded-md border border-accent/25 bg-accent-soft px-2 py-1 text-[10px] leading-relaxed text-accent">
+                        复刻公式：{item.replicationFormula}
+                      </p>
+                    )}
                     <ol className="mb-2 space-y-1">
                       {item.rhythm.map((beat) => (
                         <li key={beat.index} className="rounded-md bg-bg-2/60 px-2 py-1.5">
@@ -234,7 +242,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
                       onClick={() => void handleDelete(item.id)}
                       className="mt-2 inline-flex items-center gap-1 text-[10px] text-fg-muted transition-colors hover:text-status-error"
                     >
-                      <Trash2 size={10} aria-hidden /> 删除这条参考拆解
+                      <Trash2 size={10} aria-hidden /> 删除这条爆款复刻
                     </button>
                   </div>
                 )}

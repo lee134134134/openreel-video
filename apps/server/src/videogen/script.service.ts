@@ -83,6 +83,20 @@ function firstSentence(text: string): string {
  * again. PromptDirectorService then locks prompts and character anchors in
  * batches, so its own output budget does not become a shot cap either.
  */
+/** How uploaded key images should influence the screenplay (person vs style vs exact frame). */
+function keyImageDirective(mode?: AdaptArticleArgs["keyImageMode"]): string {
+  if (mode === "character") {
+    return "参考图用法（character）：用户上传的参考图是数字人/主角形象参考。所有镜头的主角必须保持与参考图一致的面部特征、发型、年龄感、服装与体态，并在 characters 中把该形象写成固定锚点；不要改成其他人。";
+  }
+  if (mode === "style") {
+    return "参考图用法（style）：用户上传的参考图是画面风格与精致度参考。所有镜头的光线、色彩、景深、质感、构图与美术精致度向参考图看齐，但不要照抄参考图中的人物身份，按文章内容重新选角与布景。";
+  }
+  if (mode === "keyframe") {
+    return "参考图用法（keyframe）：用户为各镜头提供了逐镜关键帧图。保持镜头顺序与画面主体和参考图一致，把后续动作写成自然衔接的连续动态镜头。";
+  }
+  return "";
+}
+
 @Injectable()
 export class ScriptService {
   private readonly logger = new Logger(ScriptService.name);
@@ -398,7 +412,7 @@ export class ScriptService {
       messages: [
         {
           role: "system",
-          content: this.sectionSystemPrompt(section, sectionCount, isFirst, input.skills),
+          content: this.sectionSystemPrompt(section, sectionCount, isFirst, input.skills, input.keyImageMode),
         },
         {
           role: "user",
@@ -462,6 +476,7 @@ export class ScriptService {
     sectionCount: number,
     isFirst: boolean,
     skills?: AdaptArticleArgs["skills"],
+    keyImageMode?: AdaptArticleArgs["keyImageMode"],
   ): string {
     const format = isFirst
       ? `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。fps 默认 24（只能 24/30/60）；resolution 只能 720/1080/2160；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`
@@ -479,6 +494,7 @@ export class ScriptService {
       sectionCount > 1
         ? `这是文章的第 ${section.index + 1}/${sectionCount} 段。只改编本段，不要提前拍后面段落的内容，也不要把前文重拍一遍。`
         : "",
+      keyImageDirective(keyImageMode),
       CINEMATIC_LAW,
       resolveSkillPrompt(skills),
       format,

@@ -106,14 +106,14 @@ describe("口播稿 draft persistence", () => {
   });
 
   it("keeps the newest audio when an older job finishes late", async () => {
-    // First save gets an older timestamp; simulate by writing directly.
+    // The stored mapping is newer than any arriving job; an older mapping
+    // arriving afterwards must not win.
     await controller.saveScriptAudio({ projectId: "p1", url: "/api/files/uploads/new.mp3" });
     await db.run(
       "UPDATE tts_script_drafts SET audio_updated_at = ? WHERE project_id = ?",
-      ["2000-01-01T00:00:00.000Z", "p1"],
+      ["2999-01-01T00:00:00.000Z", "p1"],
     );
 
-    // An older mapping arriving afterwards must not win.
     await controller.saveScriptAudio({ projectId: "p1", url: "/api/files/uploads/old.mp3" });
 
     const draft = (await controller.scriptDraft("p1")) as { audio: { url: string } | null };

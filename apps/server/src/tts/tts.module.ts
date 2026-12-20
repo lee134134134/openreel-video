@@ -19,6 +19,7 @@ import { CosyVoiceAdapter } from "./cosyvoice.adapter";
 import { TtsChunkCacheStore } from "./tts-chunk-cache";
 import { TtsSegmentLedgerStore, reconcileTtsLedger } from "./tts-segment-ledger";
 import { builtinTtsContext, resolveTts } from "./adapter-context";
+import { markLegacy } from "../common/legacy-api";
 
 import { ensureTerminalPunctuationForSpeech, toSpokenNarration, validateSpokenTextIntegrity } from "./spoken-text";
 import { applyPronunciationMap } from "./tts-pronunciation";
@@ -258,34 +259,16 @@ export class TtsController implements OnModuleInit {
     res.send(Buffer.from(await upstream.arrayBuffer()));
   }
 
+  /**
+   * Canonical synchronous synthesis route.
+   *
+   * Accepts `text` or `markdown`, voice/style hints, optional BGM mixing and
+   * output format. Returns the superset `{audioPath, url, durationSec, voiceId,
+   * text, chars, uploadId}` so callers of the retired `/tts/speak` keep working.
+   */
   @Post("synthesize")
-  async synthesize(@Body() body: SynthesizeBody): Promise<unknown> {
-    if (!body?.text?.trim()) throw new BadRequestException("text 不能为空");
-    try {
-      const adapter = resolveTts(this.registry, body.adapterId);
-      const dir = this.storage.uploadDir();
-      this.storage.ensureDir(dir);
-      const result = await adapter.synthesize(body.text, {
-        voiceId: body.voiceId || "default",
-        speed: body.speed,
-        // Leave undefined when the caller did not choose: the adapter then
-        // applies the per-voice emotion map before the global default.
-        emotion: body.emotion,
-        styleDegree: typeof body.styleDegree === "number" ? Math.max(0.3, Math.min(0.9, body.styleDegree)) : 0.55,
-        promptWav: body.promptWav,
-        emotionPromptWav: body.emotionPromptWav,
-      }, { dir, basename: crypto.randomUUID() }, builtinTtsContext);
-      const name = path.basename(result.audioPath);
-      return {
-        audioPath: `uploads/${name}`,
-        url: `/api/files/uploads/${encodeURIComponent(name)}`,
-        durationSec: result.durationSec,
-        voiceId: result.voiceId,
-      };
-    } catch (err) {
-      if (err instanceof BadRequestException) throw err;
-      throw new BadRequestException(String((err as Error)?.message ?? err));
-    }
+  async synthesize(@Body() body: SpeakBody): Promise<unknown> {
+    return this.synthesizeSpeech(body);
   }
 
   /**
@@ -442,9 +425,9 @@ export class TtsController implements OnModuleInit {
          audio_updated_at = excluded.audio_updated_at
        WHERE tts_script_drafts.audio_updated_at IS NULL
           OR excluded.audio_updated_at >= tts_script_drafts.audio_updated_at`,
-      [projectId, uploadId, url, voiceId, durationSec, chars, jobId, now, now],
+      [projectId, uploadId, url, voiceId, durationSec, chars, jobId, updatedAt, updatedAt],
     );
-    return { uploadId, url, voiceId, durationSec, chars, jobId, updatedAt: now };
+    return { uploadId, url, voiceId, durationSec, chars, jobId, updatedAt };
   }
 
   private async resumeOralizeJobs(): Promise<void> {
@@ -606,25 +589,27 @@ export class TtsController implements OnModuleInit {
    * Text/Markdown -> speech (and optional BGM mix). Productized endpoint for
    * the "文字/MD 转语音" core feature.
    */
+  /** @deprecated 兼容路由，请改用 `POST /api/tts/synthesize`。 */
   @Post("speak")
-  async speak(@Body() body: SpeakBody): Promise<unknown> {
+  async speak(@Body() body: SpeakBody, @Res({ passthrough: true }) res: Response): Promise<unknown> {
+    markLegacy(res, "/api/tts/synthesize");
     return this.synthesizeSpeech(body);
   }
 
-  /**
-   * 口播配音（M6 语义别名）：Markdown/文本 -> 语音（可选 BGM 混音）。
-   * 等价于 /tts/speak；默认走 indexTTS2（speed=0.86, emotion=warm）。
-   */
+  /** @deprecated 兼容路由，请改用 `POST /api/tts/synthesize`。 */
   @Post("voiceover")
-  async voiceover(@Body() body: SpeakBody): Promise<unknown> {
+  async voiceover(@Body() body: SpeakBody, @Res({ passthrough: true }) res: Response): Promise<unknown> {
+    markLegacy(res, "/api/tts/synthesize");
     return this.synthesizeSpeech(body);
   }
 
-  /**
-   * 口播配音长任务（M6 语义别名）：等价于 /tts/jobs，用于长文/口播稿后台合成。
-   */
+  /** @deprecated 兼容路由，请改用 `POST /api/tts/jobs`。 */
   @Post("voiceover/jobs")
-  async createVoiceoverJob(@Body() body: SpeakBody): Promise<{ id: string; chars: number }> {
+  async createVoiceoverJob(
+    @Body() body: SpeakBody,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<{ id: string; chars: number }> {
+    markLegacy(res, "/api/tts/jobs");
     return this.createJob(body);
   }
 

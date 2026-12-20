@@ -84,7 +84,7 @@ async function job() {
 }
 
 async function voiceover() {
-  const r = await fetch(`${base}/api/tts/voiceover`, {
+  const r = await fetch(`${base}/api/tts/synthesize`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
@@ -95,8 +95,8 @@ async function voiceover() {
     }),
   });
   const j = await json(r);
-  if (!r.ok) { bad("POST /api/tts/voiceover", j?.message || j?.error || JSON.stringify(j)); return null; }
-  ok("POST /api/tts/voiceover", `duration=${j.durationSec}s url=${j.url}`);
+  if (!r.ok) { bad("POST /api/tts/synthesize", j?.message || j?.error || JSON.stringify(j)); return null; }
+  ok("POST /api/tts/synthesize", `duration=${j.durationSec}s url=${j.url}`);
   return j;
 }
 

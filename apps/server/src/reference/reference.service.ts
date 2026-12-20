@@ -32,7 +32,7 @@ interface ReferenceRow {
   updated_at?: string;
 }
 
-/** 参考拆解库：分析参考片/文案 → 结构化入库 → 可检索 → 复刻出新分镜。 */
+/** 爆款复刻库：拆解爆款参考片/文案 → 结构化节奏骨架入库 → 可检索 → 复刻新分镜。 */
 @Injectable()
 export class ReferenceService {
   private readonly logger = new Logger(ReferenceService.name);
@@ -105,7 +105,10 @@ export class ReferenceService {
             {
               role: "system",
               content:
-                "你是资深短视频参考拆解分析师，擅长拆解爆款短片的分镜节奏、卡片运镜与留存手法。只输出严格 JSON，不要 Markdown。结构为 {title,summary,hook,pacing:'fast'|'medium'|'slow',rhythm:[{startSec,durationSec,role:'hook'|'setup'|'build'|'turn'|'payoff'|'cta',beat,camera,tension:0..1}],cameraMoves:[{atSec,move,purpose}],retentionTricks:[string],tags:[string]}。要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化与运镜，tension 随节奏递进，全部用中文。",
+                "你是资深爆款短视频拆解与复刻分析师（参考 GitHub 热门开源爆款拆解项目的拆解维度），擅长拆解爆款短片的分镜节奏、运镜、声音与留存设计。只输出严格 JSON，不要 Markdown。" +
+                "结构为 {title,summary,hook,pacing:'fast'|'medium'|'slow',rhythm:[{startSec,durationSec,role:'hook'|'setup'|'build'|'turn'|'payoff'|'cta',beat,camera,tension:0..1}],cameraMoves:[{atSec,move,purpose}],retentionTricks:[string],replicationFormula:string,tags:[string]}。" +
+                "拆解维度：开头 3 秒钩子类型（问题/冲突/结果/反常识）、叙事结构、镜头时长与切点节奏、画面主体与运镜、字幕/配音/音效与音乐情绪、留存设计（悬念/反转/信息密度/互动引导）、结尾 CTA、可复刻公式所需素材。" +
+                "要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化、运镜与声音提示，tension 随节奏递进，replicationFormula 用一句话写出可复刻模板，全部用中文。",
             },
             { role: "user", content: JSON.stringify({ title, text: text || undefined, durationSec, cuts }) },
           ],
@@ -113,7 +116,7 @@ export class ReferenceService {
         payload = normalizeAnalysisPayload(parseReferenceJson(result.content), title);
         payload = { ...payload, tags: this.mergeTags(payload.tags, input.tags) };
       } catch (err) {
-        this.logger.warn(`参考拆解 LLM 失败，使用确定性拆解: ${String((err as Error)?.message ?? err)}`);
+        this.logger.warn(`爆款复刻拆解 LLM 失败，使用确定性拆解: ${String((err as Error)?.message ?? err)}`);
         payload = fallback();
       }
     }
@@ -143,7 +146,7 @@ export class ReferenceService {
   /** 保留参考节奏骨架，把台词与画面替换为新主题，产出可渲染的新计划。 */
   async remixPlan(input: RemixInput): Promise<VideogenPlan> {
     const analysis = await this.get(String(input.analysisId ?? ""));
-    if (!analysis) throw new NotFoundException(`参考拆解记录不存在: ${input.analysisId}`);
+    if (!analysis) throw new NotFoundException(`爆款复刻记录不存在: ${input.analysisId}`);
     const topic = String(input.topic ?? "").trim();
     if (!topic) throw new Error("topic 不能为空");
     const remix: RemixInput = { ...input, topic };

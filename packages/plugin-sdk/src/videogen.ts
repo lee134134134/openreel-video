@@ -69,6 +69,8 @@ export interface VideogenShotSpec {
   pacing?: "slow" | "normal" | "fast";
   /** Optional reference image URL/path for identity/style locking. */
   referenceImage?: string;
+  /** How the reference image is used: character identity lock or visual style lock. */
+  referenceRole?: "character" | "style";
 }
 
 export interface VideogenScenePlan {
@@ -191,7 +193,11 @@ export interface AdaptArticleArgs {
    * otherwise as identity/style references for the image model.
    */
   keyImages?: string[];
-  keyImageMode?: "auto" | "keyframe" | "reference";
+  /**
+   * `auto` (default), `keyframe` (逐镜关键帧), `reference` (通用参考),
+   * `character` (数字人/主角形象参考), `style` (画面风格/精致度参考).
+   */
+  keyImageMode?: "auto" | "keyframe" | "reference" | "character" | "style";
 }
 
 export interface VideogenScriptResult {
