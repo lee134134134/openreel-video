@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest, resolveServerUrl, ServerApiError } from "../../../../services/server-ai/api";
-import { useProjectStore } from "../../../../stores/project-store";
+import { ttsWorkspaceId } from "../../../../services/server-ai/tts";
 import type { TtsAudioFile } from "../tts-types";
 
 export interface IndexTts2Voice {
@@ -144,9 +144,9 @@ export function useIndexTts2Api(): {
         adapterId: adapterFor(voiceId),
         speed,
         format: "mp3",
-        // Lets the server link the finished audio to this project's draft,
-        // even when the page is refreshed or closed while it runs.
-        projectId: useProjectStore.getState().project?.id,
+        // Stable workspace key: lets the server link the finished audio to
+        // this chain even when the page is refreshed or closed while it runs.
+        projectId: ttsWorkspaceId(),
       }),
       signal,
     });

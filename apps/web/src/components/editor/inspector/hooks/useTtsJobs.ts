@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest, resolveServerUrl } from "../../../../services/server-ai/api";
-import { saveScriptAudio } from "../../../../services/server-ai/tts";
-import { useProjectStore } from "../../../../stores/project-store";
+import { saveScriptAudio, ttsWorkspaceId } from "../../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
 
 /** One row of GET /tts/jobs. */
@@ -119,18 +118,16 @@ export function useTtsJobs(): {
     const response = await fetch(resolveServerUrl(job.url));
     if (!response.ok) throw new Error(`读取配音失败 (${response.status})`);
     const blob = await response.blob();
-    const projectId = useProjectStore.getState().project?.id ?? null;
+    const projectId = ttsWorkspaceId();
     useTtsAudioStore.getState().setGeneratedAudio(blob, job.uploadId ?? null, projectId);
-    // Loading a job result is an explicit choice: make it the project's
+    // Loading a job result is an explicit choice: make it the workspace's
     // current audio so a refresh restores it automatically.
-    if (projectId) {
-      void saveScriptAudio({
-        projectId,
-        uploadId: job.uploadId,
-        url: job.url,
-        durationSec: job.durationSec,
-      }).catch((err: unknown) => console.warn("[TTS] 保存配音映射失败:", err));
-    }
+    void saveScriptAudio({
+      projectId,
+      uploadId: job.uploadId,
+      url: job.url,
+      durationSec: job.durationSec,
+    }).catch((err: unknown) => console.warn("[TTS] 保存配音映射失败:", err));
   }, []);
 
   const retry = useCallback(async (job: TtsJobSummary): Promise<void> => {

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TextToSpeechPanel } from "./TextToSpeechPanel";
-import { getScriptDraft, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import { fetchScriptAudio, getScriptDraft, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import { useTtsAudioStore } from "../../../stores/tts-store";
 
 /** Mutable per-test state for the background TTS job list. */
 const { ttsJobsState } = vi.hoisted(() => ({
@@ -77,11 +78,13 @@ vi.mock("../../../services/server-ai/tts", () => ({
   fetchScriptAudio: vi.fn(),
   oralizeMarkdown: vi.fn(),
   saveScriptDraft: vi.fn(),
+  ttsWorkspaceId: () => "workspace-test",
 }));
 
 const getScriptDraftMock = vi.mocked(getScriptDraft);
 const oralizeMarkdownMock = vi.mocked(oralizeMarkdown);
 const saveScriptDraftMock = vi.mocked(saveScriptDraft);
+const fetchScriptAudioMock = vi.mocked(fetchScriptAudio);
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -96,6 +99,7 @@ function deferred<T>() {
 describe("TextToSpeechPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    useTtsAudioStore.getState().clearAudio();
     ttsJobsState.activeJobs = [];
     ttsJobsState.recentJobs = [];
     getScriptDraftMock.mockResolvedValue({
@@ -199,5 +203,37 @@ describe("TextToSpeechPanel", () => {
     expect(screen.getByLabelText("配音进度 50%")).toBeInTheDocument();
     // Starting a second job while one is running is blocked.
     expect(screen.getByRole("button", { name: "生成中…" })).toBeDisabled();
+  });
+
+  it("restores the saved document, script and audio link after a remount", async () => {
+    const createObjectURL = vi.fn(() => "blob:restored");
+    const revokeObjectURL = vi.fn();
+    const urlApi = URL as unknown as { createObjectURL?: unknown; revokeObjectURL?: unknown };
+    const originalCreate = urlApi.createObjectURL;
+    const originalRevoke = urlApi.revokeObjectURL;
+    urlApi.createObjectURL = createObjectURL;
+    urlApi.revokeObjectURL = revokeObjectURL;
+
+    try {
+      getScriptDraftMock.mockResolvedValue({
+        script: "已有口播稿",
+        docName: "doc.md",
+        docSource: "源文档",
+        audio: { uploadId: "up-1", url: "/api/files/uploads/a.mp3", voiceId: "男声1" },
+      });
+      fetchScriptAudioMock.mockResolvedValue(new Blob(["audio"], { type: "audio/mpeg" }));
+
+      render(<TextToSpeechPanel />);
+
+      await waitFor(() =>
+        expect(fetchScriptAudioMock).toHaveBeenCalledWith(expect.objectContaining({ uploadId: "up-1" })),
+      );
+      await waitFor(() => expect(useTtsAudioStore.getState().generatedAudio).not.toBeNull());
+      expect(useTtsAudioStore.getState().uploadId).toBe("up-1");
+      expect(screen.getByText("已有口播稿")).toBeInTheDocument();
+    } finally {
+      urlApi.createObjectURL = originalCreate;
+      urlApi.revokeObjectURL = originalRevoke;
+    }
   });
 });

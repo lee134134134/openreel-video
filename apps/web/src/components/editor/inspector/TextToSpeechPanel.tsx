@@ -23,14 +23,13 @@ import {
 } from "@openreel/ui";
 import { useSettingsStore } from "../../../stores/settings-store";
 import { useSkillsStore } from "../../../stores/skills-store";
-import { useProjectStore } from "../../../stores/project-store";
 import { useIndexTts2Api } from "./hooks/useIndexTts2Api";
 import { useTtsJobs } from "./hooks/useTtsJobs";
 import { useTtsActions } from "./hooks/useTtsActions";
 import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
-import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft, ttsWorkspaceId } from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 import type { ElevenLabsVoice } from "./tts-types";
 
@@ -60,7 +59,9 @@ type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
  */
 export const TextToSpeechPanel: React.FC = () => {
   const { favoriteVoices } = useSettingsStore();
-  const projectId = useProjectStore((state) => state.project.id);
+  // Durable workspace key: the editor project id changes on every refresh
+  // unless a project was saved and reopened, which orphaned every draft.
+  const projectId = ttsWorkspaceId();
   const localTts = useIndexTts2Api();
   const ttsJobs = useTtsJobs();
   const hasLocalTts = localTts.available;
@@ -95,24 +96,28 @@ export const TextToSpeechPanel: React.FC = () => {
     editedRef.current = false;
     void getScriptDraft(projectId)
       .then((draft) => {
-        if (cancelled || editedRef.current) return;
-        if (!draft) {
-          // Project switch: never leave the previous project's script on screen.
-          setText("");
-          setDocName(null);
-          setDocSource("");
-          return;
+        if (cancelled) return;
+        // Text restore yields to edits the user already started; the audio
+        // link belongs to the project and is handled either way.
+        if (!editedRef.current) {
+          if (draft) {
+            setText(draft.script ?? "");
+            setDocName(draft.docName ?? null);
+            setDocSource(draft.docSource ?? "");
+          } else {
+            // Project switch: never leave the previous project's script on screen.
+            setText("");
+            setDocName(null);
+            setDocSource("");
+          }
         }
-        setText(draft.script ?? "");
-        setDocName(draft.docName ?? null);
-        setDocSource(draft.docSource ?? "");
-        if (draft.audio?.voiceId) setSelectedVoice(draft.audio.voiceId);
-        if (draft.audio?.url) {
+        const audio = draft?.audio ?? null;
+        if (audio?.voiceId) setSelectedVoice(audio.voiceId);
+        if (audio?.url) {
           const held = useTtsAudioStore.getState();
           // Keep fresher in-memory audio from this same project (e.g. a job
           // that finished while the draft request was in flight).
           if (held.projectId === projectId && held.generatedAudio) return;
-          const audio = draft.audio;
           void fetchScriptAudio(audio)
             .then((blob) => {
               if (cancelled) return;

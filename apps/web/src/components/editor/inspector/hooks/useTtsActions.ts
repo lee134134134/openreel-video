@@ -3,7 +3,7 @@ import { useProjectStore } from "../../../../stores/project-store";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
 import { refillVoiceoverTrack } from "../../../../services/track-refill";
 import { deleteUpload } from "../../../../services/server-ai/uploads";
-import { clearScriptAudio, saveScriptAudio } from "../../../../services/server-ai/tts";
+import { clearScriptAudio, saveScriptAudio, ttsWorkspaceId } from "../../../../services/server-ai/tts";
 import type { ElevenLabsVoice, TtsAudioFile } from "../tts-types";
 
 interface UseTtsActionsOptions {
@@ -127,27 +127,26 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
   const setGeneratedAudio = useCallback((blob: Blob | null, uploadId?: string | null) => {
     if (blob) {
-      storeSetAudio(blob, uploadId, project?.id ?? null);
+      storeSetAudio(blob, uploadId, ttsWorkspaceId());
     } else {
       storeClearAudio();
     }
-  }, [storeSetAudio, storeClearAudio, project?.id]);
+  }, [storeSetAudio, storeClearAudio]);
 
   /** Persist the audio link so a refresh restores it (best effort). */
   const persistAudioLink = useCallback((uploadId?: string | null) => {
-    if (!uploadId || !project?.id) return;
-    void saveScriptAudio({ projectId: project.id, uploadId }).catch((err: unknown) => {
+    if (!uploadId) return;
+    void saveScriptAudio({ projectId: ttsWorkspaceId(), uploadId }).catch((err: unknown) => {
       console.warn("[TTS] 保存配音映射失败:", err);
     });
-  }, [project?.id]);
+  }, []);
 
   /** Drop the persisted audio link (deleted or promoted into project media). */
   const dropAudioLink = useCallback(() => {
-    if (!project?.id) return;
-    void clearScriptAudio(project.id).catch((err: unknown) => {
+    void clearScriptAudio(ttsWorkspaceId()).catch((err: unknown) => {
       console.warn("[TTS] 清除配音映射失败:", err);
     });
-  }, [project?.id]);
+  }, []);
 
   const getSelectedVoiceName = useCallback((): string => {
     const fav = favoriteVoices.find((v) => v.voiceId === selectedVoice);

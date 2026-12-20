@@ -43,6 +43,29 @@ export interface ScriptDraft {
   updatedAt?: string;
 }
 
+const TTS_WORKSPACE_KEY = "openreel-tts-workspace";
+
+/**
+ * Stable key for the TTS workspace (document -> script -> audio chain).
+ *
+ * The editor project id is regenerated on every page load unless a project
+ * was explicitly saved and reopened, so keying drafts by it made them
+ * unreachable after a refresh. A per-browser id kept in localStorage makes
+ * the chain survive refreshes and new project instances.
+ */
+export function ttsWorkspaceId(): string {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "default";
+    const existing = window.localStorage.getItem(TTS_WORKSPACE_KEY);
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    window.localStorage.setItem(TTS_WORKSPACE_KEY, id);
+    return id;
+  } catch {
+    return "default";
+  }
+}
+
 /** Durable reference to the audio generated from a project's oral script. */
 export interface ScriptAudio {
   uploadId: string | null;
