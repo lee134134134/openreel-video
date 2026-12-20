@@ -16,8 +16,7 @@ export interface ComposerAttachment {
   byteSize: number;
 }
 
-export const MAX_DOC_BYTES = 1_000_000;
-export const MAX_DOC_CHARS = 60_000;
+export const MAX_DOC_BYTES = 20_000_000;
 
 export const ATTACHMENT_ACCEPT =
   "image/png,image/jpeg,image/webp,image/gif,.md,.markdown,.txt,text/markdown,text/plain";
@@ -43,12 +42,11 @@ export function buildAttachmentContext(
   const blocks: string[] = [];
   for (const attachment of attachments) {
     if (attachment.kind === "doc") {
+      // Inline the whole document. Article → video is a first-class product
+      // path; silently keeping only the first 60k characters changed the
+      // source material without telling the user.
       const content = attachment.content ?? "";
-      const clipped =
-        content.length > MAX_DOC_CHARS
-          ? `${content.slice(0, MAX_DOC_CHARS)}\n…（附件过长，已截断）`
-          : content;
-      blocks.push(`【附件：${attachment.filename}】\n${clipped}`);
+      blocks.push(`【附件：${attachment.filename}】\n${content}`);
       continue;
     }
     const description = descriptions[attachment.id]?.trim();

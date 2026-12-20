@@ -7,13 +7,13 @@ export class ReferenceController {
   constructor(private readonly reference: ReferenceService) {}
 
   @Get("analyses")
-  list(@Query("q") q?: string): unknown {
-    return { ok: true, items: this.reference.list(q) };
+  async list(@Query("q") q?: string): Promise<unknown> {
+    return { ok: true, items: await this.reference.list(q) };
   }
 
   @Get("analyses/:id")
-  get(@Param("id") id: string): unknown {
-    const analysis = this.reference.get(id);
+  async get(@Param("id") id: string): Promise<unknown> {
+    const analysis = await this.reference.get(id);
     if (!analysis) throw new NotFoundException(`参考拆解记录不存在: ${id}`);
     return analysis;
   }
@@ -24,8 +24,8 @@ export class ReferenceController {
   }
 
   @Delete("analyses/:id")
-  remove(@Param("id") id: string): unknown {
-    if (!this.reference.remove(id)) throw new NotFoundException(`参考拆解记录不存在: ${id}`);
+  async remove(@Param("id") id: string): Promise<unknown> {
+    if (!(await this.reference.remove(id))) throw new NotFoundException(`参考拆解记录不存在: ${id}`);
     return { ok: true };
   }
 

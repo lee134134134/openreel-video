@@ -3,10 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
-import { X, Undo2, Plus, History, Sparkles, Settings } from "@/icons/lucide-compat";
+import { X, Undo2, Plus, History, Sparkles } from "@/icons/lucide-compat";
 import { useChatStore } from "../../../stores/chat-store";
 import { useProjectStore } from "../../../stores/project-store";
-import { useSettingsStore } from "../../../stores/settings-store";
 import { ChatMessage } from "./ChatMessage";
 import { ChatComposer } from "./ChatComposer";
 import { InlineConfirmCard } from "./InlineConfirmCard";
@@ -33,7 +32,6 @@ function EmptyState({
 }): JSX.Element {
   const send = useChatStore((s) => s.send);
   const connection = useAIConnectionStore();
-  const openSettings = useSettingsStore((s) => s.openSettings);
   const serverMode = connection.mode === "server";
   const ready = serverMode
     ? !!connection.model.trim()
@@ -84,11 +82,6 @@ function EmptyState({
         <Text type="supporting" color="secondary" className="mt-2 max-w-[15rem] text-[10px] leading-relaxed text-status-error">
           {connectError}
         </Text>
-      )}
-      {hasOpenProject && !ready && connectError && (
-        <button type="button" className="mt-1 text-[10px] text-accent underline" onClick={() => openSettings("ai-editor")}>
-          手动设置模型
-        </button>
       )}
       {ready && serverMode && (
         <Text type="supporting" color="secondary" className="mt-2 text-[10px] text-fg-muted">
@@ -143,7 +136,6 @@ function EditChatPanel({
   const setProjectContext = useChatStore((s) => s.setProjectContext);
   const hasOpenProject = useProjectStore((s) => s.hasOpenProject);
   const projectId = useProjectStore((s) => (s.hasOpenProject ? s.project.id : null));
-  const openSettings = useSettingsStore((s) => s.openSettings);
 
   const totalTokens = usage.inputTokens + usage.outputTokens;
   const tokenLabel =
@@ -177,14 +169,6 @@ function EditChatPanel({
           </span>
         )}
         <div className="ml-auto flex items-center gap-1">
-          <IconButton
-            label="AI 设置"
-            icon={<Settings size={14} aria-hidden />}
-            size="sm"
-            variant="ghost"
-            onClick={() => openSettings("ai-editor")}
-            className="grid h-7 w-7 place-items-center rounded-md text-fg-2 transition-colors hover:bg-hover hover:text-fg"
-          />
           {lastTurnCommitted && (
             <IconButton
               label="撤销上一轮 AI 操作"
@@ -266,7 +250,6 @@ function EditChatPanel({
           <ChatErrorCard
             error={error}
             onDismiss={clearError}
-            onOpenSettings={openSettings}
             onNewChat={() => {
               newChat();
               setHistoryOpen(false);

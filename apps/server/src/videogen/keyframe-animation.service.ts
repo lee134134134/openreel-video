@@ -4,6 +4,7 @@ import * as path from "node:path";
 import { run } from "../render/ffmpeg.utils";
 import { SettingsService } from "../config/settings.module";
 import { ComfyUiService } from "./comfyui/service";
+import { detectDeviceProfile } from "./device-route";
 import { generateVideoClip, readVideoGenConfig } from "./video-generation.client";
 import { isLocalOnly } from "./local-mode";
 import { ParallaxMotionService } from "./parallax-motion.service";
@@ -83,8 +84,14 @@ export class KeyframeAnimationService {
     fs.mkdirSync(path.dirname(output), { recursive: true });
     const warnings: string[] = [];
 
-    // 1) Local ComfyUI I2V/FLF2V (recommended).
-    if (this.comfy.isEnabled()) {
+    // 1) Local ComfyUI I2V/FLF2V (recommended). Hardware auto-detection keeps
+    //    this real-video path on Apple Silicon; Intel's legacy route skips the
+    //    slow CPU video diffusion and uses local motion instead.
+    const device = detectDeviceProfile();
+    if (this.comfy.isEnabled() && !device.videoEngines.includes("comfyui")) {
+      warnings.push(`当前设备自动路由为 ${device.route}（${device.label}）：跳过 ComfyUI 视频扩散，使用本地动效/补帧`);
+    }
+    if (this.comfy.isEnabled() && device.videoEngines.includes("comfyui")) {
       try {
         const available = await this.comfy.isAvailable();
         if (!available) throw new Error("ComfyUI 已配置但当前不可访问，请确认 ComfyUI 已启动");

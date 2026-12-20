@@ -5,10 +5,18 @@ import type {
   LlmChatResult,
   LlmStreamChunk,
   LlmToolCallRequest,
+  SkillInput,
 } from "@openreel/plugin-sdk";
 import { OpencodeClient } from "./opencode.client";
 import { ToolRegistry } from "./tool-registry.service";
-import { resolveSkillPrompt } from "./skills";
+import { DEFAULT_SKILL_IDS, normalizeSkillRefs, resolveSkillPrompt } from "./skills";
+
+/** Tools whose own LLM pass must follow the same active skills as the chat. */
+const SKILL_AWARE_TOOLS = new Set([
+  "propose_videogen_plan",
+  "adapt_article_to_video",
+  "revise_videogen_plan",
+]);
 
 export const AGENT_SYSTEM_PROMPT = `You are the OpenReel Creative Agent (AI 视频/剪辑助手) for an in-browser video editor.
 
@@ -75,15 +83,18 @@ export class AgentLoopService {
 
   async *run(
     history: LlmChatMessage[],
-    opts: { sessionId: string; model?: string; maxTurns?: number; skills?: string[] },
+    opts: { sessionId: string; model?: string; maxTurns?: number; skills?: SkillInput[]; projectId?: string },
   ): AsyncGenerator<AgentEvent, void, undefined> {
     const maxTurns = opts.maxTurns ?? 8;
     const model = opts.model || modelOf(this.llm);
+    const activeSkills = normalizeSkillRefs(
+      opts.skills?.length ? opts.skills : DEFAULT_SKILL_IDS,
+    );
     const systemPrompt =
       AGENT_SYSTEM_PROMPT +
       "\n\n" +
-      resolveSkillPrompt(opts.skills) +
-      "\n\n调用 propose_videogen_plan 时，把当前激活的技能 id 列表作为 skills 参数传入，确保分镜生成也加载相同技能。";
+      resolveSkillPrompt(activeSkills) +
+      "\n\n调用 propose_videogen_plan / adapt_article_to_video / revise_videogen_plan 时，把当前激活的技能列表作为 skills 参数传入，确保分镜生成也加载相同技能。";
     const messages: LlmChatMessage[] = [{ role: "system", content: systemPrompt }, ...history.slice(-20)];
     const toolDefs = this.tools.definitions();
 
@@ -147,7 +158,12 @@ export class AgentLoopService {
         try {
           const tool = this.tools.list().find((t) => t.name === call.function.name);
           if (!tool) throw new Error(`unknown tool: ${call.function.name}`);
-          payload = await tool.execute(args, { sessionId: opts.sessionId });
+          // The model may echo only ids (or forget skills entirely); the server
+          // knows the full active list, including custom prompts, so inject it.
+          if (SKILL_AWARE_TOOLS.has(call.function.name)) {
+            args = { ...args, skills: activeSkills };
+          }
+          payload = await tool.execute(args, { sessionId: opts.sessionId, projectId: opts.projectId });
         } catch (err) {
           ok = false;
           payload = { error: String((err as Error)?.message ?? err) };

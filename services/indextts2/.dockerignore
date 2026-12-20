@@ -2,6 +2,7 @@
 models/
 checkpoints/
 samples/
+datasets/
 __pycache__/
 *.pyc
 index-tts/.git/

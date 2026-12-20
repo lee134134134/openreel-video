@@ -1,5 +1,5 @@
 import { Injectable, Logger } from "@nestjs/common";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
 import { StorageService } from "../storage/storage.service";
 
@@ -18,6 +18,7 @@ export interface RenderJobRow {
 
 export interface RenderQueuePort {
   enqueue(id: string): void;
+  cancel?(id: string): boolean | Promise<boolean>;
 }
 
 @Injectable()
@@ -26,7 +27,7 @@ export class RenderService {
   private queue?: RenderQueuePort;
 
   constructor(
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly settings: SettingsService,
     private readonly storage: StorageService,
   ) {}
@@ -35,30 +36,31 @@ export class RenderService {
     this.queue = queue;
   }
 
-  create(kind: string, payload: Record<string, unknown>): RenderJobRow {
+  async create(kind: string, payload: Record<string, unknown>): Promise<RenderJobRow> {
     const id = crypto.randomUUID();
-    const now = this.sqlite.now();
+    const now = this.db.now();
     const outputFormat = payload.outputFormat === "webm" ? "webm" : "mp4";
-    this.sqlite.get().prepare(
+    await this.db.run(
       "INSERT INTO render_jobs (id, kind, state, progress, stage, error, output_format, output_url, input_files, transcode_options, videogen_job_id, log_tail, created_at, updated_at) VALUES (?, ?, 'queued', 0, '等待渲染', NULL, ?, NULL, ?, ?, ?, NULL, ?, ?)",
-    ).run(
-      id,
-      kind,
-      outputFormat,
-      JSON.stringify(payload.inputFiles ?? []),
-      // The scaffold column is retained as the JSON payload store; no migration needed.
-      JSON.stringify(payload),
-      payload.videogenJobId == null ? null : String(payload.videogenJobId),
-      now,
-      now,
+      [
+        id,
+        kind,
+        outputFormat,
+        JSON.stringify(payload.inputFiles ?? []),
+        // The scaffold column is retained as the JSON payload store; no migration needed.
+        JSON.stringify(payload),
+        payload.videogenJobId == null ? null : String(payload.videogenJobId),
+        now,
+        now,
+      ],
     );
-    const row = this.get(id)!;
+    const row = (await this.get(id))!;
     this.queue?.enqueue(id);
     return row;
   }
 
-  get(id: string): RenderJobRow | undefined {
-    const row = this.sqlite.get().prepare("SELECT * FROM render_jobs WHERE id = ?").get(id) as Record<string, unknown> | undefined;
+  async get(id: string): Promise<RenderJobRow | undefined> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM render_jobs WHERE id = ?", [id]);
     if (!row) return undefined;
     return {
       id: String(row.id),
@@ -74,10 +76,11 @@ export class RenderService {
     };
   }
 
-  payload(id: string): Record<string, unknown> {
-    const row = this.sqlite.get().prepare("SELECT transcode_options FROM render_jobs WHERE id = ?").get(id) as
-      | { transcode_options?: string | null }
-      | undefined;
+  async payload(id: string): Promise<Record<string, unknown>> {
+    const row = await this.db.get<{ transcode_options?: string | null }>(
+      "SELECT transcode_options FROM render_jobs WHERE id = ?",
+      [id],
+    );
     if (!row) throw new Error(`render job not found: ${id}`);
     try {
       return JSON.parse(String(row.transcode_options ?? "{}")) as Record<string, unknown>;
@@ -86,17 +89,72 @@ export class RenderService {
     }
   }
 
-  list(): RenderJobRow[] {
-    const rows = this.sqlite.get().prepare("SELECT id FROM render_jobs ORDER BY created_at DESC LIMIT 100").all() as Array<Record<string, unknown>>;
-    return rows.map((row) => this.get(String(row.id))!).filter(Boolean);
+  async list(): Promise<RenderJobRow[]> {
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id FROM render_jobs ORDER BY created_at DESC LIMIT 100",
+    );
+    const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));
+    return jobs.filter((job): job is RenderJobRow => Boolean(job));
   }
 
-  listRecoverable(): RenderJobRow[] {
-    const rows = this.sqlite.get().prepare("SELECT id FROM render_jobs WHERE state IN ('queued', 'running') ORDER BY created_at ASC").all() as Array<{ id: string }>;
-    return rows.map((row) => this.get(row.id)!).filter(Boolean);
+  async listRecoverable(): Promise<RenderJobRow[]> {
+    const rows = await this.db.query<{ id: string }>(
+      "SELECT id FROM render_jobs WHERE state IN ('queued', 'running') ORDER BY created_at ASC",
+    );
+    const jobs = await Promise.all(rows.map((row) => this.get(row.id)));
+    return jobs.filter((job): job is RenderJobRow => Boolean(job));
   }
 
-  update(id: string, patch: Partial<{ state: string; progress: number; stage: string; error: string; outputUrl: string; logTail: string }>): void {
+  /**
+   * Find an existing compose render for the same video job whose inputs match
+   * `signature`. After a server restart the old render job is requeued by the
+   * render queue; reusing it avoids a second full FFmpeg encode.
+   */
+  async findReusableVideogenCompose(videogenJobId: string, signature: string): Promise<RenderJobRow | undefined> {
+    let rows: Array<{ id?: string }> = [];
+    try {
+      rows = await this.db.query<{ id?: string }>(
+        "SELECT id FROM render_jobs WHERE videogen_job_id = ? AND state IN ('queued', 'running', 'done') ORDER BY created_at DESC",
+        [videogenJobId],
+      );
+    } catch {
+      return undefined;
+    }
+    for (const row of rows) {
+      const id = String(row.id ?? "");
+      if (!id) continue;
+      try {
+        if ((await this.payload(id)).renderSignature === signature) return this.get(id);
+      } catch {
+        // A malformed payload can never be resumed safely.
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Cancel older queued/running composes for the same video job after a scene
+   * was regenerated (their inputs changed), so two FFmpeg encodes never compete.
+   */
+  async supersedeVideogenComposes(videogenJobId: string, keepId: string): Promise<void> {
+    let rows: Array<{ id?: string }> = [];
+    try {
+      rows = await this.db.query<{ id?: string }>(
+        "SELECT id FROM render_jobs WHERE videogen_job_id = ? AND state IN ('queued', 'running') AND id <> ?",
+        [videogenJobId, keepId],
+      );
+    } catch {
+      return;
+    }
+    for (const row of rows) {
+      if (row.id) this.queue?.cancel?.(String(row.id));
+    }
+  }
+
+  async update(
+    id: string,
+    patch: Partial<{ state: string; progress: number; stage: string; error: string; outputUrl: string; logTail: string }>,
+  ): Promise<void> {
     const sets: string[] = [];
     const values: Array<string | number> = [];
     if (patch.state !== undefined) { sets.push("state = ?"); values.push(patch.state); }
@@ -107,8 +165,8 @@ export class RenderService {
     if (patch.logTail !== undefined) { sets.push("log_tail = ?"); values.push(patch.logTail); }
     if (!sets.length) return;
     sets.push("updated_at = ?");
-    values.push(this.sqlite.now(), id);
-    this.sqlite.get().prepare(`UPDATE render_jobs SET ${sets.join(", ")} WHERE id = ?`).run(...values);
+    values.push(this.db.now(), id);
+    await this.db.run(`UPDATE render_jobs SET ${sets.join(", ")} WHERE id = ?`, values);
   }
 
   async probeVersion(): Promise<string | null> {

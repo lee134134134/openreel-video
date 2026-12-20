@@ -3,6 +3,7 @@ import { useProjectStore } from "../../../../stores/project-store";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
 import { refillVoiceoverTrack } from "../../../../services/track-refill";
 import { deleteUpload } from "../../../../services/server-ai/uploads";
+import { clearScriptAudio, saveScriptAudio } from "../../../../services/server-ai/tts";
 import type { ElevenLabsVoice, TtsAudioFile } from "../tts-types";
 
 interface UseTtsActionsOptions {
@@ -126,11 +127,27 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
 
   const setGeneratedAudio = useCallback((blob: Blob | null, uploadId?: string | null) => {
     if (blob) {
-      storeSetAudio(blob, uploadId);
+      storeSetAudio(blob, uploadId, project?.id ?? null);
     } else {
       storeClearAudio();
     }
-  }, [storeSetAudio, storeClearAudio]);
+  }, [storeSetAudio, storeClearAudio, project?.id]);
+
+  /** Persist the audio link so a refresh restores it (best effort). */
+  const persistAudioLink = useCallback((uploadId?: string | null) => {
+    if (!uploadId || !project?.id) return;
+    void saveScriptAudio({ projectId: project.id, uploadId }).catch((err: unknown) => {
+      console.warn("[TTS] 保存配音映射失败:", err);
+    });
+  }, [project?.id]);
+
+  /** Drop the persisted audio link (deleted or promoted into project media). */
+  const dropAudioLink = useCallback(() => {
+    if (!project?.id) return;
+    void clearScriptAudio(project.id).catch((err: unknown) => {
+      console.warn("[TTS] 清除配音映射失败:", err);
+    });
+  }, [project?.id]);
 
   const getSelectedVoiceName = useCallback((): string => {
     const fav = favoriteVoices.find((v) => v.voiceId === selectedVoice);
@@ -194,7 +211,10 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
       const result = await synthesize(finalText, selectedVoice, controller.signal);
       const { blob, uploadId } = result instanceof Blob ? { blob: result, uploadId: undefined } : result;
 
-      storeSetAudio(blob, uploadId);
+      storeSetAudio(blob, uploadId, project?.id ?? null);
+      // The server also links finished long jobs by itself; this covers other
+      // synthesis paths and jobs created before the project id was sent.
+      persistAudioLink(uploadId);
 
       if (audioRef.current) {
         const url = useTtsAudioStore.getState().audioUrl;
@@ -206,7 +226,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [text, enhancedPreview, enhanceText, selectedVoice, generateWithElevenLabs, generateWithLocalTts, setError, storeSetAudio]);
+  }, [text, enhancedPreview, enhanceText, selectedVoice, generateWithElevenLabs, generateWithLocalTts, setError, storeSetAudio, project?.id, persistAudioLink]);
 
   const togglePlayback = useCallback(() => {
     if (!audioRef.current || !audioUrl) return;
@@ -258,6 +278,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
       // Flush the project now instead of waiting for the autosave interval.
       await forceSave();
       storeClearAudio();
+      dropAudioLink();
       if (clearTextOnSave) setText("");
       setSuccessMsg("已保存到项目媒体库");
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -266,7 +287,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [generatedAudio, project, importToMediaAssets, forceSave, setError, storeClearAudio, setText, clearTextOnSave]);
+  }, [generatedAudio, project, importToMediaAssets, forceSave, setError, storeClearAudio, dropAudioLink, setText, clearTextOnSave]);
 
   const addToTimeline = useCallback(async () => {
     if (!generatedAudio || !project) return;
@@ -284,6 +305,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
       }
       await forceSave();
       storeClearAudio();
+      dropAudioLink();
       if (clearTextOnSave) setText("");
       setSuccessMsg("已回填到配音轨");
       setTimeout(() => setSuccessMsg(null), 3000);
@@ -292,18 +314,19 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [generatedAudio, project, getSelectedVoiceName, forceSave, setText, setError, storeClearAudio, clearTextOnSave]);
+  }, [generatedAudio, project, getSelectedVoiceName, forceSave, setText, setError, storeClearAudio, dropAudioLink, clearTextOnSave]);
 
   const deleteGeneratedAudio = useCallback(async (): Promise<void> => {
     const uploadId = useTtsAudioStore.getState().uploadId;
     storeClearAudio();
+    dropAudioLink();
     if (!uploadId) return;
     try {
       await deleteUpload(uploadId);
     } catch (err) {
       console.warn("[TTS] Failed to delete the server draft:", err);
     }
-  }, [storeClearAudio]);
+  }, [storeClearAudio, dropAudioLink]);
 
   const downloadAudio = useCallback(() => {
     if (!generatedAudio) return;

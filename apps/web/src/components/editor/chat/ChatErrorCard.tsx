@@ -3,7 +3,7 @@ import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { CircleAlert, X } from "@/icons/lucide-compat";
 
-export type ChatErrorAction = "ai-editor" | "new-chat" | null;
+export type ChatErrorAction = "new-chat" | null;
 
 export interface ChatErrorPresentation {
   readonly title: string;
@@ -53,8 +53,7 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
       message:
         upstream ??
         "接口拒绝了该 API 密钥。请检查会话密钥后重试。",
-      action: "ai-editor",
-      actionLabel: "检查 API 密钥",
+      action: null,
       details,
     };
   }
@@ -78,9 +77,8 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
     return {
       title: "无法连接接口",
       message:
-        "请检查主机地址并确认接口在线。浏览器中还要求该主机允许来自 Open Video 的 CORS 请求。",
-      action: "ai-editor",
-      actionLabel: "检查接口",
+        "请检查主机地址并确认接口在线。浏览器中还要求该主机允许来自 RunReel Video 的 CORS 请求。",
+      action: null,
       details: raw,
     };
   }
@@ -107,8 +105,7 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
       message:
         upstream ??
         "请检查 Base URL 与模型 ID 是否与接口提供的一致。",
-      action: "ai-editor",
-      actionLabel: "检查接口",
+      action: null,
       details,
     };
   }
@@ -118,12 +115,10 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
       searchable,
     )
   ) {
-    const keyIssue = /secure storage|unlock|api key/.test(searchable);
     return {
       title: "需要完成 AI 配置",
       message: upstream ?? raw,
-      action: "ai-editor",
-      actionLabel: keyIssue ? "检查 API 密钥" : "打开 AI 设置",
+      action: null,
       details,
     };
   }
@@ -139,12 +134,10 @@ export function formatChatError(rawError: string): ChatErrorPresentation {
 export function ChatErrorCard({
   error,
   onDismiss,
-  onOpenSettings,
   onNewChat,
 }: {
   readonly error: string;
   readonly onDismiss: () => void;
-  readonly onOpenSettings: (tab: "ai-editor") => void;
   readonly onNewChat: () => void;
 }): JSX.Element {
   const presentation = formatChatError(error);
@@ -193,9 +186,7 @@ export function ChatErrorCard({
           variant="secondary"
           size="sm"
           onClick={() => {
-            const action = presentation.action;
-            if (action === "new-chat") onNewChat();
-            else if (action) onOpenSettings(action);
+            if (presentation.action === "new-chat") onNewChat();
           }}
           className="mt-2.5 w-full"
         />

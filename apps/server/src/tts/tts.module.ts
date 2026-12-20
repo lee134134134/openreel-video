@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Put, Query, Res } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, Get, Module, NotFoundException, OnModuleInit, Param, Post, Put, Query, Res } from "@nestjs/common";
 import type { Response } from "express";
 import type { LlmChatRequest, LlmChatResult, SkillInput } from "@openreel/plugin-sdk";
 import * as fs from "node:fs";
@@ -58,6 +58,8 @@ interface SpeakBody extends SynthesizeBody {
   bgmMood?: BgmMood | "none";
   bgmVolume?: number;
   format?: "wav" | "mp3";
+  /** Owning project: a finished job attaches its audio to that project's draft. */
+  projectId?: string;
 }
 
 type TtsJobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
@@ -75,6 +77,8 @@ interface TtsJobRecord {
   audioPath?: string;
   voiceId?: string;
   uploadId?: string;
+  /** Owning project, so a completed job can be linked back to its script draft. */
+  projectId?: string;
   error?: string;
   /** 0..1 across synthesized chunks; absent until the first chunk finishes. */
   progress?: number;
@@ -110,10 +114,28 @@ interface ScriptDraftBody {
   docSource?: string | null;
 }
 
+/** The generated audio linked into the document -> script -> audio chain. */
+interface ScriptAudioBody {
+  projectId?: string;
+  uploadId?: string | null;
+  url?: string | null;
+  voiceId?: string | null;
+  durationSec?: number | null;
+  chars?: number | null;
+  jobId?: string | null;
+}
+
 interface ScriptDraftRow {
   script?: string;
   doc_name?: string | null;
   doc_source?: string | null;
+  audio_upload_id?: string | null;
+  audio_url?: string | null;
+  audio_voice_id?: string | null;
+  audio_duration_sec?: number | string | null;
+  audio_chars?: number | string | null;
+  audio_job_id?: string | null;
+  audio_updated_at?: string | null;
   updated_at?: string;
 }
 
@@ -305,7 +327,9 @@ export class TtsController implements OnModuleInit {
   @Get("script/draft")
   async scriptDraft(@Query("projectId") projectId?: string): Promise<unknown> {
     const row = await this.db.get<ScriptDraftRow>(
-      "SELECT script, doc_name, doc_source, updated_at FROM tts_script_drafts WHERE project_id = ?",
+      `SELECT script, doc_name, doc_source, audio_upload_id, audio_url, audio_voice_id,
+              audio_duration_sec, audio_chars, audio_job_id, audio_updated_at, updated_at
+         FROM tts_script_drafts WHERE project_id = ?`,
       [scriptDraftKey(projectId)],
     );
     // Always the current draft state (empty when nothing was saved): the client
@@ -314,6 +338,7 @@ export class TtsController implements OnModuleInit {
       script: String(row?.script ?? ""),
       docName: row?.doc_name ?? null,
       docSource: row?.doc_source ?? null,
+      audio: this.draftAudioView(row),
       updatedAt: String(row?.updated_at ?? ""),
     };
   }
@@ -336,6 +361,90 @@ export class TtsController implements OnModuleInit {
       [projectId, script, docName, docSource, now],
     );
     return { script, docName, docSource, updatedAt: now };
+  }
+
+  /**
+   * Link generated audio into the project's draft chain. The file itself is
+   * already a durable uploads-table asset; this row is what makes the mapping
+   * (document -> script -> audio) survive a page refresh or another browser.
+   */
+  @Put("script/audio")
+  async saveScriptAudio(@Body() body: ScriptAudioBody): Promise<unknown> {
+    return await this.attachDraftAudio(scriptDraftKey(body?.projectId), body ?? {});
+  }
+
+  /** Drop the audio link (e.g. after the draft was deleted or saved to media). */
+  @Delete("script/audio")
+  async clearScriptAudio(@Query("projectId") projectId?: string): Promise<unknown> {
+    await this.db.run(
+      `UPDATE tts_script_drafts
+          SET audio_upload_id = NULL, audio_url = NULL, audio_voice_id = NULL,
+              audio_duration_sec = NULL, audio_chars = NULL, audio_job_id = NULL,
+              audio_updated_at = NULL
+        WHERE project_id = ?`,
+      [scriptDraftKey(projectId)],
+    );
+    return { ok: true };
+  }
+
+  private draftAudioView(row?: ScriptDraftRow): unknown {
+    const url = String(row?.audio_url ?? "").trim();
+    const uploadId = String(row?.audio_upload_id ?? "").trim();
+    if (!url && !uploadId) return null;
+    const duration = row?.audio_duration_sec;
+    const chars = row?.audio_chars;
+    return {
+      uploadId: uploadId || null,
+      url,
+      voiceId: row?.audio_voice_id ?? null,
+      durationSec: duration == null ? null : Number(duration),
+      chars: chars == null ? null : Number(chars),
+      jobId: row?.audio_job_id ?? null,
+      updatedAt: String(row?.audio_updated_at ?? ""),
+    };
+  }
+
+  /**
+   * Upsert the audio link. Only the newest audio wins (`audio_updated_at`),
+   * so an older job finishing late cannot overwrite a newer one.
+   */
+  private async attachDraftAudio(
+    projectId: string,
+    audio: ScriptAudioBody,
+    timestamp?: string,
+  ): Promise<unknown> {
+    const uploadId = String(audio.uploadId ?? "").trim() || null;
+    let url = String(audio.url ?? "").trim();
+    if (!url && uploadId) {
+      const upload = await this.storage.get(uploadId);
+      url = `/api/files/uploads/${encodeURIComponent(path.basename(upload.path))}`;
+    }
+    if (!url) throw new BadRequestException("uploadId 或 url 不能为空");
+    const durationSec =
+      typeof audio.durationSec === "number" && Number.isFinite(audio.durationSec) ? audio.durationSec : null;
+    const chars =
+      typeof audio.chars === "number" && Number.isFinite(audio.chars) ? Math.round(audio.chars) : null;
+    const voiceId = String(audio.voiceId ?? "").trim() || null;
+    const jobId = String(audio.jobId ?? "").trim() || null;
+    const updatedAt = timestamp || this.db.now();
+    await this.db.run(
+      `INSERT INTO tts_script_drafts
+         (project_id, script, doc_name, doc_source, audio_upload_id, audio_url,
+          audio_voice_id, audio_duration_sec, audio_chars, audio_job_id, audio_updated_at, updated_at)
+       VALUES (?, '', NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET
+         audio_upload_id = COALESCE(excluded.audio_upload_id, tts_script_drafts.audio_upload_id),
+         audio_url = COALESCE(excluded.audio_url, tts_script_drafts.audio_url),
+         audio_voice_id = COALESCE(excluded.audio_voice_id, tts_script_drafts.audio_voice_id),
+         audio_duration_sec = COALESCE(excluded.audio_duration_sec, tts_script_drafts.audio_duration_sec),
+         audio_chars = COALESCE(excluded.audio_chars, tts_script_drafts.audio_chars),
+         audio_job_id = COALESCE(excluded.audio_job_id, tts_script_drafts.audio_job_id),
+         audio_updated_at = excluded.audio_updated_at
+       WHERE tts_script_drafts.audio_updated_at IS NULL
+          OR excluded.audio_updated_at >= tts_script_drafts.audio_updated_at`,
+      [projectId, uploadId, url, voiceId, durationSec, chars, jobId, now, now],
+    );
+    return { uploadId, url, voiceId, durationSec, chars, jobId, updatedAt: now };
   }
 
   private async resumeOralizeJobs(): Promise<void> {
@@ -534,6 +643,7 @@ export class TtsController implements OnModuleInit {
       status: "queued",
       chars: text.length,
       createdAt: Date.now(),
+      projectId: String(body?.projectId ?? "").trim() || undefined,
       input: { ...body, text, markdown: undefined },
     });
     this.pruneJobs();
@@ -787,6 +897,22 @@ export class TtsController implements OnModuleInit {
       job.voiceId = result.voiceId;
       job.uploadId = result.uploadId;
       job.error = undefined;
+      // Link the finished audio back into the project's document -> script ->
+      // audio chain, so a refresh (or a closed tab) still finds it.
+      if (job.projectId) {
+        try {
+          await this.attachDraftAudio(job.projectId, {
+            uploadId: result.uploadId,
+            url: result.url,
+            voiceId: result.voiceId,
+            durationSec: result.durationSec,
+            chars: result.chars,
+            jobId: job.id,
+          });
+        } catch (err) {
+          console.warn(`[tts] 保存配音映射失败: ${String((err as Error)?.message ?? err)}`);
+        }
+      }
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
       const aborted = abort.signal.aborted || err instanceof TtsAbortedError;

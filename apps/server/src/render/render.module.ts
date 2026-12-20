@@ -24,20 +24,20 @@ export class RenderController {
   ) {}
 
   @Get("jobs")
-  list(): unknown {
+  list(): Promise<unknown> {
     return this.render.list();
   }
 
   @Get("jobs/:id/events")
-  events(@Param("id") id: string, @Res() res: Response): void {
-    if (!this.render.get(id)) throw new NotFoundException(`render job ${id} not found`);
+  async events(@Param("id") id: string, @Res() res: Response): Promise<void> {
+    if (!(await this.render.get(id))) throw new NotFoundException(`render job ${id} not found`);
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
     res.setHeader("Cache-Control", "no-cache, no-transform");
     res.setHeader("Connection", "keep-alive");
     res.flushHeaders?.();
     let previous = "";
-    const send = (): void => {
-      const row = this.render.get(id);
+    const send = async (): Promise<void> => {
+      const row = await this.render.get(id);
       if (!row || res.writableEnded) return;
       const serialized = JSON.stringify(row);
       if (serialized !== previous) {
@@ -50,21 +50,21 @@ export class RenderController {
         res.end();
       }
     };
-    const poller = setInterval(send, 200);
+    const poller = setInterval(() => void send(), 200);
     const heartbeat = setInterval(() => { if (!res.writableEnded) res.write(": heartbeat\n\n"); }, 15000);
     res.on("close", () => { clearInterval(poller); clearInterval(heartbeat); });
-    send();
+    void send();
   }
 
   @Get("jobs/:id")
-  get(@Param("id") id: string): unknown {
-    return this.render.get(id) ?? (() => { throw new NotFoundException(`render job ${id} not found`); })();
+  async get(@Param("id") id: string): Promise<unknown> {
+    return (await this.render.get(id)) ?? (() => { throw new NotFoundException(`render job ${id} not found`); })();
   }
 
   @Post("transcode")
-  transcode(@Body() body: TranscodeBody): unknown {
+  async transcode(@Body() body: TranscodeBody): Promise<unknown> {
     if (!body?.uploadId) throw new BadRequestException("uploadId 不能为空");
-    const upload = this.storage.get(body.uploadId);
+    const upload = await this.storage.get(body.uploadId);
     const transcodeOptions = {
       crfLevel: body.crfLevel,
       preset: body.preset,
@@ -80,14 +80,14 @@ export class RenderController {
   }
 
   @Post("assemble")
-  assemble(@Body() body: AssemblyRequest): unknown {
+  async assemble(@Body() body: AssemblyRequest): Promise<unknown> {
     if (!body?.segments?.length) throw new BadRequestException("segments 不能为空");
     if (!(body.width > 0) || !(body.height > 0) || !(body.fps > 0)) throw new BadRequestException("width/height/fps 必须为正数");
-    const segments = body.segments.map((segment) => ({
+    const segments = await Promise.all(body.segments.map(async (segment) => ({
       ...segment,
-      path: this.resolveRef(segment.fileRef),
-    }));
-    const audioTracks = (body.audioTracks ?? []).map((track) => ({ ...track, fileRef: this.resolveRef(track.fileRef) }));
+      path: await this.resolveRef(segment.fileRef),
+    })));
+    const audioTracks = await Promise.all((body.audioTracks ?? []).map(async (track) => ({ ...track, fileRef: await this.resolveRef(track.fileRef) })));
     return this.render.create("assembly", {
       ...body,
       segments,
@@ -101,14 +101,14 @@ export class RenderController {
   }
 
   @Post("jobs/:id/cancel")
-  cancel(@Param("id") id: string): unknown {
-    if (!this.queue.cancel(id)) throw new NotFoundException(`render job ${id} not found`);
-    return { ok: true, id, job: this.render.get(id) };
+  async cancel(@Param("id") id: string): Promise<unknown> {
+    if (!(await this.queue.cancel(id))) throw new NotFoundException(`render job ${id} not found`);
+    return { ok: true, id, job: await this.render.get(id) };
   }
 
-  private resolveRef(ref: string): string {
+  private async resolveRef(ref: string): Promise<string> {
     try {
-      return this.storage.get(ref).path;
+      return (await this.storage.get(ref)).path;
     } catch {
       const resolved = this.storage.resolveDataFile(ref);
       if (!resolved) throw new BadRequestException(`无法解析媒体文件: ${ref}`);

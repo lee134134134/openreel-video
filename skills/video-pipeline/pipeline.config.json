@@ -2,6 +2,44 @@
   "version": "1.0",
   "defaultProfile": "auto",
   "profiles": {
+    "m6-32gb": {
+      "label": "Apple Mac mini M6 · 32GB 统一内存（目标机；≥30GB arm64 自动匹配）",
+      "match": { "platform": "darwin", "arch": "arm64", "minMemoryGb": 30 },
+      "budget": { "memoryGb": 32, "reserveGb": 6, "maxHeavyModels": 1 },
+      "comfyui": {
+        "baseUrl": "http://127.0.0.1:8188",
+        "dirEnv": "COMFYUI_DIR",
+        "defaultDir": "~/ComfyUI",
+        "startupArgs": ["--force-fp16", "--lowvram", "--use-pytorch-cross-attention"],
+        "forbiddenArgs": ["--cpu", "--force-fp32"],
+        "forbiddenAccelerators": ["tensorrt", "tela"],
+        "image": { "maxWidth": 1280, "maxHeight": 720, "steps": 8, "sampler": "euler" },
+        "video": { "maxWidth": 832, "maxHeight": 480, "maxSeconds": 4, "fps": 24, "steps": 8 }
+      },
+      "tts": {
+        "provider": "indextts2",
+        "baseUrl": "http://127.0.0.1:8787",
+        "speed": 0.86,
+        "emotion": "warm",
+        "format": "mp3",
+        "segmentBy": "sentence"
+      },
+      "render": {
+        "resolution": [1280, 720],
+        "maxResolution": [1920, 1080],
+        "zoom": [1.0, 1.06],
+        "panMax": 0.05,
+        "enterMs": [350, 500],
+        "transitionMs": 250
+      },
+      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
+      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
+      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "recommendedModels": {
+        "image": ["Flux Schnell（量化）", "SDXL Lightning（4-step）", "SD 1.5（轻量兜底）"],
+        "video": ["Wan 2.1 I2V（量化）", "LTX-Video 2B（量化）"]
+      }
+    },
     "m4-24gb": {
       "label": "Apple Mac mini M4 · 24GB 统一内存（目标机）",
       "match": { "platform": "darwin", "arch": "arm64", "minMemoryGb": 16 },

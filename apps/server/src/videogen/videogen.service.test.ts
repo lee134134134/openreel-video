@@ -1,29 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import type { DatabaseSync } from "node:sqlite";
 import type { VideogenPlan } from "@openreel/plugin-sdk";
 import { VideogenService } from "./videogen.service";
-import type { SqliteService } from "../database/database.module";
-
-// Vite 5 does not yet recognize node:sqlite as an external builtin in tests.
-const { DatabaseSync: DatabaseSyncCtor } = require("node:sqlite") as typeof import("node:sqlite");
-
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS videogen_jobs (
-  id TEXT PRIMARY KEY,
-  state TEXT NOT NULL,
-  progress REAL NOT NULL DEFAULT 0,
-  stage TEXT,
-  error TEXT,
-  plan TEXT NOT NULL,
-  adapter_id TEXT,
-  project_id TEXT,
-  duration_sec REAL,
-  video_path TEXT,
-  warnings TEXT,
-  created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
-);
-`;
+import type { DatabaseService } from "../database/database.module";
+import { createTestDatabase } from "../database/testing";
 
 const plan: VideogenPlan = {
   options: { title: "Test", aspectRatio: "9:16", fps: 30, resolution: 720 },
@@ -31,54 +10,50 @@ const plan: VideogenPlan = {
   estimatedDurationSec: 0,
 };
 
-function makeService(db: DatabaseSync): VideogenService {
-  const sqlite = {
-    get: () => db,
-    now: () => new Date().toISOString(),
-  } as unknown as SqliteService;
-  return new VideogenService(sqlite, null as never, null as never, null as never, null as never, null as never, null as never);
+function makeService(db: DatabaseService): VideogenService {
+  return new VideogenService(db, null as never, null as never, null as never, null as never, null as never, null as never);
 }
 
 describe("VideogenService project scoping", () => {
-  let db: DatabaseSync;
+  let db: DatabaseService;
   let service: VideogenService;
 
   beforeEach(() => {
-    db = new DatabaseSyncCtor(":memory:");
-    db.exec(SCHEMA);
+    db = createTestDatabase();
     service = makeService(db);
   });
 
-  afterEach(() => {
-    db.close();
+  afterEach(async () => {
+    await db.onModuleDestroy();
   });
 
-  it("list returns only jobs for the requested project id", () => {
-    service.create(plan, undefined, "p1");
-    service.create(plan, undefined, "p2");
-    service.create(plan);
+  it("list returns the project's jobs plus legacy unassigned jobs, never another project's", async () => {
+    await service.create(plan, undefined, "p1");
+    await service.create(plan, undefined, "p2");
+    await service.create(plan);
 
-    const p1Jobs = service.list("p1");
-    const allJobs = service.list();
+    const p1Jobs = await service.list("p1");
+    const allJobs = await service.list();
 
-    expect(p1Jobs).toHaveLength(1);
-    expect(p1Jobs[0].projectId).toBe("p1");
+    expect(p1Jobs).toHaveLength(2);
+    expect(p1Jobs.map((job) => job.projectId ?? null).sort()).toEqual([null, "p1"].sort());
+    expect(p1Jobs.some((job) => job.projectId === "p2")).toBe(false);
     expect(allJobs).toHaveLength(3);
   });
 
-  it("defaults plans without an aspect ratio to landscape 16:9", () => {
+  it("defaults plans without an aspect ratio to landscape 16:9", async () => {
     const withoutRatio = {
       ...plan,
       options: { ...plan.options, aspectRatio: undefined },
     } as unknown as VideogenPlan;
-    const job = service.create(withoutRatio);
+    const job = await service.create(withoutRatio);
     expect(job.plan.options.aspectRatio).toBe("16:9");
   });
 
-  it("pins the render resolution when VIDEOGEN_RESOLUTION is set", () => {
+  it("pins the render resolution when VIDEOGEN_RESOLUTION is set", async () => {
     process.env.VIDEOGEN_RESOLUTION = "720";
     try {
-      const job = service.create({
+      const job = await service.create({
         ...plan,
         options: { ...plan.options, resolution: 1080 },
       });
@@ -88,10 +63,10 @@ describe("VideogenService project scoping", () => {
     }
   });
 
-  it("keeps the plan resolution when VIDEOGEN_RESOLUTION is absent or invalid", () => {
+  it("keeps the plan resolution when VIDEOGEN_RESOLUTION is absent or invalid", async () => {
     process.env.VIDEOGEN_RESOLUTION = "not-a-number";
     try {
-      const job = service.create({
+      const job = await service.create({
         ...plan,
         options: { ...plan.options, resolution: 1080 },
       });
@@ -101,8 +76,8 @@ describe("VideogenService project scoping", () => {
     }
   });
 
-  it("keeps the continuity bible and per-scene keyframe beats", () => {
-    const job = service.create({
+  it("keeps the continuity bible and per-scene keyframe beats", async () => {
+    const job = await service.create({
       ...plan,
       continuityBible: "统一冷蓝晨光，35mm，深色大衣与通勤包",
       scenes: [{
@@ -117,21 +92,36 @@ describe("VideogenService project scoping", () => {
     expect(job.plan.scenes[0].beats).toEqual(["远景起幅", "镜头推近", "近景落幅"]);
   });
 
-  it("create stores project_id and exposes it on the DTO", () => {
-    const job = service.create(plan, undefined, "p1");
-
-    expect(job.projectId).toBe("p1");
-    expect(service.list("p1").map((item) => item.id)).toContain(job.id);
+  it("keeps every scene and long take instead of the old 12-shot/12s caps", async () => {
+    const job = await service.create({
+      ...plan,
+      scenes: Array.from({ length: 20 }, (_, index) => ({
+        index,
+        narration: `第 ${index} 镜`,
+        durationSec: 90,
+        visualPrompt: `画面 ${index}`,
+      })),
+    });
+    expect(job.plan.scenes).toHaveLength(20);
+    expect(job.plan.scenes[19].durationSec).toBe(90);
+    expect(job.plan.estimatedDurationSec).toBe(1800);
   });
 
-  it("listRecoverable returns only queued/running jobs", () => {
-    const running = service.create(plan);
-    const queued = service.create(plan);
-    const done = service.create(plan);
-    service.update(running.id, { state: "running" });
-    service.update(queued.id, { state: "queued" });
-    service.update(done.id, { state: "done" });
+  it("create stores project_id and exposes it on the DTO", async () => {
+    const job = await service.create(plan, undefined, "p1");
 
-    expect(service.listRecoverable().map((job) => job.id).sort()).toEqual([running.id, queued.id].sort());
+    expect(job.projectId).toBe("p1");
+    expect((await service.list("p1")).map((item) => item.id)).toContain(job.id);
+  });
+
+  it("listRecoverable returns only queued/running jobs", async () => {
+    const running = await service.create(plan);
+    const queued = await service.create(plan);
+    const done = await service.create(plan);
+    await service.update(running.id, { state: "running" });
+    await service.update(queued.id, { state: "queued" });
+    await service.update(done.id, { state: "done" });
+
+    expect((await service.listRecoverable()).map((job) => job.id).sort()).toEqual([running.id, queued.id].sort());
   });
 });

@@ -17,3 +17,4 @@ export * from "./adapters";
 export * from "./videogen";
 export * from "./render";
 export * from "./publish";
+export * from "./skills";

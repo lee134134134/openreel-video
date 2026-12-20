@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import type { SqliteService } from "../database/database.module";
+import type { DatabaseService } from "../database/database.module";
 import type { TtsChunkCache } from "./tts-chunk-cache";
 
 /**
@@ -7,7 +7,7 @@ import type { TtsChunkCache } from "./tts-chunk-cache";
  *
  * The chunk cache already keeps validated audio, but it does not answer
  * "which segment of which job ran, when, with what quality metrics". This
- * ledger records every segment's lifecycle in SQLite so a 25k-character job
+ * ledger records every segment's lifecycle in PostgreSQL so a 25k-character job
  * is fully auditable and resumable: a restarted server can see exactly what
  * was done, what failed and what is still pending.
  */
@@ -58,14 +58,14 @@ export interface TtsSegmentSummary {
 }
 
 export interface TtsSegmentLedger {
-  begin(jobId: string, segments: TtsSegmentPlanEntry[]): void;
-  running(jobId: string, key: string, attempt: number): void;
-  done(jobId: string, key: string, completion: TtsSegmentCompletion): void;
-  failed(jobId: string, key: string, error: string, issues?: unknown): void;
+  begin(jobId: string, segments: TtsSegmentPlanEntry[]): Promise<void>;
+  running(jobId: string, key: string, attempt: number): Promise<void>;
+  done(jobId: string, key: string, completion: TtsSegmentCompletion): Promise<void>;
+  failed(jobId: string, key: string, error: string, issues?: unknown): Promise<void>;
   /** Move a segment back to pending (stale running row, or its cached audio is gone). */
-  reset(jobId: string, key: string, reason?: string): void;
-  list(jobId: string): TtsSegmentRecord[];
-  summary(jobId: string): TtsSegmentSummary;
+  reset(jobId: string, key: string, reason?: string): Promise<void>;
+  list(jobId: string): Promise<TtsSegmentRecord[]>;
+  summary(jobId: string): Promise<TtsSegmentSummary>;
 }
 
 /**
@@ -99,83 +99,72 @@ function optionalNumber(value: number | null | undefined): number | undefined {
   return value === null || value === undefined ? undefined : Number(value);
 }
 
-export class SqliteTtsSegmentLedger implements TtsSegmentLedger {
-  constructor(private readonly sqlite: SqliteService) {}
+export class TtsSegmentLedgerStore implements TtsSegmentLedger {
+  constructor(private readonly db: DatabaseService) {}
 
-  begin(jobId: string, segments: TtsSegmentPlanEntry[]): void {
+  async begin(jobId: string, segments: TtsSegmentPlanEntry[]): Promise<void> {
     if (!jobId || !segments.length) return;
     try {
-      const db = this.sqlite.get();
-      const now = this.sqlite.now();
-      const upsert = db.prepare(
-        `INSERT INTO tts_job_segments
-           (job_id, segment_key, position, text_chars, status, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'pending', ?, ?)
-         ON CONFLICT(job_id, segment_key) DO UPDATE SET
-           position = excluded.position,
-           text_chars = excluded.text_chars,
-           updated_at = excluded.updated_at`,
-      );
-      db.exec("BEGIN");
-      try {
+      const now = this.db.now();
+      await this.db.transaction(async (tx) => {
         for (const segment of segments) {
-          upsert.run(jobId, segment.key, segment.position, segment.textChars, now, now);
+          await tx.run(
+            `INSERT INTO tts_job_segments
+               (job_id, segment_key, position, text_chars, status, created_at, updated_at)
+             VALUES (?, ?, ?, ?, 'pending', ?, ?)
+             ON CONFLICT(job_id, segment_key) DO UPDATE SET
+               position = excluded.position,
+               text_chars = excluded.text_chars,
+               updated_at = excluded.updated_at`,
+            [jobId, segment.key, segment.position, segment.textChars, now, now],
+          );
         }
-        db.exec("COMMIT");
-      } catch (err) {
-        db.exec("ROLLBACK");
-        throw err;
-      }
+      });
     } catch (err) {
       console.warn(`[tts] 记录分段计划失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
-  running(jobId: string, key: string, attempt: number): void {
+  async running(jobId: string, key: string, attempt: number): Promise<void> {
     if (!jobId) return;
     try {
-      const now = this.sqlite.now();
-      this.sqlite
-        .get()
-        .prepare(
-          `INSERT INTO tts_job_segments
-             (job_id, segment_key, position, text_chars, status, attempts, created_at, updated_at)
-           VALUES (?, ?, 0, 0, 'running', ?, ?, ?)
-           ON CONFLICT(job_id, segment_key) DO UPDATE SET
-             status = 'running',
-             attempts = ?,
-             error = NULL,
-             updated_at = excluded.updated_at`,
-        )
-        .run(jobId, key, Math.max(1, attempt), now, now, Math.max(1, attempt));
+      const now = this.db.now();
+      await this.db.run(
+        `INSERT INTO tts_job_segments
+           (job_id, segment_key, position, text_chars, status, attempts, created_at, updated_at)
+         VALUES (?, ?, 0, 0, 'running', ?, ?, ?)
+         ON CONFLICT(job_id, segment_key) DO UPDATE SET
+           status = 'running',
+           attempts = ?,
+           error = NULL,
+           updated_at = excluded.updated_at`,
+        [jobId, key, Math.max(1, attempt), now, now, Math.max(1, attempt)],
+      );
     } catch (err) {
       console.warn(`[tts] 记录分段开始失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
-  done(jobId: string, key: string, completion: TtsSegmentCompletion): void {
+  async done(jobId: string, key: string, completion: TtsSegmentCompletion): Promise<void> {
     if (!jobId) return;
     try {
-      const now = this.sqlite.now();
-      this.sqlite
-        .get()
-        .prepare(
-          `INSERT INTO tts_job_segments
-             (job_id, segment_key, position, text_chars, status, source, cache_key,
-              duration_sec, mean_volume_db, max_volume_db, issues, created_at, updated_at)
-           VALUES (?, ?, 0, 0, 'done', ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(job_id, segment_key) DO UPDATE SET
-             status = 'done',
-             source = excluded.source,
-             cache_key = excluded.cache_key,
-             duration_sec = excluded.duration_sec,
-             mean_volume_db = excluded.mean_volume_db,
-             max_volume_db = excluded.max_volume_db,
-             issues = excluded.issues,
-             error = NULL,
-             updated_at = excluded.updated_at`,
-        )
-        .run(
+      const now = this.db.now();
+      await this.db.run(
+        `INSERT INTO tts_job_segments
+           (job_id, segment_key, position, text_chars, status, source, cache_key,
+            duration_sec, mean_volume_db, max_volume_db, issues, created_at, updated_at)
+         VALUES (?, ?, 0, 0, 'done', ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(job_id, segment_key) DO UPDATE SET
+           status = 'done',
+           source = excluded.source,
+           cache_key = excluded.cache_key,
+           duration_sec = excluded.duration_sec,
+           mean_volume_db = excluded.mean_volume_db,
+           max_volume_db = excluded.max_volume_db,
+           issues = excluded.issues,
+           error = NULL,
+           updated_at = excluded.updated_at`,
+        [
           jobId,
           key,
           completion.source ?? null,
@@ -186,64 +175,61 @@ export class SqliteTtsSegmentLedger implements TtsSegmentLedger {
           completion.issues === undefined ? null : JSON.stringify(completion.issues),
           now,
           now,
-        );
+        ],
+      );
     } catch (err) {
       console.warn(`[tts] 记录分段完成失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
-  failed(jobId: string, key: string, error: string, issues?: unknown): void {
+  async failed(jobId: string, key: string, error: string, issues?: unknown): Promise<void> {
     if (!jobId) return;
     try {
-      const now = this.sqlite.now();
-      this.sqlite
-        .get()
-        .prepare(
-          `INSERT INTO tts_job_segments
-             (job_id, segment_key, position, text_chars, status, issues, error, created_at, updated_at)
-           VALUES (?, ?, 0, 0, 'failed', ?, ?, ?, ?)
-           ON CONFLICT(job_id, segment_key) DO UPDATE SET
-             status = 'failed',
-             issues = excluded.issues,
-             error = excluded.error,
-             updated_at = excluded.updated_at`,
-        )
-        .run(
+      const now = this.db.now();
+      await this.db.run(
+        `INSERT INTO tts_job_segments
+           (job_id, segment_key, position, text_chars, status, issues, error, created_at, updated_at)
+         VALUES (?, ?, 0, 0, 'failed', ?, ?, ?, ?)
+         ON CONFLICT(job_id, segment_key) DO UPDATE SET
+           status = 'failed',
+           issues = excluded.issues,
+           error = excluded.error,
+           updated_at = excluded.updated_at`,
+        [
           jobId,
           key,
           issues === undefined ? null : JSON.stringify(issues),
           error.slice(0, 1_000),
           now,
           now,
-        );
+        ],
+      );
     } catch (err) {
       console.warn(`[tts] 记录分段失败失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
-  reset(jobId: string, key: string, reason?: string): void {
+  async reset(jobId: string, key: string, reason?: string): Promise<void> {
     if (!jobId) return;
     try {
-      const now = this.sqlite.now();
-      this.sqlite
-        .get()
-        .prepare(
-          `UPDATE tts_job_segments
-           SET status = 'pending', error = ?, updated_at = ?
-           WHERE job_id = ? AND segment_key = ?`,
-        )
-        .run(reason ? reason.slice(0, 1_000) : null, now, jobId, key);
+      const now = this.db.now();
+      await this.db.run(
+        `UPDATE tts_job_segments
+         SET status = 'pending', error = ?, updated_at = ?
+         WHERE job_id = ? AND segment_key = ?`,
+        [reason ? reason.slice(0, 1_000) : null, now, jobId, key],
+      );
     } catch (err) {
       console.warn(`[tts] 重置分段状态失败: ${String((err as Error)?.message ?? err)}`);
     }
   }
 
-  list(jobId: string): TtsSegmentRecord[] {
+  async list(jobId: string): Promise<TtsSegmentRecord[]> {
     try {
-      const rows = this.sqlite
-        .get()
-        .prepare("SELECT * FROM tts_job_segments WHERE job_id = ? ORDER BY position, created_at")
-        .all(jobId) as LedgerRow[];
+      const rows = await this.db.query<LedgerRow>(
+        "SELECT * FROM tts_job_segments WHERE job_id = ? ORDER BY position, created_at",
+        [jobId],
+      );
       return rows.map((row) => ({
         jobId,
         key: String(row.segment_key ?? ""),
@@ -266,9 +252,9 @@ export class SqliteTtsSegmentLedger implements TtsSegmentLedger {
     }
   }
 
-  summary(jobId: string): TtsSegmentSummary {
+  async summary(jobId: string): Promise<TtsSegmentSummary> {
     const out: TtsSegmentSummary = { total: 0, pending: 0, running: 0, done: 0, failed: 0 };
-    for (const segment of this.list(jobId)) {
+    for (const segment of await this.list(jobId)) {
       out.total += 1;
       if (segment.status === "done") out.done += 1;
       else if (segment.status === "failed") out.failed += 1;
@@ -299,28 +285,28 @@ export interface TtsLedgerReconcileReport {
  * keeps resume exact: no segment is synthesized twice, none is skipped.
  * Cache keys are content hashes, so `sha1(cacheKey)` is the ledger key.
  */
-export function reconcileTtsLedger(
+export async function reconcileTtsLedger(
   ledger: TtsSegmentLedger,
   cache: Pick<TtsChunkCache, "get" | "keys">,
   jobId: string,
-): TtsLedgerReconcileReport {
+): Promise<TtsLedgerReconcileReport> {
   const report: TtsLedgerReconcileReport = { jobId, checked: 0, recovered: 0, reset: 0, relinked: 0 };
-  const segments = ledger.list(jobId);
+  const segments = await ledger.list(jobId);
   report.checked = segments.length;
   if (!segments.length) return report;
 
-  const cached = new Map<string, { cacheKey: string; entry: NonNullable<ReturnType<TtsChunkCache["get"]>> }>();
-  for (const cacheKey of cache.keys()) {
-    const entry = cache.get(cacheKey);
+  const cached = new Map<string, { cacheKey: string; entry: NonNullable<Awaited<ReturnType<TtsChunkCache["get"]>>> }>();
+  for (const cacheKey of await cache.keys()) {
+    const entry = await cache.get(cacheKey);
     if (entry && entry.durationSec > 0) cached.set(segmentKeyForCacheKey(cacheKey), { cacheKey, entry });
   }
 
   for (const segment of segments) {
     if (segment.status === "done") {
-      if (segment.cacheKey && cache.get(segment.cacheKey)) continue;
+      if (segment.cacheKey && (await cache.get(segment.cacheKey))) continue;
       const hit = cached.get(segment.key);
       if (hit) {
-        ledger.done(jobId, segment.key, {
+        await ledger.done(jobId, segment.key, {
           cacheKey: hit.cacheKey,
           durationSec: hit.entry.durationSec,
           meanVolumeDb: hit.entry.meanVolumeDb,
@@ -329,7 +315,7 @@ export function reconcileTtsLedger(
         });
         report.relinked += 1;
       } else {
-        ledger.reset(jobId, segment.key, "缓存音频已失效，需重新合成");
+        await ledger.reset(jobId, segment.key, "缓存音频已失效，需重新合成");
         report.reset += 1;
       }
       continue;
@@ -337,7 +323,7 @@ export function reconcileTtsLedger(
 
     const hit = cached.get(segment.key);
     if (hit) {
-      ledger.done(jobId, segment.key, {
+      await ledger.done(jobId, segment.key, {
         cacheKey: hit.cacheKey,
         durationSec: hit.entry.durationSec,
         meanVolumeDb: hit.entry.meanVolumeDb,
@@ -346,7 +332,7 @@ export function reconcileTtsLedger(
       });
       report.recovered += 1;
     } else if (segment.status === "running") {
-      ledger.reset(jobId, segment.key, "上次进程中断，未留下有效音频");
+      await ledger.reset(jobId, segment.key, "上次进程中断，未留下有效音频");
       report.reset += 1;
     }
   }

@@ -23,7 +23,7 @@ export class FilesController {
     const safeName = (filename || file.originalname || "media.bin").replace(/[^\w.\- ]+/g, "_");
     const abs = path.join(dir, `${Date.now()}-${safeName}`);
     fs.writeFileSync(abs, file.buffer);
-    const row = this.storage.register(abs, safeName, kind || "media", file.size);
+    const row = await this.storage.register(abs, safeName, kind || "media", file.size);
     return {
       id: row.id,
       filename: row.filename,
@@ -34,10 +34,10 @@ export class FilesController {
     };
   }
 
-  /** Registry of uploaded/generated media stored in SQLite. */
+  /** Registry of uploaded/generated media stored in PostgreSQL. */
   @Get("uploads")
-  list(@Query("kind") kind?: string): unknown {
-    return this.storage.list(kind).map((row) => ({
+  async list(@Query("kind") kind?: string): Promise<unknown> {
+    return (await this.storage.list(kind)).map((row) => ({
       id: row.id,
       filename: row.filename,
       kind: row.kind,
@@ -49,8 +49,8 @@ export class FilesController {
 
   /** Remove a registry entry and its file (e.g. an unsaved TTS draft). */
   @Delete("uploads/:id")
-  remove(@Param("id") id: string): unknown {
-    const row = this.storage.remove(id);
+  async remove(@Param("id") id: string): Promise<unknown> {
+    const row = await this.storage.remove(id);
     return { ok: true, id: row.id, filename: row.filename };
   }
 

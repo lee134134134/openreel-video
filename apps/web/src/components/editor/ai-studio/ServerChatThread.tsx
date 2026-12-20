@@ -1,8 +1,7 @@
 import { useEffect, useMemo, useRef, type JSX } from "react";
-import { AlertCircle, Bot, RefreshCw, Settings, Sparkles, X } from "@/icons/lucide-compat";
+import { AlertCircle, Bot, RefreshCw, Sparkles, X } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button, ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { useServerChatStore, type PlanArtifact, type ServerChatMessage } from "../../../stores/server-chat-store";
-import { useSettingsStore } from "../../../stores/settings-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { StoryboardPlanCard } from "./StoryboardPlanCard";
 import { RenderJobChip } from "./RenderJobChip";
@@ -50,7 +49,6 @@ export function ServerChatThread(): JSX.Element {
   const retryLast = useServerChatStore((state) => state.retryLast);
   const sending = useServerChatStore((state) => state.sending);
   const send = useServerChatStore((state) => state.send);
-  const openSettings = useSettingsStore((state) => state.openSettings);
   const scrollRef = useRef<HTMLDivElement>(null);
   const empty = items.length === 0;
 
@@ -103,7 +101,6 @@ export function ServerChatThread(): JSX.Element {
           </div>
           <div className="mt-2 flex justify-end gap-2">
             <Button label="重试" size="sm" variant="secondary" isDisabled={sending} onClick={() => void retryLast()} icon={<RefreshCw size={12} aria-hidden />} />
-            {error.status === 401 && <Button label="打开服务器设置" size="sm" variant="primary" onClick={() => openSettings("server")} icon={<Settings size={12} aria-hidden />} />}
           </div>
         </div>
       )}

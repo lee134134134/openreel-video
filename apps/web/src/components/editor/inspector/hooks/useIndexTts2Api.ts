@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest, resolveServerUrl, ServerApiError } from "../../../../services/server-ai/api";
+import { useProjectStore } from "../../../../stores/project-store";
 import type { TtsAudioFile } from "../tts-types";
 
 export interface IndexTts2Voice {
@@ -137,7 +138,16 @@ export function useIndexTts2Api(): {
     const created = await apiRequest<{ id: string }>("/tts/jobs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text, voiceId, adapterId: adapterFor(voiceId), speed, format: "mp3" }),
+      body: JSON.stringify({
+        text,
+        voiceId,
+        adapterId: adapterFor(voiceId),
+        speed,
+        format: "mp3",
+        // Lets the server link the finished audio to this project's draft,
+        // even when the page is refreshed or closed while it runs.
+        projectId: useProjectStore.getState().project?.id,
+      }),
       signal,
     });
     let pollFailures = 0;

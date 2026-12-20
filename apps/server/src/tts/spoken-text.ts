@@ -21,6 +21,7 @@ export function toSpokenNarration(input: string): string {
   text = stripAnnotationParentheticals(text);
   text = stripWrappingQuotes(text);
   text = collapseWhitespace(text);
+  text = normalizeMixedLanguageSpacing(text);
   text = polishSentences(text);
   return text.trim();
 }
@@ -49,6 +50,14 @@ function stripWrappingQuotes(text: string): string {
   return text
     .replace(/^[\s「『"“‘']*/, "")
     .replace(/[\s」』"”‘']*$/, "");
+}
+
+function normalizeMixedLanguageSpacing(text: string): string {
+  // Help TTS tokenization/prosody at Chinese<->Latin/number boundaries.
+  return text
+    .replace(/([\u4e00-\u9fff])([A-Za-z0-9])/g, "$1 $2")
+    .replace(/([A-Za-z0-9])([\u4e00-\u9fff])/g, "$1 $2")
+    .replace(/[ \t]{2,}/g, " ");
 }
 
 function collapseWhitespace(text: string): string {
@@ -113,4 +122,60 @@ function insertPauseNearMiddle(sentence: string): string {
 
 function isWordChar(char: string | undefined): boolean {
   return char !== undefined && /[A-Za-z0-9]/.test(char);
+}
+
+export interface TextIntegrityIssue {
+  code: "empty" | "missing_terminal_punct" | "dangling_ending" | "unbalanced_bracket" | "suspicious_short_tail";
+  message: string;
+}
+
+const DANGLING_END_RE =
+  /(?:[等及与和的地得在把被将对向给从比按由跟而但或且并则即很更最太]|以及|还有|例如|比如|包括|因为|所以|如果|虽然|由于|阻塞)$/;
+
+export function validateSpokenTextIntegrity(input: string): TextIntegrityIssue[] {
+  const text = String(input ?? "").trim();
+  if (!text) return [{ code: "empty", message: "文本为空" }];
+  const issues: TextIntegrityIssue[] = [];
+
+  if (text.length >= 4 && !/[。！？!?…」”"')）\]】]$/.test(text)) {
+    if (DANGLING_END_RE.test(text)) {
+      issues.push({ code: "dangling_ending", message: "文本结尾疑似被截断（停在连接词/未完成成分上）" });
+    } else {
+      issues.push({ code: "missing_terminal_punct", message: "文本缺少句末标点，可能未完整收尾" });
+    }
+  }
+
+  const pairs: Array<[string, string]> = [
+    ["「", "」"],
+    ["（", "）"],
+    ["(", ")"],
+    ["[", "]"],
+    ["【", "】"],
+  ];
+  for (const [left, right] of pairs) {
+    const l = [...text].filter((ch) => ch === left).length;
+    const r = [...text].filter((ch) => ch === right).length;
+    if (l !== r) {
+      issues.push({ code: "unbalanced_bracket", message: `括号不成对（${left}${right}）` });
+      break;
+    }
+  }
+
+  if (/[，,：:、]$/.test(text)) {
+    issues.push({ code: "suspicious_short_tail", message: "文本以逗号/冒号结尾，疑似截断" });
+  }
+
+  return issues;
+}
+
+/**
+ * Ensure the narration ends with terminal punctuation so TTS can produce a
+ * natural sentence-final declination instead of an abrupt cut.
+ */
+export function ensureTerminalPunctuationForSpeech(input: string): string {
+  const text = String(input ?? "").trim();
+  if (!text) return "";
+  if (/[。！？!?…]$/.test(text)) return text;
+  if (/[」”"')）\]】]$/.test(text)) return text;
+  return `${text}。`;
 }

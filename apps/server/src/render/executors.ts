@@ -23,6 +23,12 @@ export function generateOutputPath(jobsDir: string, id: string, format: string):
   return path.join(jobsDir, `${id}.${format === "webm" ? "webm" : "mp4"}`);
 }
 
+/** Temp sibling that keeps the real extension, so ffmpeg still infers the muxer. */
+function partPath(output: string): string {
+  const ext = path.extname(output);
+  return ext ? `${output.slice(0, -ext.length)}.part${ext}` : `${output}.part`;
+}
+
 function isImagePath(filePath: string): boolean {
   return /\.(png|jpe?g|webp|gif)$/i.test(filePath);
 }
@@ -100,6 +106,11 @@ export async function executeRenderJob(
 ): Promise<RenderExecutionResult> {
   fs.mkdirSync(options.jobsDir, { recursive: true });
   const output = generateOutputPath(options.jobsDir, job.id, job.outputFormat);
+  // Encode into a sibling `.part` file and publish it with a rename. A crash
+  // or cancel can therefore never leave a truncated MP4 at the final URL that
+  // the next resume would mistake for a finished render.
+  const encodeTarget = partPath(output);
+  fs.rmSync(encodeTarget, { force: true });
   let args: string[];
   let totalDuration: number | undefined;
   if (job.kind === "transcode") {
@@ -110,7 +121,7 @@ export async function executeRenderJob(
     const transcode = (payload.transcodeOptions ?? payload) as Record<string, unknown>;
     args = buildTranscodeArgs({
       input,
-      output,
+      output: encodeTarget,
       crf: numberValue(transcode.crfLevel ?? transcode.crf),
       preset: transcode.preset ? String(transcode.preset) : undefined,
       scaleWidth: numberValue(transcode.scaleWidth),
@@ -159,7 +170,7 @@ export async function executeRenderJob(
     }
     totalDuration = segments.reduce((sum, segment) => sum + (segment.durationSec ?? (segment.endSec ?? 0) - (segment.startSec ?? 0)), 0);
     const assembleInput = {
-      output,
+      output: encodeTarget,
       segments,
       audioTracks,
       subtitles: (payload.subtitles ?? []) as AssemblySubtitleSpan[],
@@ -192,14 +203,21 @@ export async function executeRenderJob(
     throw new Error(`未知渲染任务类型: ${job.kind}`);
   }
   const report = options.onProgress ?? (() => undefined);
-  const result = await run(["-progress", "pipe:2", "-nostats", ...args], {
-    command: options.ffmpegPath,
-    signal: options.signal,
-    timeoutSec: Math.max(120, Math.min(3600, (totalDuration ?? 60) * 20)),
-    onStderr: progressReader(totalDuration, report),
-  });
-  if (result.code !== 0 || !fs.existsSync(output)) {
-    throw new Error(`FFmpeg 渲染失败 (code ${result.code}): ${result.stderr.slice(-1800)}`);
+  let result: Awaited<ReturnType<typeof run>>;
+  try {
+    result = await run(["-progress", "pipe:2", "-nostats", ...args], {
+      command: options.ffmpegPath,
+      signal: options.signal,
+      timeoutSec: Math.max(120, (totalDuration ?? 60) * 20),
+      onStderr: progressReader(totalDuration, report),
+    });
+    if (result.code !== 0 || !fs.existsSync(encodeTarget)) {
+      throw new Error(`FFmpeg 渲染失败 (code ${result.code}): ${result.stderr.slice(-1800)}`);
+    }
+    fs.renameSync(encodeTarget, output);
+  } catch (error) {
+    fs.rmSync(encodeTarget, { force: true });
+    throw error;
   }
   report(0.99);
   return { outputPath: output, outputUrl: `/api/files/jobs/${path.basename(output)}` };

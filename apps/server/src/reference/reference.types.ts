@@ -174,7 +174,7 @@ export function buildDeterministicAnalysis(input: {
     ? sentences.map((_, i) => (total / sentences.length) * i)
     : Array.from({ length: 4 }, (_, i) => (total / 4) * i);
 
-  const rhythm: ReferenceRhythmBeat[] = boundaries.slice(0, 12).map((start, position) => {
+  const rhythm: ReferenceRhythmBeat[] = boundaries.map((start, position) => {
     const next = boundaries[position + 1] ?? total;
     const durationSec = Math.max(0.5, Math.round((next - start) * 10) / 10);
     return {
@@ -206,7 +206,7 @@ export function normalizeRemixPlan(raw: unknown, input: { topic: string; title?:
   const options = (obj.options && typeof obj.options === "object" ? obj.options : {}) as Record<string, unknown>;
   const rawScenes = Array.isArray(obj.scenes) ? obj.scenes : [];
   const scenes: VideogenScenePlan[] = [];
-  rawScenes.slice(0, 12).forEach((item, position) => {
+  rawScenes.forEach((item, position) => {
     const scene = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
     const narration = asString(scene.narration, "", 800);
     const visualPrompt = asString(scene.visualPrompt ?? scene.visual, "", 1200);
@@ -215,7 +215,7 @@ export function normalizeRemixPlan(raw: unknown, input: { topic: string; title?:
       index: position,
       narration: narration || visualPrompt,
       subtitle: asString(scene.subtitle, "", 200) || undefined,
-      durationSec: asNumber(scene.durationSec, 4, 1, 60),
+      durationSec: asNumber(scene.durationSec, 4, 1, Number.MAX_SAFE_INTEGER),
       visualPrompt: visualPrompt || narration,
       motion: (["zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "dynamic"].includes(String(scene.motion))
         ? String(scene.motion)
@@ -248,11 +248,11 @@ export function normalizeRemixPlan(raw: unknown, input: { topic: string; title?:
 
 /** LLM 不可用时的确定性复刻：按参考节奏逐拍生成新主题分镜。 */
 export function buildDeterministicRemixPlan(analysis: ReferenceAnalysisPayload, input: RemixInput): VideogenPlan {
-  const source = analysis.rhythm.slice(0, Math.max(1, Math.min(input.sceneCount ?? analysis.rhythm.length, 12)));
+  const source = analysis.rhythm.slice(0, Math.max(1, input.sceneCount ?? analysis.rhythm.length));
   const scenes: VideogenScenePlan[] = source.map((beat, position) => ({
     index: position,
     narration: `${position === 0 ? `开场直给：` : ""}${input.topic}${beat.role === "cta" ? "，最后收束并给出行动号召" : ""}（第 ${position + 1} 拍：${beat.beat.slice(0, 60)}）`,
-    durationSec: Math.max(1, Math.min(60, beat.durationSec)),
+    durationSec: Math.max(1, beat.durationSec),
     visualPrompt: `围绕「${input.topic}」的写实画面，第 ${position + 1} 拍，${beat.camera ?? "镜头缓慢推近"}，自然光，主体清晰，与上一拍色调连续`,
     motion: (beat.camera?.includes("拉远") ? "zoom-out" : beat.camera?.includes("平移") ? "pan-left" : "zoom-in") as VideogenScenePlan["motion"],
     motionDescription: beat.camera ?? "镜头缓慢推近，轻微手持呼吸感",

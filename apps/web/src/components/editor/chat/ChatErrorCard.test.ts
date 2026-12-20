@@ -10,7 +10,7 @@ describe("formatChatError", () => {
     ).toMatchObject({
       title: "鉴权失败",
       message: "The API key is invalid",
-      action: "ai-editor",
+      action: null,
     });
   });
 
@@ -21,7 +21,7 @@ describe("formatChatError", () => {
       ),
     ).toMatchObject({
       title: "无法连接接口",
-      action: "ai-editor",
+      action: null,
     });
   });
 

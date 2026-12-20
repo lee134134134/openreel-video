@@ -14,9 +14,9 @@ import {
 const inputClass =
   "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
 const primaryButton =
-  "inline-flex items-center justify-center gap-1.5 rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50";
+  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50";
 const ghostButton =
-  "inline-flex items-center justify-center gap-1.5 rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
+  "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
 
 /**
  * 参考拆解 + 爆款复刻：粘贴文案或填参考片路径 → 拆解节奏/运镜入库 →

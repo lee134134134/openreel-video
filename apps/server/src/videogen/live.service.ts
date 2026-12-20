@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import type { VideogenPlan } from "@openreel/plugin-sdk";
+import type { SkillInput, VideogenPlan } from "@openreel/plugin-sdk";
 import { ScriptService } from "./script.service";
 
 export interface LivePlanInput {
@@ -16,6 +16,8 @@ export interface LivePlanInput {
   voiceId?: string;
   aspectRatio?: "16:9" | "9:16" | "1:1";
   targetDurationSec?: number;
+  /** Creative skills for the script/plan pass (口播 category + general). */
+  skills?: SkillInput[];
 }
 
 const OUTFITS: Record<string, string> = {
@@ -78,6 +80,7 @@ export class LiveService {
       targetDurationSec: input.targetDurationSec ?? 30,
       aspectRatio: (input.aspectRatio ?? "9:16") as any,
       styleHint: `photoreal digital presenter, talking head, ${persona.appearance}, ${outfit}, ${scene}`,
+      skills: input.skills,
     });
     const plan = base.plan;
     // Inject the face reference and outfit into characters/scenes so cinematic adapter

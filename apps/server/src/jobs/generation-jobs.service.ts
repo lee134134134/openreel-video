@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 
 export type GenerationJobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
 
@@ -32,28 +32,25 @@ export interface GenerationJobPatch<TState = unknown, TOutput = unknown> {
 /**
  * Durable registry for multi-step AI generations (script, script split,
  * storyboard, audio, ...). Long CPU/LLM work keeps a JSON checkpoint in
- * SQLite after every step; a restarted server re-queues the row and resumes
- * from that checkpoint instead of starting over.
+ * PostgreSQL after every step; a restarted server re-queues the row and
+ * resumes from that checkpoint instead of starting over.
  */
 @Injectable()
 export class GenerationJobsService {
-  constructor(private readonly sqlite: SqliteService) {}
+  constructor(private readonly db: DatabaseService) {}
 
-  create<TInput>(
+  async create<TInput>(
     kind: string,
     input: TInput,
     options: { projectId?: string; parentId?: string; stage?: string } = {},
-  ): GenerationJob<TInput> {
+  ): Promise<GenerationJob<TInput>> {
     const id = crypto.randomUUID();
-    const now = this.sqlite.now();
-    this.sqlite
-      .get()
-      .prepare(
-        `INSERT INTO generation_jobs
-           (id, kind, status, stage, progress, input, state, output, error, project_id, parent_id, created_at, updated_at)
-         VALUES (?, ?, 'queued', ?, 0, ?, NULL, NULL, NULL, ?, ?, ?, ?)`,
-      )
-      .run(
+    const now = this.db.now();
+    await this.db.run(
+      `INSERT INTO generation_jobs
+         (id, kind, status, stage, progress, input, state, output, error, project_id, parent_id, created_at, updated_at)
+       VALUES (?, ?, 'queued', ?, 0, ?, NULL, NULL, NULL, ?, ?, ?, ?)`,
+      [
         id,
         kind,
         options.stage ?? null,
@@ -62,74 +59,64 @@ export class GenerationJobsService {
         options.parentId ?? null,
         now,
         now,
-      );
-    return this.get<TInput>(id)!;
+      ],
+    );
+    return (await this.get<TInput>(id))!;
   }
 
-  get<TInput = unknown, TState = unknown, TOutput = unknown>(
+  async get<TInput = unknown, TState = unknown, TOutput = unknown>(
     id: string,
-  ): GenerationJob<TInput, TState, TOutput> | undefined {
-    const row = this.sqlite
-      .get()
-      .prepare("SELECT * FROM generation_jobs WHERE id = ?")
-      .get(id) as Record<string, unknown> | undefined;
+  ): Promise<GenerationJob<TInput, TState, TOutput> | undefined> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM generation_jobs WHERE id = ?", [id]);
     return row ? this.toJob<TInput, TState, TOutput>(row) : undefined;
   }
 
-  list<TInput = unknown, TState = unknown, TOutput = unknown>(
+  async list<TInput = unknown, TState = unknown, TOutput = unknown>(
     kind?: string,
     limit = 50,
-  ): Array<GenerationJob<TInput, TState, TOutput>> {
+  ): Promise<Array<GenerationJob<TInput, TState, TOutput>>> {
     const rows = kind
-      ? (this.sqlite
-          .get()
-          .prepare("SELECT * FROM generation_jobs WHERE kind = ? ORDER BY created_at DESC LIMIT ?")
-          .all(kind, limit) as Array<Record<string, unknown>>)
-      : (this.sqlite
-          .get()
-          .prepare("SELECT * FROM generation_jobs ORDER BY created_at DESC LIMIT ?")
-          .all(limit) as Array<Record<string, unknown>>);
+      ? await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs WHERE kind = ? ORDER BY created_at DESC LIMIT ?",
+          [kind, limit],
+        )
+      : await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs ORDER BY created_at DESC LIMIT ?",
+          [limit],
+        );
     return rows.map((row) => this.toJob<TInput, TState, TOutput>(row));
   }
 
-  listRecoverable<TInput = unknown, TState = unknown, TOutput = unknown>(
+  async listRecoverable<TInput = unknown, TState = unknown, TOutput = unknown>(
     kind?: string,
-  ): Array<GenerationJob<TInput, TState, TOutput>> {
+  ): Promise<Array<GenerationJob<TInput, TState, TOutput>>> {
     const rows = kind
-      ? (this.sqlite
-          .get()
-          .prepare(
-            "SELECT * FROM generation_jobs WHERE kind = ? AND status IN ('queued', 'running') ORDER BY created_at ASC",
-          )
-          .all(kind) as Array<Record<string, unknown>>)
-      : (this.sqlite
-          .get()
-          .prepare(
-            "SELECT * FROM generation_jobs WHERE status IN ('queued', 'running') ORDER BY created_at ASC",
-          )
-          .all() as Array<Record<string, unknown>>);
+      ? await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs WHERE kind = ? AND status IN ('queued', 'running') ORDER BY created_at ASC",
+          [kind],
+        )
+      : await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs WHERE status IN ('queued', 'running') ORDER BY created_at ASC",
+        );
     return rows.map((row) => this.toJob<TInput, TState, TOutput>(row));
   }
 
-  update<TState = unknown, TOutput = unknown>(
+  async update<TState = unknown, TOutput = unknown>(
     id: string,
     patch: GenerationJobPatch<TState, TOutput>,
-  ): GenerationJob | undefined {
-    const current = this.get(id);
+  ): Promise<GenerationJob | undefined> {
+    const current = await this.get(id);
     if (!current) return undefined;
     const next = {
       ...current,
       ...patch,
-      updatedAt: this.sqlite.now(),
+      updatedAt: this.db.now(),
     };
-    this.sqlite
-      .get()
-      .prepare(
-        `UPDATE generation_jobs SET
-           status = ?, stage = ?, progress = ?, state = ?, output = ?, error = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
+    await this.db.run(
+      `UPDATE generation_jobs SET
+         status = ?, stage = ?, progress = ?, state = ?, output = ?, error = ?, updated_at = ?
+       WHERE id = ?`,
+      [
         next.status,
         next.stage ?? null,
         next.progress,
@@ -138,7 +125,8 @@ export class GenerationJobsService {
         next.error ?? null,
         next.updatedAt,
         id,
-      );
+      ],
+    );
     return this.get(id);
   }
 

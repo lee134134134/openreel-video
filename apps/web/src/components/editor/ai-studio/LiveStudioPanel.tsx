@@ -4,6 +4,7 @@ import { useProjectStore } from "../../../stores/project-store";
 import { apiRequest } from "../../../services/server-ai/api";
 import { uploadSourceFile } from "../../../services/server-ai/agents";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { useSkillsStore } from "../../../stores/skills-store";
 
 const OUTFITS = [
   { id: "casual", label: "休闲" },
@@ -63,6 +64,7 @@ export function LiveStudioPanel(): JSX.Element {
           outfit,
           aspectRatio: aspect,
           projectId,
+          skills: useSkillsStore.getState().activeSkillInputs("oral"),
         }),
       });
       setMsg(`已创建数字人口播任务：${job.id}（分段生成中，可在“视频创作”里查看进度/成片）`);

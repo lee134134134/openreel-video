@@ -3,6 +3,8 @@
  * artifacts the compositor consumes. Shared by server pipeline and web UI.
  */
 
+import type { SkillInput } from "./skills";
+
 export interface VideogenInputField {
   key: string;
   label: string;
@@ -181,6 +183,8 @@ export interface AdaptArticleArgs {
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;
   language?: string;
+  /** Creative skills to follow while writing the screenplay/shot list. */
+  skills?: SkillInput[];
   /**
    * Ordered key images supplied by the user (absolute paths or /api/files URLs).
    * `auto` uses them verbatim as scene keyframes when there is one per scene,

@@ -54,13 +54,13 @@ export class PublishController {
 
   @Post("records/:id/cancel")
   async cancel(@Param("id") id: string): Promise<unknown> {
-    this.state.updateRecord(id, { state: "canceled", error: "用户已取消" });
-    return this.state.getRecord(id);
+    await this.state.updateRecord(id, { state: "canceled", error: "用户已取消" });
+    return await this.state.getRecord(id);
   }
 
   @Get("records/:id/metrics")
   async metrics(@Param("id") id: string): Promise<unknown> {
-    const record = this.state.getRecord(id);
+    const record = await this.state.getRecord(id);
     if (!record) return { error: "not_found" };
     // P2-2 scaffold: pluggable platform metrics adapters can fill this later.
     return {
@@ -78,10 +78,10 @@ export class PublishController {
   }
 
   @Put("credentials/:connectorId")
-  credentials(@Param("connectorId") connectorId: string, @Body() body: Record<string, unknown>): unknown {
+  async credentials(@Param("connectorId") connectorId: string, @Body() body: Record<string, unknown>): Promise<unknown> {
     this.state.ensureNotLocked();
     if (!this.registry.has(connectorId)) return { error: "unknown_connector" };
-    this.state.setCredentials(connectorId, body ?? {});
+    await this.state.setCredentials(connectorId, body ?? {});
     return { ok: true };
   }
 
@@ -91,7 +91,7 @@ export class PublishController {
   }
 
   @Post("oauth/:connectorId/authorize")
-  authorize(@Param("connectorId") connectorId: string): unknown {
+  authorize(@Param("connectorId") connectorId: string): Promise<unknown> {
     return this.publish.authorizeUrl(connectorId);
   }
 
@@ -185,7 +185,7 @@ export class PublishModule implements OnModuleInit, OnModuleDestroy {
       description: "查询已提交的发布记录状态（按记录 id）",
       parameters: { type: "object", properties: { recordId: { type: "string" } }, required: ["recordId"] },
       execute: async (args) => {
-        const record = this.state.getRecord(String(args.recordId ?? ""));
+        const record = await this.state.getRecord(String(args.recordId ?? ""));
         if (!record) throw new Error("发布记录不存在");
         try {
           return await this.publish.recordStatus(record.id);

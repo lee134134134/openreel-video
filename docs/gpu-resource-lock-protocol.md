@@ -63,3 +63,16 @@ The mutex is the directory `<GPU_LOCK_DIR>/gpu.lock`, created with an atomic
 - Priority is advisory (kept in `owner.json` for diagnostics); the mutex is
   FIFO-by-arrival, which is enough for a single-user workstation.
 - Status can be read without acquiring: parse `owner.json` if present.
+
+## Current callers in `apps/server`
+
+| Caller | File | `kind` | Priority (advisory) |
+| --- | --- | --- | --- |
+| ComfyUI workflows (image / video / lipsync) | `src/videogen/comfyui/service.ts` (`runLocked`) | `comfyui` | 3 |
+| FastMetal-5B-QAD T2V adapter (M6 / `fastmetal` route only) | `src/videogen/fastmetal/service.ts` (`generateVideo`) | `fastmetal` | 2 |
+| Local indexTTS2 synthesis | `src/tts/indextts2.adapter.ts` | `indextts2` | 4 |
+
+- All three use `owner = openreel-server:<pid>`.
+- The indexTTS2 adapter skips the lock when every configured endpoint is remote (`indexTts2HasLocalEndpoint() === false`).
+- The FastMetal adapter wraps submit → poll → download in one `gpuLock.withLock(...)` call; on timeout it calls `/api/stop` before releasing.
+- Hardware routing (`src/videogen/device-route.ts`) decides whether FastMetal/ComfyUI video is invoked at all: Intel → `legacy` (no local video diffusion), Apple Silicon ≥30GB → `fastmetal` (T2V first, ComfyUI fallback), shown at `GET /api/videogen/device` and in `/api/health`'s `device` field.

@@ -2,7 +2,7 @@ import { Injectable, BadRequestException, Logger } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import * as path from "node:path";
 import { StorageService } from "../storage/storage.service";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { PublishRegistry } from "../registry/registry.module";
 import { PublishStateService } from "./publish-state.service";
 import type { PublishRequest, PublishResult, PublishStatus } from "@openreel/plugin-sdk";
@@ -40,24 +40,23 @@ export class PublishService {
     private readonly registry: PublishRegistry,
     private readonly state: PublishStateService,
     private readonly storage: StorageService,
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
   ) {}
 
-  mergedCredentials(connectorId: string): Record<string, unknown> {
-    return { ...this.state.envCredentials(connectorId), ...this.state.getCredentials(connectorId) };
+  async mergedCredentials(connectorId: string): Promise<Record<string, unknown>> {
+    return { ...this.state.envCredentials(connectorId), ...(await this.state.getCredentials(connectorId)) };
   }
 
   /** Resolve absolute media path from uploadId, videogenJobId, or direct path. */
-  resolveVideoPath(input: Pick<PublishHttpInput, "uploadId" | "videogenJobId" | "videoPath">): string {
+  async resolveVideoPath(input: Pick<PublishHttpInput, "uploadId" | "videogenJobId" | "videoPath">): Promise<string> {
     if (input.uploadId) {
-      const upload = this.storage.get(input.uploadId);
+      const upload = await this.storage.get(input.uploadId);
       return upload.path;
     }
     if (input.videogenJobId) {
-      const db = this.sqlite.get();
-      const row = db.prepare("SELECT video_path FROM videogen_jobs WHERE id = ?").get(input.videogenJobId) as
-        | Record<string, unknown>
-        | undefined;
+      const row = await this.db.get<Record<string, unknown>>("SELECT video_path FROM videogen_jobs WHERE id = ?", [
+        input.videogenJobId,
+      ]);
       const stored = row?.video_path === undefined || row?.video_path === null ? null : String(row.video_path);
       if (!stored) throw new BadRequestException("该生成任务尚未产出成片，请等待渲染完成");
       return this.absolutize(stored);
@@ -79,22 +78,22 @@ export class PublishService {
   async publish(input: PublishHttpInput): Promise<unknown> {
     this.state.ensureNotLocked();
     const adapter = this.registry.get(input.connectorId);
-    const creds = this.mergedCredentials(adapter.id);
+    const creds = await this.mergedCredentials(adapter.id);
     const requestedVia = input.requestedVia ?? "panel";
     const scheduledAt = this.normalizeSchedule(input.startTimeISO);
     const idempotencyKey = this.idempotencyKey(input, scheduledAt);
 
-    const existing = this.state.findByIdempotencyKey(idempotencyKey);
+    const existing = await this.state.findByIdempotencyKey(idempotencyKey);
     if (existing && !["failed", "canceled"].includes(existing.state)) {
       return existing;
     }
 
     let videoPath: string;
     try {
-      videoPath = this.resolveVideoPath(input);
+      videoPath = await this.resolveVideoPath(input);
     } catch (err) {
       const message = err instanceof BadRequestException ? err.message : String(err);
-      this.state.recordPublish({
+      await this.state.recordPublish({
         connectorId: adapter.id,
         platform: adapter.platform,
         title: input.title,
@@ -110,7 +109,7 @@ export class PublishService {
 
     const validation = await safeValidate(adapter, creds);
     if (!validation.ok) {
-      this.state.recordPublish({
+      await this.state.recordPublish({
         connectorId: adapter.id,
         platform: adapter.platform,
         title: input.title,
@@ -126,7 +125,7 @@ export class PublishService {
 
     const requiresManual = MANUAL_CONFIRM_CONNECTORS.has(adapter.id);
     if (scheduledAt && new Date(scheduledAt).getTime() > Date.now() + 30_000) {
-      return this.state.recordPublish({
+      return await this.state.recordPublish({
         connectorId: adapter.id,
         platform: adapter.platform,
         title: input.title,
@@ -139,7 +138,7 @@ export class PublishService {
       });
     }
     if (requiresManual && !input.manualConfirm) {
-      return this.state.recordPublish({
+      return await this.state.recordPublish({
         connectorId: adapter.id,
         platform: adapter.platform,
         title: input.title,
@@ -162,7 +161,7 @@ export class PublishService {
       coverPath: input.coverPath,
       requestedVia,
     };
-    const uploading = this.state.recordPublish({
+    const uploading = await this.state.recordPublish({
       connectorId: adapter.id,
       platform: adapter.platform,
       title: input.title,
@@ -176,17 +175,17 @@ export class PublishService {
     });
     try {
       const result = await adapter.publish(request, creds as never);
-      this.state.updateRecord(uploading.id, {
+      await this.state.updateRecord(uploading.id, {
         state: result.state ?? "published",
         platformPostId: result.platformPostId,
         url: result.url,
         error: "",
         audit: { event: "published", result: { platformPostId: result.platformPostId, url: result.url, state: result.state } },
       });
-      return this.state.getRecord(uploading.id);
+      return await this.state.getRecord(uploading.id);
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
-      this.state.updateRecord(uploading.id, {
+      await this.state.updateRecord(uploading.id, {
         state: "failed",
         error: message,
         audit: { event: "failed", message },
@@ -208,16 +207,16 @@ export class PublishService {
   }
 
   async confirm(recordId: string): Promise<unknown> {
-    const record = this.state.getRecord(recordId);
+    const record = await this.state.getRecord(recordId);
     if (!record) throw new BadRequestException(`记录不存在: ${recordId}`);
     if (!["awaiting_manual_confirm", "scheduled", "failed"].includes(record.state)) return record;
     this.state.ensureNotLocked();
     const adapter = this.registry.get(record.connectorId);
-    const creds = this.mergedCredentials(adapter.id);
+    const creds = await this.mergedCredentials(adapter.id);
     const validation = await safeValidate(adapter, creds);
     if (!validation.ok) throw new BadRequestException(validation.message || "凭据缺失或无效");
     const videoPath = this.absolutize(record.videoPath);
-    this.state.updateRecord(record.id, { state: "uploading", error: "", attemptCount: (record.attemptCount ?? 0) + 1, audit: { event: "manual_confirm_uploading" } });
+    await this.state.updateRecord(record.id, { state: "uploading", error: "", attemptCount: (record.attemptCount ?? 0) + 1, audit: { event: "manual_confirm_uploading" } });
     try {
       const result = await adapter.publish({
         startTimeISO: new Date().toISOString(),
@@ -226,27 +225,27 @@ export class PublishService {
         videoPath,
         requestedVia: record.requestedVia ?? "panel",
       }, creds as never);
-      this.state.updateRecord(record.id, {
+      await this.state.updateRecord(record.id, {
         state: result.state ?? "published",
         platformPostId: result.platformPostId,
         url: result.url,
         error: "",
         audit: { event: "published", result: { platformPostId: result.platformPostId, url: result.url, state: result.state } },
       });
-      return this.state.getRecord(record.id);
+      return await this.state.getRecord(record.id);
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
-      this.state.updateRecord(record.id, { state: "failed", error: message, audit: { event: "failed", message } });
+      await this.state.updateRecord(record.id, { state: "failed", error: message, audit: { event: "failed", message } });
       throw err;
     }
   }
 
   async runDueScheduled(): Promise<void> {
-    const due = this.state.listRecords().filter((r) => r.state === "scheduled" && r.scheduledAt && Date.parse(r.scheduledAt) <= Date.now());
+    const due = (await this.state.listRecords()).filter((r) => r.state === "scheduled" && r.scheduledAt && Date.parse(r.scheduledAt) <= Date.now());
     for (const record of due) {
       try {
         if (MANUAL_CONFIRM_CONNECTORS.has(record.connectorId)) {
-          this.state.updateRecord(record.id, { state: "awaiting_manual_confirm", error: "", audit: { event: "schedule_due_manual_gate" } });
+          await this.state.updateRecord(record.id, { state: "awaiting_manual_confirm", error: "", audit: { event: "schedule_due_manual_gate" } });
           continue;
         }
         await this.confirm(record.id);
@@ -256,13 +255,13 @@ export class PublishService {
     }
   }
 
-  authorizeUrl(connectorId: string): { url: string } {
+  async authorizeUrl(connectorId: string): Promise<{ url: string }> {
     const adapter = this.registry.get(connectorId);
     if (!adapter.oauth) {
       throw new BadRequestException(`连接器 ${connectorId} 不使用 OAuth 授权流程`);
     }
     const callback = `http://localhost:${this.settingsPort()}/api/publish/oauth/${adapter.id}/callback`;
-    return { url: adapter.oauth.authorizeUrl(this.mergedCredentials(adapter.id) as never, callback) };
+    return { url: adapter.oauth.authorizeUrl((await this.mergedCredentials(adapter.id)) as never, callback) };
   }
 
   async oauthCallback(connectorId: string, code: string): Promise<{ ok: boolean; message: string }> {
@@ -270,7 +269,7 @@ export class PublishService {
     if (!adapter.oauth) throw new BadRequestException(`连接器 ${connectorId} 不使用 OAuth`);
     const callback = `http://localhost:${this.settingsPort()}/api/publish/oauth/${adapter.id}/callback`;
     try {
-      await adapter.oauth.exchangeCode(this.mergedCredentials(adapter.id) as never, code, callback);
+      await adapter.oauth.exchangeCode((await this.mergedCredentials(adapter.id)) as never, code, callback);
       return { ok: true, message: "授权完成" };
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
@@ -279,8 +278,8 @@ export class PublishService {
     }
   }
 
-  recordStatus(recordId: string): Promise<PublishStatus> {
-    const record = this.state.getRecord(recordId);
+  async recordStatus(recordId: string): Promise<PublishStatus> {
+    const record = await this.state.getRecord(recordId);
     if (!record) throw new BadRequestException(`记录不存在: ${recordId}`);
     const adapter = this.registry.get(record.connectorId);
     const result = {
@@ -289,10 +288,9 @@ export class PublishService {
       state: record.state,
       raw: undefined,
     } as PublishResult;
-    return adapter.status(result).then((status) => {
-      this.state.updateRecord(record.id, { state: status.state });
-      return status;
-    });
+    const status = await adapter.status(result);
+    await this.state.updateRecord(record.id, { state: status.state });
+    return status;
   }
 
   private settingsPort(): number {

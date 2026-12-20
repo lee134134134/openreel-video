@@ -54,7 +54,7 @@ export async function listReferenceAnalyses(query?: string): Promise<ReferenceAn
   const payload = await apiRequest<{ ok: boolean; items: ReferenceAnalysis[] }>(
     `/reference/analyses${q ? `?q=${encodeURIComponent(q)}` : ""}`,
   );
-  return payload.items ?? [];
+  return Array.isArray(payload?.items) ? payload.items : [];
 }
 
 export async function analyzeReference(input: AnalyzeReferenceRequest): Promise<ReferenceAnalysis> {

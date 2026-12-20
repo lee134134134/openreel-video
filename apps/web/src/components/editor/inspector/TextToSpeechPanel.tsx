@@ -8,6 +8,7 @@ import {
   FileText,
   Upload,
   Pencil,
+  Check,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
@@ -29,14 +30,26 @@ import { useTtsActions } from "./hooks/useTtsActions";
 import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
-import { getScriptDraft, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
 import { apiRequest } from "../../../services/server-ai/api";
+import { useTtsAudioStore } from "../../../stores/tts-store";
 import type { ElevenLabsVoice } from "./tts-types";
 
 /** Target spoken length for an oral script generated from a document. */
 const MIN_ORAL_CHARS = 25_000;
-/** Above this length the server-side long-form pipeline is used. */
-const LONG_FORM_THRESHOLD = 1_200;
+
+/**
+ * Target-length presets for the oral script. The value is the minimum spoken
+ * character count the server aims for (Chinese speech ≈ 220 chars/minute).
+ */
+const ORAL_TARGET_PRESETS = [
+  { id: "60s", label: "短视频 60s", minChars: 220 },
+  { id: "3min", label: "3 分钟", minChars: 700 },
+  { id: "10min", label: "10 分钟", minChars: 2_200 },
+  { id: "long", label: "长文 2.5 万字", minChars: MIN_ORAL_CHARS },
+] as const;
+
+type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
 
 /**
  * Minimal TTS workspace: one document in, one oral script out, one voice track.
@@ -51,6 +64,9 @@ export const TextToSpeechPanel: React.FC = () => {
   const localTts = useIndexTts2Api();
   const ttsJobs = useTtsJobs();
   const hasLocalTts = localTts.available;
+  // A server-owned job survives refresh/unmount; this is what the panel shows
+  // after a reload instead of only an in-memory "生成中" spinner.
+  const activeTtsJob = ttsJobs.activeJobs[0];
 
   const [text, setText] = useState("");
   const [selectedVoice, setSelectedVoice] = useState("");
@@ -60,6 +76,7 @@ export const TextToSpeechPanel: React.FC = () => {
   const [isOralizing, setIsOralizing] = useState(false);
   const [oralizeElapsed, setOralizeElapsed] = useState(0);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
+  const [oralizeTarget, setOralizeTarget] = useState<number>(MIN_ORAL_CHARS);
   const [faceImage, setFaceImage] = useState("");
   const [voiceoverVideoBusy, setVoiceoverVideoBusy] = useState(false);
   const [voiceoverVideoResult, setVoiceoverVideoResult] = useState<string | null>(null);
@@ -69,8 +86,13 @@ export const TextToSpeechPanel: React.FC = () => {
   // Set as soon as the user changes the script: a late draft fetch must not
   // overwrite what they typed.
   const editedRef = useRef(false);
+  // Synchronous guard: state updates are async, so a fast double click could
+  // otherwise start two oralize requests before `isOralizing` renders.
+  const oralizeInFlightRef = useRef(false);
 
   // Restore the saved 口播稿 draft for this project after a refresh/remount.
+  // The chain is document -> script -> audio; the audio link is durable on the
+  // server, so re-fetch its bytes and put them back into the audio store.
   useEffect(() => {
     let cancelled = false;
     editedRef.current = false;
@@ -87,6 +109,25 @@ export const TextToSpeechPanel: React.FC = () => {
         setText(draft.script ?? "");
         setDocName(draft.docName ?? null);
         setDocSource(draft.docSource ?? "");
+        if (draft.audio?.voiceId) setSelectedVoice(draft.audio.voiceId);
+        if (draft.audio?.url) {
+          const held = useTtsAudioStore.getState();
+          // Keep fresher in-memory audio from this same project (e.g. a job
+          // that finished while the draft request was in flight).
+          if (held.projectId === projectId && held.generatedAudio) return;
+          const audio = draft.audio;
+          void fetchScriptAudio(audio)
+            .then((blob) => {
+              if (cancelled) return;
+              const current = useTtsAudioStore.getState();
+              if (current.projectId === projectId && current.generatedAudio) return;
+              current.setGeneratedAudio(blob, audio.uploadId, projectId);
+            })
+            .catch(() => undefined);
+        } else if (useTtsAudioStore.getState().projectId !== projectId) {
+          // This project has no saved audio: do not show another project's.
+          useTtsAudioStore.getState().clearAudio();
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -96,8 +137,8 @@ export const TextToSpeechPanel: React.FC = () => {
 
   // Persist quietly: a save failure is surfaced in the panel's error card but
   // never blocks editing or generation.
-  const persistDraft = (script: string): void => {
-    void saveScriptDraft({ projectId, script, docName, docSource }).catch((err: unknown) => {
+  const persistDraft = (fields: { script: string; docName?: string | null; docSource?: string | null }): void => {
+    void saveScriptDraft({ projectId, ...fields }).catch((err: unknown) => {
       setError(err instanceof Error ? err.message : "保存口播稿失败");
     });
   };
@@ -156,13 +197,11 @@ export const TextToSpeechPanel: React.FC = () => {
     text,
     allVoices: localVoices,
     favoriteVoices,
-    // Long scripts go through /tts/speak (markdown normalization + chunking);
-    // short input keeps the direct /tts/synthesize path.
+    // Every synthesis goes through the server-side /tts/jobs queue: the CPU
+    // service can take minutes even for a short paragraph, and a synchronous
+    // request would lose its progress on refresh or a panel unmount.
     generateWithLocalTts: hasLocalTts
-      ? (content, voiceId, signal) =>
-          content.length > LONG_FORM_THRESHOLD
-            ? localTts.generateLong(content, voiceId, undefined, signal)
-            : localTts.generate(content, voiceId)
+      ? (content, voiceId, signal) => localTts.generateLong(content, voiceId, undefined, signal)
       : undefined,
     setText,
     setError,
@@ -185,7 +224,7 @@ export const TextToSpeechPanel: React.FC = () => {
     setText(scriptDraft);
     setOralizeNote(null);
     setScriptOpen(false);
-    persistDraft(scriptDraft);
+    persistDraft({ script: scriptDraft, docName, docSource });
   };
 
   const pickDocument = async (file: File | null): Promise<void> => {
@@ -202,16 +241,21 @@ export const TextToSpeechPanel: React.FC = () => {
       setDocName(file.name);
       setDocSource(content);
       setText("");
+      // Persist the first link of the chain immediately: a refresh right
+      // after the upload must not lose the document.
+      persistDraft({ script: "", docName: file.name, docSource: content });
     } catch (err) {
       setError(err instanceof Error ? err.message : "读取文档失败");
     }
   };
 
-  const handleOralize = async (targetMinChars: number = MIN_ORAL_CHARS): Promise<void> => {
+  const handleOralize = async (targetMinChars: number = oralizeTarget): Promise<void> => {
+    if (oralizeInFlightRef.current) return;
     if (!docSource.trim()) {
       setError("请先上传 MD/文本 文档");
       return;
     }
+    oralizeInFlightRef.current = true;
     setIsOralizing(true);
     setError(null);
     setOralizeNote(null);
@@ -223,7 +267,7 @@ export const TextToSpeechPanel: React.FC = () => {
       });
       editedRef.current = true;
       setText(result.script);
-      persistDraft(result.script);
+      persistDraft({ script: result.script, docName, docSource });
       if (result.warning) {
         setOralizeNote(result.warning);
       } else if (!result.meetsMinimum) {
@@ -232,12 +276,18 @@ export const TextToSpeechPanel: React.FC = () => {
     } catch (err) {
       setError(err instanceof Error ? err.message : "生成口播稿失败");
     } finally {
+      oralizeInFlightRef.current = false;
       setIsOralizing(false);
     }
   };
 
+  const selectedOralPreset: OralTargetPreset =
+    ORAL_TARGET_PRESETS.find((preset) => preset.minChars === oralizeTarget) ??
+    ORAL_TARGET_PRESETS[ORAL_TARGET_PRESETS.length - 1];
+
   const generateDisabled =
     isGenerating ||
+    Boolean(activeTtsJob) ||
     isOralizing ||
     !text.trim() ||
     !selectedVoice ||
@@ -300,6 +350,10 @@ export const TextToSpeechPanel: React.FC = () => {
         </Card>
       )}
 
+      {/* Server-owned jobs first: after a refresh this is where the running
+          generation and its progress reappear. */}
+      <TtsJobsCard jobs={[...ttsJobs.activeJobs, ...ttsJobs.recentJobs]} onLoad={ttsJobs.loadResult} onRetry={ttsJobs.retry} onCancel={ttsJobs.cancel} />
+
       {/* 第一步：MD 文档 -> 口播稿 */}
       <Card variant="default" padding={2} className="space-y-2 border border-border/70">
         <div className="flex min-w-0 items-center justify-between gap-2">
@@ -315,6 +369,7 @@ export const TextToSpeechPanel: React.FC = () => {
             variant="secondary"
             size="sm"
             onClick={() => fileRef.current?.click()}
+            isDisabled={isOralizing}
             className="shrink-0 text-[9px]"
           />
           <input
@@ -334,11 +389,39 @@ export const TextToSpeechPanel: React.FC = () => {
             源文档 {docSource.length.toLocaleString()} 字 · 将分段改写为口语化口播稿
           </Text>
         )}
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
+              目标时长
+            </Text>
+            <Text type="supporting" color="secondary" className="text-[9px]">
+              已选：{selectedOralPreset.label} · 目标约 {selectedOralPreset.minChars.toLocaleString()} 字
+            </Text>
+          </div>
+          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="口播稿目标时长">
+            {ORAL_TARGET_PRESETS.map((preset) => {
+              const selected = oralizeTarget === preset.minChars;
+              return (
+                <Button
+                  key={preset.id}
+                  label={preset.label}
+                  variant={selected ? "primary" : "secondary"}
+                  size="sm"
+                  onClick={() => setOralizeTarget(preset.minChars)}
+                  isDisabled={isOralizing}
+                  aria-pressed={selected}
+                  endContent={selected ? <Check size={11} aria-hidden /> : undefined}
+                  className={`text-[9px] ${selected ? "ring-1 ring-primary/50" : ""}`}
+                />
+              );
+            })}
+          </div>
+        </div>
         <Button
           label={
             isOralizing
               ? `AI 改写中… ${oralizeElapsed}s`
-              : "AI 生成口播稿（默认 2.5 万字）"
+              : `AI 生成口播稿（${selectedOralPreset.label}）`
           }
           icon={
             isOralizing ? (
@@ -347,18 +430,28 @@ export const TextToSpeechPanel: React.FC = () => {
               <Sparkles size={13} aria-hidden />
             )
           }
-          variant="secondary"
+          variant="primary"
           size="md"
-          onClick={() => void handleOralize(MIN_ORAL_CHARS)}
+          onClick={() => void handleOralize(oralizeTarget)}
           isDisabled={isOralizing || !docSource.trim()}
           isLoading={isOralizing}
+          aria-busy={isOralizing}
           className="w-full"
         />
-        <div className="grid grid-cols-3 gap-1.5">
-          <Button label="短视频 60s" variant="secondary" size="sm" onClick={() => void handleOralize(220)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
-          <Button label="3 分钟" variant="secondary" size="sm" onClick={() => void handleOralize(700)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
-          <Button label="10 分钟" variant="secondary" size="sm" onClick={() => void handleOralize(2200)} isDisabled={isOralizing || !docSource.trim()} className="text-[9px]" />
-        </div>
+        {!docSource.trim() && (
+          <Text type="supporting" color="secondary" className="text-[9px]">
+            请先上传 .md / .txt 文档，生成按钮才会启用。
+          </Text>
+        )}
+        {isOralizing && (
+          <div className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 px-2 py-1.5">
+            <Loader2 size={12} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />
+            <Text type="supporting" className="text-[9px] leading-relaxed text-fg-2">
+              正在生成「{selectedOralPreset.label}」口播稿，已用时 {oralizeElapsed}s。
+              期间按钮不可重复点击，完成后会自动填入下方口播稿。
+            </Text>
+          </div>
+        )}
       </Card>
 
       {/* 第二步：口播稿（点击弹窗查看 / 编辑 / 保存） -> 语音 */}
@@ -409,8 +502,8 @@ export const TextToSpeechPanel: React.FC = () => {
       )}
 
       <Text type="supporting" color="secondary" className="text-[9px] leading-relaxed">
-        长文在服务端按句分段合成并缓存重复片段；本机 CPU 约 1 分钟/短句，2.5 万字可能需要数小时，
-        任务在后台运行，可切换页签，完成后音频会自动出现。
+        所有配音都在服务端后台按句分段合成并缓存重复片段；本机 CPU 约 1 分钟/短句，长文可能需要数小时。
+        刷新页面或切换页签后任务仍会继续，进度显示在顶部「后台配音任务」卡片，完成后点「载入结果」。
       </Text>
 
       <VoiceBrowser
@@ -440,12 +533,18 @@ export const TextToSpeechPanel: React.FC = () => {
         </Card>
       )}
 
-      <TtsJobsCard jobs={[...ttsJobs.activeJobs, ...ttsJobs.recentJobs]} onLoad={ttsJobs.loadResult} onRetry={ttsJobs.retry} onCancel={ttsJobs.cancel} />
-
       <Button
-        label={isGenerating ? "生成中…" : "生成语音（长文分段合成）"}
+        label={
+          activeTtsJob
+            ? activeTtsJob.status === "queued"
+              ? "排队中…"
+              : "生成中…"
+            : isGenerating
+              ? "生成中…"
+              : "生成语音（后台分段合成）"
+        }
         icon={
-          isGenerating ? (
+          isGenerating || activeTtsJob ? (
             <Loader2 size={14} className="animate-spin" aria-hidden />
           ) : (
             <Volume2 size={14} aria-hidden />
@@ -455,7 +554,7 @@ export const TextToSpeechPanel: React.FC = () => {
         size="md"
         onClick={generateSpeech}
         isDisabled={generateDisabled}
-        isLoading={isGenerating}
+        isLoading={isGenerating || Boolean(activeTtsJob)}
         className="w-full"
       />
 
@@ -527,7 +626,7 @@ export const TextToSpeechPanel: React.FC = () => {
         onOpenChange={(open) => {
           if (!open) setScriptOpen(false);
         }}
-        width={960}
+        width={1040}
       >
         <Layout
           header={
@@ -541,21 +640,29 @@ export const TextToSpeechPanel: React.FC = () => {
             />
           }
           content={
-            <LayoutContent className="flex flex-col p-4">
+            <LayoutContent className="flex flex-col p-5">
               <ToolcraftTextAreaControl
                 label="口播稿"
                 isLabelHidden
                 value={scriptDraft}
                 onChange={setScriptDraft}
                 placeholder="粘贴或编辑口播稿…"
-                rows={20}
+                rows={22}
                 width="100%"
+                inputClassName="resize-y border-border/80 bg-bg-1/80"
+                style={{
+                  minHeight: "58vh",
+                  padding: "16px",
+                  fontSize: "17px",
+                  lineHeight: 1.8,
+                  fontWeight: 400,
+                }}
               />
             </LayoutContent>
           }
           footer={
             <LayoutFooter hasDivider className="justify-between">
-              <Text type="supporting" color="secondary" className="text-[9px]">
+              <Text type="supporting" color="secondary" className="text-[11px]">
                 {draftChars.toLocaleString()} / {MIN_ORAL_CHARS.toLocaleString()} 字
               </Text>
               <div className="flex items-center gap-2">

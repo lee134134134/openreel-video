@@ -8,7 +8,7 @@ import { VideogenRegistry, PublishRegistry, TtsRegistry, type LocalVideogenAdapt
 import type { VideogenClip, VideogenScenePlan, VideogenInputValues } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
 import { decryptJsonSafe, encryptJson } from "../config/secret-box";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 
 export interface InstalledPluginInfo {
   id: string;
@@ -38,7 +38,7 @@ export class PluginLoaderService {
 
   constructor(
     public readonly settings: SettingsService,
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly videogen: VideogenRegistry,
     private readonly tts: TtsRegistry,
     private readonly publish: PublishRegistry,
@@ -48,7 +48,7 @@ export class PluginLoaderService {
     return this.settings.settings.pluginDir;
   }
 
-  listInstalled(): InstalledPluginInfo[] {
+  async listInstalled(): Promise<InstalledPluginInfo[]> {
     const out: InstalledPluginInfo[] = [];
     const root = this.dir;
     if (!existsSync(root)) return out;
@@ -67,7 +67,7 @@ export class PluginLoaderService {
           description: manifest.description,
           capabilities: manifest.capabilities,
           settings: manifest.settings?.map((s) => ({ key: s.key, label: s.label, type: s.type, required: s.required, options: s.options })),
-          enabled: this.isEnabled(manifest.id),
+          enabled: await this.isEnabled(manifest.id),
           valid: true,
           error: this.errors.get(manifest.id),
           dir,
@@ -90,36 +90,33 @@ export class PluginLoaderService {
 
   private errors = new Map<string, string>();
 
-  isEnabled(manifestId: string): boolean {
-    const row = this.sqlite.get().prepare("SELECT enabled FROM plugin_state WHERE manifest_id = ?").get(manifestId) as
-      | Record<string, unknown>
-      | undefined;
+  async isEnabled(manifestId: string): Promise<boolean> {
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT enabled FROM plugin_state WHERE manifest_id = ?",
+      [manifestId],
+    );
     if (!row) return true;
     return Number(row.enabled) !== 0;
   }
 
-  setEnabled(manifestId: string, enabled: boolean): void {
-    this.sqlite
-      .get()
-      .prepare(
-        "INSERT INTO plugin_state (manifest_id, enabled, credentials, updated_at) VALUES (?, ?, '{}', ?) ON CONFLICT(manifest_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
-      )
-      .run(manifestId, Number(enabled), this.sqlite.now());
+  async setEnabled(manifestId: string, enabled: boolean): Promise<void> {
+    await this.db.run(
+      "INSERT INTO plugin_state (manifest_id, enabled, credentials, updated_at) VALUES (?, ?, '{}', ?) ON CONFLICT(manifest_id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at",
+      [manifestId, Number(enabled), this.db.now()],
+    );
   }
 
-  setPluginCredentials(manifestId: string, values: Record<string, unknown>): void {
-    this.sqlite
-      .get()
-      .prepare(
-        "INSERT INTO plugin_state (manifest_id, enabled, credentials, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT(manifest_id) DO UPDATE SET credentials = excluded.credentials, updated_at = excluded.updated_at",
-      )
-      .run(manifestId, encryptJson(values ?? {}, this.settings.settings.secret), this.sqlite.now());
+  async setPluginCredentials(manifestId: string, values: Record<string, unknown>): Promise<void> {
+    await this.db.run(
+      "INSERT INTO plugin_state (manifest_id, enabled, credentials, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT(manifest_id) DO UPDATE SET credentials = excluded.credentials, updated_at = excluded.updated_at",
+      [manifestId, encryptJson(values ?? {}, this.settings.settings.secret), this.db.now()],
+    );
   }
 
   async loadAll(): Promise<{ loaded: string[]; failed: Array<{ id: string; error: string }> }> {
     const loaded: string[] = [];
     const failed: Array<{ id: string; error: string }> = [];
-    for (const info of this.listInstalled()) {
+    for (const info of await this.listInstalled()) {
       if (!info.valid) continue;
       try {
         await this.loadOne(info.dir, info.enabled);
@@ -152,8 +149,8 @@ export class PluginLoaderService {
     if (!plugin || typeof plugin.adapters !== "function") {
       throw new Error("插件入口必须导出 OpenReelPlugin（含 adapters(ctx)）");
     }
-    const enabled = this.isEnabled(manifest.id) && enabledDefault;
-    const ctx = this.buildContext(manifest, enabled, pluginDir);
+    const enabled = (await this.isEnabled(manifest.id)) && enabledDefault;
+    const ctx = await this.buildContext(manifest, enabled, pluginDir);
 
     const adapters = await plugin.adapters(ctx);
     if (enabled) {
@@ -193,13 +190,13 @@ export class PluginLoaderService {
   }
 
   async disable(manifestId: string): Promise<void> {
-    this.setEnabled(manifestId, false);
+    await this.setEnabled(manifestId, false);
     this.unload(manifestId);
   }
 
   async enable(manifestId: string): Promise<void> {
-    this.setEnabled(manifestId, true);
-    const info = this.listInstalled().find((i) => i.id === manifestId);
+    await this.setEnabled(manifestId, true);
+    const info = (await this.listInstalled()).find((i) => i.id === manifestId);
     if (!info || !info.valid) throw new Error(`插件无效或未安装: ${manifestId}`);
     this.unload(manifestId);
     await this.loadOne(info.dir, true);
@@ -218,8 +215,7 @@ export class PluginLoaderService {
     };
   }
 
-  buildContext(manifest: PluginManifest, enabled: boolean, _dir: string): PluginContext {
-    const db = this.sqlite.get();
+  async buildContext(manifest: PluginManifest, enabled: boolean, _dir: string): Promise<PluginContext> {
     const slug = manifest.id;
     const logger = {
       debug(msg: string, meta?: unknown) { console.debug(`[plugin ${slug}]`, msg, meta ?? ""); },
@@ -227,11 +223,12 @@ export class PluginLoaderService {
       warn(msg: string, meta?: unknown) { console.warn(`[plugin ${slug}]`, msg, meta ?? ""); },
       error(msg: string, meta?: unknown) { console.error(`[plugin ${slug}]`, msg, meta ?? ""); },
     };
-    const readCredentials = (): Record<string, unknown> => {
-      const readRow = (key: string): Record<string, unknown> => {
-        const row = db.prepare("SELECT credentials FROM plugin_state WHERE manifest_id = ?").get(key) as
-          | Record<string, unknown>
-          | undefined;
+    const readCredentials = async (): Promise<Record<string, unknown>> => {
+      const readRow = async (key: string): Promise<Record<string, unknown>> => {
+        const row = await this.db.get<Record<string, unknown>>(
+          "SELECT credentials FROM plugin_state WHERE manifest_id = ?",
+          [key],
+        );
         if (!row) return {};
         return decryptJsonSafe(String(row.credentials ?? ""), this.settings.settings.secret, (err) =>
           this.logger.warn(`凭据无法解密（${key}）：${err.message}`),
@@ -239,16 +236,17 @@ export class PluginLoaderService {
       };
       // match PublishStateService merging: tokens persisted via ctx.store live
       // under the plain id; Plugin Center form rows live under connector:<id>.
-      return { ...readRow(slug), ...readRow(`connector:${slug}`) };
+      return { ...(await readRow(slug)), ...(await readRow(`connector:${slug}`)) };
     };
-    const writeCredentials = (values: Record<string, unknown>): void => {
-      db.prepare(
+    const writeCredentials = async (values: Record<string, unknown>): Promise<void> => {
+      await this.db.run(
         "INSERT INTO plugin_state (manifest_id, enabled, credentials, updated_at) VALUES (?, 1, ?, ?) ON CONFLICT(manifest_id) DO UPDATE SET credentials = excluded.credentials, updated_at = excluded.updated_at",
-      ).run(slug, encryptJson(values, this.settings.settings.secret), this.sqlite.now());
+        [slug, encryptJson(values, this.settings.settings.secret), this.db.now()],
+      );
     };
     // Seed settings defaults: env OPENREEL_PLUGIN_<ID>_<FIELD> > store defaults.
     const seed: Record<string, unknown> = {
-      ...readCredentials(),
+      ...(await readCredentials()),
     };
     for (const field of manifest.settings ?? []) {
       const envKey = `OPENREEL_PLUGIN_${slug.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_${field.key.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
@@ -259,8 +257,8 @@ export class PluginLoaderService {
         seed[field.key] = field.default;
       }
     }
-    if (Object.keys(readCredentials()).length !== Object.keys(seed).length) {
-      writeCredentials(seed);
+    if (Object.keys(await readCredentials()).length !== Object.keys(seed).length) {
+      await writeCredentials(seed);
     }
     const dataDir = this.settings.settings.dataDir;
 
@@ -277,24 +275,24 @@ export class PluginLoaderService {
       },
       store: {
         async get<T = unknown>(key: string): Promise<T | null> {
-          const cs = readCredentials();
+          const cs = await readCredentials();
           return (cs[key] as T) ?? null;
         },
         async set<T = unknown>(key: string, value: T): Promise<void> {
-          const cs = readCredentials();
+          const cs = await readCredentials();
           cs[key] = value;
-          writeCredentials(cs);
+          await writeCredentials(cs);
         },
         async delete(key: string): Promise<void> {
-          const cs = readCredentials();
+          const cs = await readCredentials();
           delete cs[key];
-          writeCredentials(cs);
+          await writeCredentials(cs);
         },
         async getCredentials(): Promise<Record<string, unknown>> {
           return readCredentials();
         },
         async setCredentials(values: Record<string, unknown>): Promise<void> {
-          writeCredentials(values);
+          await writeCredentials(values);
         },
       },
       workspace: {

@@ -1,8 +1,8 @@
 import { Injectable, Logger } from "@nestjs/common";
-import type { GenerateVideogenPlanArgs, VideogenAspectRatio, VideogenCharacter, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { GenerateVideogenPlanArgs, SkillInput, VideogenAspectRatio, VideogenCharacter, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
 const ALLOWED_EMOTIONS = ["neutral", "calm", "gentle", "serious", "friendly"] as const;
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
-import { resolveSkillPrompt } from "../llm/skills";
+import { DEFAULT_SKILL_IDS, resolveSkillPrompt } from "../llm/skills";
 import { PromptDirectorService } from "./prompt-director.service";
 import { applyKeyImages, type KeyImageMode } from "./key-images";
 
@@ -13,7 +13,7 @@ export interface ProposePlanInput {
   styleHint?: string;
   language?: string;
   /** Creative skills to load for this plan. Defaults to the director skill. */
-  skills?: string[];
+  skills?: SkillInput[];
   /** User key images (absolute paths or /api/files URLs) attached to scenes. */
   keyImages?: string[];
   keyImageMode?: KeyImageMode;
@@ -21,7 +21,10 @@ export interface ProposePlanInput {
 
 const RATIOS: VideogenAspectRatio[] = ["16:9", "9:16", "1:1", "4:5"];
 const MOTIONS = ["zoom-in", "zoom-out", "pan-left", "pan-right", "pan-up", "pan-down", "dynamic", "static"] as const;
-const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
+const PLAN_MAX_TOKENS = Math.max(
+  4_000,
+  Number(process.env.VIDEOGEN_PLAN_MAX_TOKENS) || 12_000,
+);
 
 /**
  * Cinematic picture requirements. The product only ships one look: a
@@ -148,7 +151,7 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
     : request.aspectRatio ?? "16:9";
   const characters: VideogenCharacter[] = [];
   if (Array.isArray(raw.characters)) {
-    for (const entry of raw.characters.slice(0, 6)) {
+    for (const entry of raw.characters) {
       if (!entry || typeof entry !== "object") continue;
       const item = entry as Record<string, unknown>;
       const name = String(item.name ?? "").trim().slice(0, 60);
@@ -166,16 +169,18 @@ export function validatePlan(value: unknown, request: ProposePlanInput): Videoge
     }
   }
   const characterIds = new Set(characters.map((character) => character.id));
-  const wanted = clamp(Math.round(request.sceneCount ?? raw.scenes.length), 1, 12);
   const scenes: VideogenScenePlan[] = [];
   let total = 0;
-  for (const [position, entry] of raw.scenes.slice(0, wanted).entries()) {
-    if (total >= 300) break;
+  for (const [position, entry] of raw.scenes.entries()) {
     const item = (entry ?? {}) as Record<string, unknown>;
     const narration = String(item.narration ?? "").trim() || request.brief;
-    let durationSec = clamp(Number(item.durationSec) || 6, 2, 60);
-    durationSec = Math.min(durationSec, 300 - total);
-    if (durationSec < 2) break;
+    const rawDuration = Number(item.durationSec);
+    // Duration follows the narration/action length. There is deliberately no
+    // 60s per-shot cap and no 300s whole-film cut-off: those old limits
+    // silently deleted later shots and truncated long stories.
+    const durationSec = Number.isFinite(rawDuration) && rawDuration > 0
+      ? Math.max(2, rawDuration)
+      : Math.max(2, Math.round((narration.length / 4.5) * 10) / 10);
     const emotionRaw = String(item.emotion ?? "").trim().toLowerCase();
     const rawBeats = Array.isArray(item.beats) ? item.beats : [];
     const beats = rawBeats
@@ -304,21 +309,15 @@ export function fallbackPlan(request: ProposePlanInput): VideogenPlan {
     .map((sentence) => sentence.trim())
     .filter(Boolean);
   const requestedSeconds = Number(brief.match(/(\d+)\s*(?:秒|s\b|seconds?)/i)?.[1] ?? 0);
-  const totalSec = clamp(
-    requestedSeconds > 0 ? requestedSeconds : brief.length * 0.12,
-    4,
-    120,
-  );
+  // The deterministic fallback follows the source too: no 120s / 12-shot cap.
+  const totalSec = requestedSeconds > 0 ? requestedSeconds : Math.max(4, brief.length * 0.12);
   // 兜底分镜以文字句子为单位，避免同一句旁白在多个镜头里被重复配音。
-  const count = clamp(
-    Math.min(
-      Math.round(request.sceneCount ?? Math.min(6, Math.max(2, totalSec / 5))),
-      Math.max(1, sentences.length),
-    ),
-    1,
-    12,
-  );
-  const durationSec = clamp(totalSec / count, 2, 60);
+  const explicitCount = Number(request.sceneCount);
+  const requestedCount = Number.isFinite(explicitCount) && explicitCount > 0
+    ? Math.round(explicitCount)
+    : Math.max(1, Math.round(totalSec / 5));
+  const count = Math.max(1, Math.min(requestedCount, Math.max(1, sentences.length)));
+  const durationSec = Math.max(2, totalSec / count);
   const scenes: VideogenScenePlan[] = Array.from({ length: count }, (_, index) => {
     const shot = FALLBACK_SHOTS[index % FALLBACK_SHOTS.length];
     const sourceSentence = sentences[index % Math.max(1, sentences.length)] || clean;
@@ -384,22 +383,26 @@ export class ProposalService {
         // Empty model lets the client use the auto-discovered free model of
         // whichever account is currently active.
         model: "",
-        maxTokens: 6000,
+        maxTokens: PLAN_MAX_TOKENS,
         // Structured JSON: skip hidden reasoning so the whole budget goes to
         // the plan instead of a truncated reasoning trace.
         reasoningEffort: "low",
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的主体（人物/动物/物体），为每个主体写固定外观描述，后续镜头必须逐字复用；没有明确主体时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、主体、外观、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。每个场景2到60秒。如果用户只给一句简短画面描述（不是文章），就按该描述直接拍 1-3 个镜头，不要擅自扩写成长故事；narration 写一句自然可读的短旁白（不要复述“生成一个视频/做一个视频”这类指令），如果画面本身已足够表达也可以用极短的氛围旁白；visualPrompt 要把主体、动作、情绪、环境写具体，让图像模型能直接画出画面。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills?.length ? request.skills : DEFAULT_SKILL_IDS) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的主体（人物/动物/物体），为每个主体写固定外观描述，后续镜头必须逐字复用；没有明确主体时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、主体、外观、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。镜头数量由台词和关键分镜的需要决定，若请求里给了 sceneCount 仅作参考目标，不是上限；场景时长按台词长度与动作需要决定（至少 2 秒），不设固定上限。如果用户只给一句简短画面描述（不是文章），就按该描述直接拍 1-3 个镜头，不要擅自扩写成长故事；narration 写一句自然可读的短旁白（不要复述“生成一个视频/做一个视频”这类指令），如果画面本身已足够表达也可以用极短的氛围旁白；visualPrompt 要把主体、动作、情绪、环境写具体，让图像模型能直接画出画面。",
           },
-          { role: "user", content: JSON.stringify({ ...request, sceneCount: (() => {
-            const explicit = Number(request.sceneCount);
-            if (Number.isFinite(explicit) && explicit > 0) return clamp(Math.round(explicit), 1, 12);
-            const sec = Number(String(request.brief ?? "").match(/(\d+)\s*(?:秒|s\b|seconds?)/i)?.[1] ?? 0);
-            if (sec > 0) return clamp(Math.round(sec / 5), 1, 12);
-            return clamp(Math.round(Math.max(2, Math.min(6, String(request.brief ?? "").length / 80))), 1, 12);
-          })() }) },
+          {
+            role: "user",
+            content: JSON.stringify({
+              ...request,
+              // A caller-provided count is a soft target only. The model
+              // decides the real shot count from the narration and storyboard.
+              ...(Number(request.sceneCount) > 0
+                ? { sceneCount: Math.round(Number(request.sceneCount)) }
+                : {}),
+            }),
+          },
         ],
         label: "视频计划",
         extract: (content) => parsePlanResponse(content, request),
@@ -428,7 +431,7 @@ export class ProposalService {
 
   /** Revise an existing plan according to user feedback, keeping whatever
    * the user did not ask to change (title/voice/ratio unless touched). */
-  async revisePlan(base: VideogenPlan, feedback: string): Promise<VideogenPlan> {
+  async revisePlan(base: VideogenPlan, feedback: string, skills?: SkillInput[]): Promise<VideogenPlan> {
     const request: ProposePlanInput = {
       brief: `修订计划。修改要求：${feedback.trim() || "无具体要求，请优化节奏与画面描述"}`,
       aspectRatio: base.options?.aspectRatio,
@@ -440,14 +443,14 @@ export class ProposalService {
         // Empty model lets the client use the auto-discovered free model of
         // whichever account is currently active.
         model: "",
-        maxTokens: 6000,
+        maxTokens: PLAN_MAX_TOKENS,
         // Structured JSON: skip hidden reasoning so the whole budget goes to
         // the plan instead of a truncated reasoning trace.
         reasoningEffort: "low",
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt() + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。保留原有人物的固定外观，新增人物必须补全外观；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(skills?.length ? skills : DEFAULT_SKILL_IDS) + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。保留原有人物的固定外观，新增人物必须补全外观；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
           },
           { role: "user", content: JSON.stringify({ originalPlan: base, feedback: request.brief }) },
         ],

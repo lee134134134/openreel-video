@@ -28,10 +28,11 @@ describe("buildAttachmentContext", () => {
     expect(context).toContain("# 标题\n正文内容");
   });
 
-  it("clips oversized documents", () => {
-    const context = buildAttachmentContext([doc("x".repeat(60_001))]);
-    expect(context).toContain("已截断");
-    expect(context.length).toBeLessThan(60_100);
+  it("keeps oversized documents intact instead of silently clipping them", () => {
+    const content = "x".repeat(60_001);
+    const context = buildAttachmentContext([doc(content)]);
+    expect(context).toContain(content);
+    expect(context).not.toContain("已截断");
   });
 
   it("includes uploaded image urls and their vision descriptions", () => {

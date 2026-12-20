@@ -28,8 +28,12 @@ interface DirectedPayload {
   scenes?: unknown;
 }
 
-const MAX_CHARACTERS = 6;
 const ID_PATTERN = /[^a-z0-9_-]+/gi;
+const DEFAULT_DIRECTOR_BATCH_SIZE = 12;
+const DIRECTOR_MAX_TOKENS = Math.max(
+  4_000,
+  Number(process.env.VIDEOGEN_DIRECTOR_MAX_TOKENS) || 12_000,
+);
 
 function text(value: unknown, max: number): string {
   return String(value ?? "").trim().slice(0, max);
@@ -44,7 +48,7 @@ function parseCharacters(raw: unknown): VideogenCharacter[] {
   if (!Array.isArray(raw)) return [];
   const seen = new Set<string>();
   const characters: VideogenCharacter[] = [];
-  for (const entry of raw.slice(0, MAX_CHARACTERS)) {
+  for (const entry of raw) {
     if (!entry || typeof entry !== "object") continue;
     const item = entry as Record<string, unknown>;
     const name = text(item.name, 60);
@@ -63,6 +67,32 @@ function parseCharacters(raw: unknown): VideogenCharacter[] {
     });
   }
   return characters;
+}
+
+function mergeCharacters(
+  base: VideogenCharacter[],
+  extra: VideogenCharacter[],
+): VideogenCharacter[] {
+  const merged = [...base];
+  const byId = new Map(merged.map((character) => [character.id, character]));
+  for (const character of extra) {
+    const existing = byId.get(character.id);
+    if (existing) {
+      existing.appearance = existing.appearance || character.appearance;
+      existing.anchorPrompt = existing.anchorPrompt || character.anchorPrompt;
+      if (existing.seed === undefined) existing.seed = character.seed;
+      continue;
+    }
+    const sameName = merged.find((item) => item.name === character.name);
+    if (sameName) {
+      sameName.anchorPrompt = sameName.anchorPrompt || character.anchorPrompt;
+      if (sameName.seed === undefined) sameName.seed = character.seed;
+      continue;
+    }
+    byId.set(character.id, character);
+    merged.push(character);
+  }
+  return merged;
 }
 
 function mergeScene(
@@ -106,43 +136,63 @@ export class PromptDirectorService {
   async direct(plan: VideogenPlan): Promise<VideogenPlan> {
     const base = this.withDeterministicPacks(plan);
     if (!hasOpencodeCredentials(this.client)) return base;
-    try {
-      const payload = await this.complete(base);
-      const characters = parseCharacters(payload.characters);
-      const knownIds = new Set(characters.map((character) => character.id));
-      const directedScenes = Array.isArray(payload.scenes)
-        ? payload.scenes as DirectedScene[]
-        : [];
-      const byIndex = new Map<number, DirectedScene>();
-      directedScenes.forEach((entry, position) => {
-        const index = Number.isFinite(Number(entry?.index)) ? Number(entry.index) : position;
-        byIndex.set(index, entry);
-      });
-      const merged: VideogenPlan = {
-        ...base,
-        characters: characters.length ? characters : base.characters,
-        scenes: base.scenes.map((scene, position) =>
-          mergeScene(
-            { ...base, characters: characters.length ? characters : base.characters },
-            scene,
-            byIndex.get(scene.index) ?? byIndex.get(position),
-            knownIds.size ? knownIds : new Set((base.characters ?? []).map((character) => character.id)),
-          ),
-        ),
-      };
-      return {
-        ...merged,
-        characters: (merged.characters ?? []).map((character) => ({
-          ...character,
-          anchorPrompt: character.anchorPrompt || this.anchorPrompt(merged, character),
-        })),
-      };
-    } catch (error) {
-      this.logger.warn(
-        `提示词导演失败，使用确定性提示词: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
-      );
-      return base;
+    let characters = base.characters ?? [];
+    const directedByIndex = new Map<number, DirectedScene>();
+    // Batch size is an LLM output-budget concern, not a shot-count cap. The
+    // loop covers every scene, so a 100-shot film still gets prompts.
+    const batchSize = Math.max(
+      1,
+      Math.floor(Number(process.env.VIDEOGEN_DIRECTOR_BATCH_SIZE) || DEFAULT_DIRECTOR_BATCH_SIZE),
+    );
+    for (let start = 0; start < base.scenes.length; start += batchSize) {
+      const batch = base.scenes.slice(start, start + batchSize);
+      try {
+        const payload = await this.complete(
+          { ...base, characters },
+          batch,
+          start,
+          base.scenes.length,
+        );
+        characters = mergeCharacters(characters, parseCharacters(payload.characters));
+        const directedScenes = Array.isArray(payload.scenes)
+          ? payload.scenes as DirectedScene[]
+          : [];
+        directedScenes.forEach((entry, position) => {
+          // Models sometimes renumber each batch from 0 and sometimes echo the
+          // global index. Resolve both without dropping a prompt.
+          const local = Number.isFinite(Number(entry?.index)) ? Number(entry.index) : position;
+          const target = batch[local]
+            ?? batch.find((scene) => scene.index === local)
+            ?? batch[position];
+          if (target) directedByIndex.set(target.index, entry);
+        });
+      } catch (error) {
+        this.logger.warn(
+          `提示词导演第 ${start + 1}-${start + batch.length} 镜失败，使用确定性提示词: ${String((error as Error)?.message ?? error).slice(0, 240)}`,
+        );
+      }
     }
+    const knownIds = new Set(characters.map((character) => character.id));
+    const fallbackIds = new Set((base.characters ?? []).map((character) => character.id));
+    const merged: VideogenPlan = {
+      ...base,
+      characters: characters.length ? characters : base.characters,
+      scenes: base.scenes.map((scene, position) =>
+        mergeScene(
+          { ...base, characters: characters.length ? characters : base.characters },
+          scene,
+          directedByIndex.get(scene.index) ?? directedByIndex.get(position),
+          knownIds.size ? knownIds : fallbackIds,
+        ),
+      ),
+    };
+    return {
+      ...merged,
+      characters: (merged.characters ?? []).map((character) => ({
+        ...character,
+        anchorPrompt: character.anchorPrompt || this.anchorPrompt(merged, character),
+      })),
+    };
   }
 
   /** Fill every missing promptPack without calling any model. */
@@ -172,9 +222,14 @@ export class PromptDirectorService {
     ].filter(Boolean).join("\n").slice(0, 1_200);
   }
 
-  private async complete(plan: VideogenPlan): Promise<DirectedPayload> {
+  private async complete(
+    plan: VideogenPlan,
+    scenes: VideogenScenePlan[],
+    start: number,
+    total: number,
+  ): Promise<DirectedPayload> {
     const structured = await completeStructuredJson(this.client, {
-      maxTokens: 5_000,
+      maxTokens: DIRECTOR_MAX_TOKENS,
       reasoningEffort: "low",
       messages: [
         {
@@ -183,6 +238,7 @@ export class PromptDirectorService {
             "你是电影分镜的提示词导演（prompt director），负责把分镜计划规范化为可直接交给本地 ComfyUI / SDXL / Flux / Wan 模型的提示词。",
             "任务：1) 为反复出现的人物建立角色圣经（固定外观描述、锚点肖像提示词、固定 seed）；2) 为每个镜头写 imagePrompt（画面：地点、时间/天气、人物、服装、动作、道具、光线方向、景别、焦段、构图）；3) 写 videoPrompt（单镜头内连续动作 + 单一运镜，强调从首帧无缝开始、不跳切、不换场）；4) 写 negativePrompt（排除文字、水印、卡通、换脸、身份漂移、闪烁、畸形肢体、违背物理的运动）。",
             "硬要求：同一人物在不同镜头中的外观描述必须逐字一致；不改变用户已写的 narration、durationSec、motion；不新增镜头；不输出 Markdown 或解释。",
+            "分批要求：输入可能只包含全片的一部分镜头；只处理给定范围内的镜头，characters 只列本次新增或本次出现的人物，已有角色沿用输入里的 id。",
             "语言要求：imagePrompt、videoPrompt、negativePrompt、appearance、anchorPrompt 一律用英文（图像/视频模型的 CLIP 只理解英文）；narration 等用户可见文本保持原语言。",
             "一致性要求：相邻镜头保持场景/服装/光线/色调连续；动作要符合物理常识（重力、接触、惯性），避免瞬移与肢体扭曲；运镜与动作节奏匹配 narration 时长。",
             "只输出严格 JSON：{characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,characters:[角色id],imagePrompt,videoPrompt,negativePrompt,seed}]}。",
@@ -196,7 +252,8 @@ export class PromptDirectorService {
             title: plan.options?.title,
             continuityBible: plan.continuityBible,
             characters: plan.characters ?? [],
-            scenes: plan.scenes.map((scene) => ({
+            sceneRange: `${start + 1}-${start + scenes.length} / ${total}`,
+            scenes: scenes.map((scene) => ({
               index: scene.index,
               narration: scene.narration,
               subtitle: scene.subtitle,
@@ -209,7 +266,7 @@ export class PromptDirectorService {
           }),
         },
       ],
-      label: "提示词导演",
+      label: `提示词导演（${start + 1}-${start + scenes.length}/${total}）`,
       validate: (raw) => {
         if (!raw || typeof raw !== "object") throw new Error("提示词导演没有返回 JSON 对象");
         return raw as DirectedPayload;

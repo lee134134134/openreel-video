@@ -115,7 +115,7 @@ export function ServerChatComposer(): JSX.Element {
         }
         if (kind === "doc") {
           if (file.size > MAX_DOC_BYTES) {
-            toast.error("文档过大", `${file.name} 超过 1 MB`);
+            toast.error("文档过大", `${file.name} 超过 ${Math.round(MAX_DOC_BYTES / 1_000_000)} MB`);
             continue;
           }
           const content = await file.text();

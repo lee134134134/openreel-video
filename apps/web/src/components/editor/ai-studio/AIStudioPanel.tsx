@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { Plus, Settings, Sparkles, X, AudioLines, Radio, Loader2, Film } from "@/icons/lucide-compat";
+import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film } from "@/icons/lucide-compat";
 
 import {
   ToolcraftIconButton as IconButton,
   ToolcraftPopover,
   ToolcraftSwitchControl,
 } from "@openreel/ui";
+import { SKILL_CATEGORIES, skillsForCategory, type SkillCategory } from "@openreel/plugin-sdk";
 import { ChatModeSwitch } from "../chat/ChatModeSwitch";
 import { useProjectStore } from "../../../stores/project-store";
 import { useServerChatStore } from "../../../stores/server-chat-store";
-import { useSettingsStore } from "../../../stores/settings-store";
+import { useSkillsStore } from "../../../stores/skills-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { ServerUnreachableBanner } from "./ServerUnreachableBanner";
 import { ServerChatThread } from "./ServerChatThread";
@@ -23,18 +24,26 @@ import { toast } from "../../../stores/notification-store";
 
 type StudioTab = "chat" | "tts" | "oral" | "reference";
 
+/** Which skill category the current studio tab consumes. */
+const SKILL_CATEGORY_BY_TAB: Record<StudioTab, SkillCategory> = {
+  chat: "video",
+  tts: "tts",
+  oral: "oral",
+  reference: "general",
+};
+
 export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Element {
   const [tab, setTab] = useState<StudioTab>("chat");
   const health = useServerChatStore((state) => state.health);
   const checking = useServerChatStore((state) => state.checkingHealth);
   const checkHealth = useServerChatStore((state) => state.checkHealth);
   const startNewChat = useServerChatStore((state) => state.startNewChat);
-  const skills = useServerChatStore((state) => state.skills);
-  const toggleSkill = useServerChatStore((state) => state.toggleSkill);
+  const customSkills = useSkillsStore((state) => state.customSkills);
+  const enabled = useSkillsStore((state) => state.enabled);
+  const toggleSkill = useSkillsStore((state) => state.toggleSkill);
   const sending = useServerChatStore((state) => state.sending);
   const loadJobs = useVideogenJobsStore((state) => state.loadJobs);
   const resetJobs = useVideogenJobsStore((state) => state.resetJobs);
-  const openSettings = useSettingsStore((state) => state.openSettings);
   const projectId = useProjectStore((state) => state.project.id);
   const syncProject = useServerChatStore((state) => state.syncProject);
   const { activeJobs } = useTtsJobs();
@@ -75,6 +84,14 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
     }
   }, [resetJobs, startNewChat]);
 
+  const skillCategory = SKILL_CATEGORY_BY_TAB[tab];
+  const categoryInfo = SKILL_CATEGORIES.find((entry) => entry.id === skillCategory);
+  const availableSkills = [
+    ...skillsForCategory(skillCategory, customSkills),
+    ...(skillCategory === "general" ? [] : skillsForCategory("general", customSkills)),
+  ];
+  const anySkillEnabled = enabled[skillCategory].length > 0 || enabled.general.length > 0;
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-bg-1">
       <header className="flex shrink-0 items-center gap-1.5 border-b border-border px-2.5 py-2">
@@ -87,17 +104,27 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
             alignment="end"
             width={286}
             content={
-              <div className="p-3">
-                <div className="mb-2 text-[12px] font-semibold text-fg">创作技能</div>
+              <div className="max-h-[340px] overflow-y-auto p-3">
+                <div className="mb-1 text-[12px] font-semibold text-fg">
+                  创作技能 · {categoryInfo?.label ?? "通用"}
+                </div>
                 <p className="mb-2 text-[11px] leading-relaxed text-fg-muted">
-                  技能会在分镜生成时自动加载，统一旁白语气与电影写实摄影风格。
+                  {categoryInfo?.description} 技能会在请求时自动注入，约束大模型的输出。
                 </p>
-                <ToolcraftSwitchControl
-                  label="电影导演 · 写实摄影（默认加载）"
-                  description="自动设计镜头、光线与运镜，统一写实电影质感"
-                  checked={skills.includes("director")}
-                  onCheckedChange={() => toggleSkill("director")}
-                />
+                <div className="space-y-2">
+                  {availableSkills.map((skill) => (
+                    <ToolcraftSwitchControl
+                      key={skill.id}
+                      label={`${skill.name}${skill.category === "general" && skillCategory !== "general" ? "（通用）" : ""}`}
+                      description={skill.description}
+                      checked={enabled[skill.category].includes(skill.id)}
+                      onCheckedChange={() => toggleSkill(skill.category, skill.id)}
+                    />
+                  ))}
+                  {availableSkills.length === 0 && (
+                    <p className="text-[11px] text-fg-muted">该分类还没有技能。</p>
+                  )}
+                </div>
               </div>
             }
           >
@@ -105,11 +132,10 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
               label="创作技能"
               icon={<Sparkles size={14} aria-hidden />}
               size="sm"
-              variant={skills.length ? "primary" : "ghost"}
+              variant={anySkillEnabled ? "primary" : "ghost"}
             />
           </ToolcraftPopover>
           <IconButton label="新创作" icon={<Plus size={14} aria-hidden />} size="sm" variant="ghost" isDisabled={sending} onClick={() => { void handleNewCreation(); }} />
-          <IconButton label="服务器设置" icon={<Settings size={14} aria-hidden />} size="sm" variant="ghost" onClick={() => openSettings("server")} />
           {onClose && <IconButton label="关闭" icon={<X size={14} aria-hidden />} size="sm" variant="ghost" onClick={onClose} />}
         </div>
       </header>

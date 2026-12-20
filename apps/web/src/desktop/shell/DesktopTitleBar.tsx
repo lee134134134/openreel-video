@@ -16,7 +16,7 @@ export function DesktopTitleBar({ platform, children }: { platform: string; chil
       >
         <OpenReelMark size={17} className="text-accent" />
         <span className="truncate text-[13px] font-semibold tracking-tight text-fg">
-          Open Video
+          RunReel Video
         </span>
       </div>
       <div

@@ -20,10 +20,10 @@ services:
       INDEXTTS2_SAY_VOICE: Tingting
       # Prosody/emotion tuning: more sampling diversity and a stronger, more
       # focused emotion vector. Override from the shell or a compose .env file.
-      INDEXTTS2_TEMPERATURE: ${INDEXTTS2_TEMPERATURE:-0.9}
-      INDEXTTS2_TOP_P: ${INDEXTTS2_TOP_P:-0.9}
-      INDEXTTS2_TOP_K: ${INDEXTTS2_TOP_K:-50}
-      INDEXTTS2_EMO_GAIN: ${INDEXTTS2_EMO_GAIN:-1.5}
+      INDEXTTS2_TEMPERATURE: ${INDEXTTS2_TEMPERATURE:-0.8}
+      INDEXTTS2_TOP_P: ${INDEXTTS2_TOP_P:-0.85}
+      INDEXTTS2_TOP_K: ${INDEXTTS2_TOP_K:-40}
+      INDEXTTS2_EMO_GAIN: ${INDEXTTS2_EMO_GAIN:-1.25}
       INDEXTTS2_EMO_SPARSITY: ${INDEXTTS2_EMO_SPARSITY:-2}
       # Auxiliary models (w2v-bert, campplus, bigvgan) are auto-downloaded into
       # /models/hf_cache on first load, so the model dir must stay writable.

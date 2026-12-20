@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Module, Param, Post, Res } from "@nestjs/common";
 import type { Response } from "express";
-import type { AgentEvent, LlmChatMessage } from "@openreel/plugin-sdk";
+import type { AgentEvent, LlmChatMessage, SkillInput } from "@openreel/plugin-sdk";
 import { OpencodeClient, type OpencodeClientConfig } from "./opencode.client";
 import { AgentLoopService } from "./agent-loop.service";
 import { ToolRegistry } from "./tool-registry.service";
@@ -22,13 +22,13 @@ export class AgentController {
   ) {}
 
   @Post("session")
-  createSession(@Body() body: { title?: string }): { id: string } {
+  createSession(@Body() body: { title?: string }): Promise<{ id: string }> {
     return this.sessions.createSession(body.title?.trim() || "New chat");
   }
 
   @Post("stream")
   async stream(
-    @Body() body: { sessionId?: string; message?: string; model?: string; history?: LlmChatMessage[]; skills?: string[] },
+    @Body() body: { sessionId?: string; message?: string; model?: string; history?: LlmChatMessage[]; skills?: SkillInput[]; projectId?: string },
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -48,14 +48,13 @@ export class AgentController {
     try {
       let sessionId = body.sessionId;
       if (!sessionId) {
-        sessionId = this.sessions.createSession(body.message?.slice(0, 40) || "New chat").id;
+        sessionId = (await this.sessions.createSession(body.message?.slice(0, 40) || "New chat")).id;
       }
       send({ type: "session", sessionId });
       if (body.message) {
-        this.sessions.append(sessionId, "user", body.message);
+        await this.sessions.append(sessionId, "user", body.message);
       }
-      const persisted: LlmChatMessage[] = this.sessions
-        .messages(sessionId)
+      const persisted: LlmChatMessage[] = (await this.sessions.messages(sessionId))
         .map((m) => ({ role: m.role, content: m.content } as LlmChatMessage));
       const history = body.history?.length ? body.history : persisted;
 
@@ -64,6 +63,7 @@ export class AgentController {
         sessionId,
         model: body.model,
         skills: body.skills,
+        projectId: body.projectId,
       })) {
         if (closed) break;
         if (evt.type === "message") {
@@ -72,7 +72,7 @@ export class AgentController {
         send(evt);
       }
       if (assistantBuffer.trim()) {
-        this.sessions.append(sessionId, "assistant", assistantBuffer.trim());
+        await this.sessions.append(sessionId, "assistant", assistantBuffer.trim());
       }
     } catch (err) {
       send({ type: "error", message: String((err as Error)?.message ?? err) });
@@ -82,7 +82,7 @@ export class AgentController {
   }
 
   @Get("sessions")
-  listSessions(): unknown {
+  listSessions(): Promise<unknown> {
     return this.sessions.listSessions();
   }
 }
@@ -92,7 +92,7 @@ export class AgentSessionsController {
   constructor(private readonly sessions: ChatSessionsService) {}
 
   @Get("session/:id/messages")
-  messages(@Param("id") id: string): unknown {
+  messages(@Param("id") id: string): Promise<unknown> {
     return this.sessions.messages(id);
   }
 }

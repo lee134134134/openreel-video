@@ -41,9 +41,29 @@ function hardSplit(sentence: string, maxChars: number): string[] {
     // Do not split a latin word / number across chunks.
     while (cut > 1 && isLatinWordChar(rest[cut - 1]) && isLatinWordChar(rest[cut])) cut -= 1;
     if (cut <= 1) cut = maxChars;
-    // Prefer the nearest space before the hard boundary.
-    const space = rest.lastIndexOf(" ", cut);
-    if (space > maxChars * 0.6) cut = space + 1;
+    // Prefer a natural pause boundary before the hard limit.
+    const windowStart = Math.floor(maxChars * 0.45);
+    const window = rest.slice(windowStart, cut);
+    const punctAt = Math.max(
+      window.lastIndexOf("。"),
+      window.lastIndexOf("！"),
+      window.lastIndexOf("？"),
+      window.lastIndexOf("；"),
+      window.lastIndexOf("，"),
+      window.lastIndexOf("、"),
+      window.lastIndexOf("："),
+      window.lastIndexOf("!"),
+      window.lastIndexOf("?"),
+      window.lastIndexOf(";"),
+      window.lastIndexOf(","),
+      window.lastIndexOf(":"),
+    );
+    if (punctAt >= 0) {
+      cut = windowStart + punctAt + 1;
+    } else {
+      const space = rest.lastIndexOf(" ", cut);
+      if (space > maxChars * 0.6) cut = space + 1;
+    }
     out.push(rest.slice(0, cut));
     rest = rest.slice(cut);
   }

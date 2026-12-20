@@ -20,17 +20,18 @@ Apple Mac mini M4（24GB 统一内存），本机 Intel 档位仅用于开发兼
 
 ## 运行档位（pipeline.config.json）
 
-| 项 | `m4-24gb`（目标） | `intel-32gb`（本机） |
-| --- | --- | --- |
-| ComfyUI 启动 | `--force-fp16 --lowvram --use-pytorch-cross-attention` | `--cpu` |
-| 内存预算 | 24 GB（预留 5 GB，重型模型 1 个） | 32 GB（预留 8 GB） |
-| 出图 | ≤1280×720，8 steps，euler | ≤768×768 |
-| 视频片段 | ≤832×480，≤4s，24fps | ≤512×512 |
-| TTS | indexTTS2 · speed 0.86 · emotion warm · mp3 | 同左 |
-| 成片 | 默认 720p，上限 1080p | 同左 |
-| 运镜 | zoom 100%~106%，平移 ≤5%，入场 0.35~0.5s | 同左 |
+| 项 | `m6-32gb`（目标 M6） | `m4-24gb` | `intel-32gb`（本机） |
+| --- | --- | --- | --- |
+| ComfyUI 启动 | `--force-fp16 --lowvram --use-pytorch-cross-attention` | 同左 | `--cpu` |
+| 内存预算 | 32 GB（预留 6 GB，重型模型 1 个） | 24 GB（预留 5 GB） | 32 GB（预留 8 GB） |
+| 出图 | ≤1280×720，8 steps，euler | 同左 | ≤768×768 |
+| 视频片段 | ≤832×480，≤4s，24fps | 同左 | ≤512×512 |
+| TTS | indexTTS2 · speed 0.86 · emotion warm · mp3 | 同左 | 同左 |
+| 成片 | 默认 720p，上限 1080p | 同左 | 同左 |
+| 运镜 | zoom 100%~106%，平移 ≤5%，入场 0.35~0.5s | 同左 | 同左 |
 
-档位按 `platform + arch + 内存` 自动匹配，也可 `--profile` 指定。
+档位按 `platform + arch + 内存` 自动匹配（arm64 ≥30GB 命中 `m6-32gb`，16–29GB 命中
+`m4-24gb`），也可 `--profile` 指定。
 **严禁** TensorRT / Tela 等 CUDA 强依赖插件；配置里 `forbiddenAccelerators` 会在体检时报告。
 
 ## 串行资源调度
@@ -40,8 +41,8 @@ Apple Mac mini M4（24GB 统一内存），本机 Intel 档位仅用于开发兼
 - 一次只提交一个 ComfyUI 任务，等它完成取回结果后再提交下一个
   （`render-blank.mjs` 默认持有 `comfy/.render.lock`，并发调用会被拒绝）。
 - TTS 全部段落完成后再进出图；出图完成后再进 FFmpeg。
-- M4 上用 `skills/video-pipeline/scripts/start-comfyui-mps.sh` 启动 ComfyUI
-  （固定 `--force-fp16 --lowvram --use-pytorch-cross-attention`；Intel 仍用根目录
+- Apple Silicon（M6 32GB / M4 24GB）用 `skills/video-pipeline/scripts/start-comfyui-mps.sh`
+  启动 ComfyUI（固定 `--force-fp16 --lowvram --use-pytorch-cross-attention`；Intel 仍用根目录
   `scripts/start-comfyui.sh`）。
 - 失败重试用 `retry` 配置：3 次，指数退避 2s/8s/20s，JSON 解析失败先修复再重试。
 - 分镜状态、音频时长、资产路径写入 `state.file`（版本号绑定），支持单页局部重跑。
@@ -92,6 +93,6 @@ Skill 本身随仓库版本更新（`git pull`），不单独下载。
 
 ## 已知限制
 
-- 本机是 Intel x86_64 + CPU，**无法验证 MPS**；`m4-24gb` 档位的设备/启动参数检查要在 M4 上跑 `--strict` 验收。
-- ComfyUI 运行实例若不是目标启动参数，体检会判失败（M4 档位）。
+- 本机是 Intel x86_64 + CPU，**无法验证 MPS**；`m6-32gb` / `m4-24gb` 档位的设备/启动参数检查要在对应 Apple Silicon 机器上跑 `--strict` 验收。
+- ComfyUI 运行实例若不是目标启动参数，体检会判失败（Apple Silicon 档位）。
 - 自动下载需要显式 `--yes`，不会在主流程里悄悄拉模型。

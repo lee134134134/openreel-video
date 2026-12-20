@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IndexTts2Adapter, silenceTrimFilter } from "./indextts2.adapter";
+import { IndexTts2Adapter, indexTts2Urls, joinPauseMs, silenceTrimFilter } from "./indextts2.adapter";
 import { builtinTtsContext } from "./adapter-context";
 import type { TtsChunkCache, TtsChunkCacheEntry } from "./tts-chunk-cache";
 import type {
@@ -60,42 +60,42 @@ function silentWav(seconds = 0.15, rate = 16_000): Buffer {
   return buffer;
 }
 
-/** In-memory stand-in for the SQLite per-segment ledger. */
+/** In-memory stand-in for the PostgreSQL per-segment ledger. */
 class MemoryLedger implements TtsSegmentLedger {
   readonly entries = new Map<string, { status: string; attempts: number; source?: string; key: string }>();
-  begin(_jobId: string, segments: TtsSegmentPlanEntry[]): void {
+  async begin(_jobId: string, segments: TtsSegmentPlanEntry[]): Promise<void> {
     for (const segment of segments) {
       if (!this.entries.has(segment.key)) {
         this.entries.set(segment.key, { status: "pending", attempts: 0, key: segment.key });
       }
     }
   }
-  running(_jobId: string, key: string, attempt: number): void {
+  async running(_jobId: string, key: string, attempt: number): Promise<void> {
     const entry = this.entries.get(key) ?? { status: "running", attempts: 0, key };
     entry.status = "running";
     entry.attempts = attempt;
     this.entries.set(key, entry);
   }
-  done(_jobId: string, key: string, completion: TtsSegmentCompletion): void {
+  async done(_jobId: string, key: string, completion: TtsSegmentCompletion): Promise<void> {
     const entry = this.entries.get(key) ?? { status: "done", attempts: 0, key };
     entry.status = "done";
     entry.source = completion.source;
     this.entries.set(key, entry);
   }
-  failed(_jobId: string, key: string): void {
+  async failed(_jobId: string, key: string): Promise<void> {
     const entry = this.entries.get(key) ?? { status: "failed", attempts: 0, key };
     entry.status = "failed";
     this.entries.set(key, entry);
   }
-  reset(_jobId: string, key: string): void {
+  async reset(_jobId: string, key: string): Promise<void> {
     const entry = this.entries.get(key) ?? { status: "pending", attempts: 0, key };
     entry.status = "pending";
     this.entries.set(key, entry);
   }
-  list(): TtsSegmentRecord[] {
+  async list(): Promise<TtsSegmentRecord[]> {
     return [];
   }
-  summary(): TtsSegmentSummary {
+  async summary(): Promise<TtsSegmentSummary> {
     const values = [...this.entries.values()];
     return {
       total: values.length,
@@ -107,19 +107,19 @@ class MemoryLedger implements TtsSegmentLedger {
   }
 }
 
-/** In-memory stand-in for the SQLite segment cache. */
+/** In-memory stand-in for the PostgreSQL segment cache. */
 class MemoryChunkCache implements TtsChunkCache {
   readonly entries = new Map<string, TtsChunkCacheEntry>();
-  get(key: string): TtsChunkCacheEntry | null {
+  async get(key: string): Promise<TtsChunkCacheEntry | null> {
     return this.entries.get(key) ?? null;
   }
-  put(entry: TtsChunkCacheEntry): void {
+  async put(entry: TtsChunkCacheEntry): Promise<void> {
     this.entries.set(entry.key, entry);
   }
-  keys(): string[] {
+  async keys(): Promise<string[]> {
     return [...this.entries.keys()];
   }
-  prune(): void {
+  async prune(): Promise<void> {
     // Unbounded in tests.
   }
 }
@@ -127,14 +127,18 @@ class MemoryChunkCache implements TtsChunkCache {
 type Handler = (req: http.IncomingMessage, res: http.ServerResponse, body: string) => void;
 
 let server: http.Server;
+let serverUrl = "";
 let requests = 0;
 let workDir = "";
 let handler: Handler = () => {};
 const savedEnv: Record<string, string | undefined> = {};
 const ENV_KEYS = [
   "INDEXTTS2_URL",
+  "INDEXTTS2_FALLBACK_URL",
+  "INDEXTTS2_CONNECT_TIMEOUT_MS",
   "INDEXTTS2_CHUNK_CHARS",
   "INDEXTTS2_RETRY",
+  "INDEXTTS2_BUSY_WAIT_MS",
   "INDEXTTS2_CACHE",
   "INDEXTTS2_SPEED",
   "INDEXTTS2_QUALITY_RETRIES",
@@ -169,9 +173,11 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("no port");
-  process.env.INDEXTTS2_URL = `http://127.0.0.1:${address.port}`;
+  serverUrl = `http://127.0.0.1:${address.port}`;
+  process.env.INDEXTTS2_URL = serverUrl;
   process.env.INDEXTTS2_CHUNK_CHARS = "80";
   process.env.INDEXTTS2_RETRY = "0";
+  delete process.env.INDEXTTS2_BUSY_WAIT_MS;
   process.env.INDEXTTS2_CACHE = "1";
   process.env.INDEXTTS2_QUALITY_RETRIES = "2";
   delete process.env.INDEXTTS2_MAX_CHARS_PER_SEC;
@@ -218,22 +224,27 @@ function isMp3(file: string): boolean {
 
 describe("IndexTts2Adapter", () => {
   it("builds the edge-silence trim filter from the configurable threshold", () => {
-    expect(silenceTrimFilter()).toContain("start_threshold=-45dB");
-    expect(silenceTrimFilter()).toContain("start_silence=0.100");
+    // Conservative defaults: trim dead air but keep natural tail decay.
+    expect(silenceTrimFilter()).toContain("start_threshold=-50dB");
+    expect(silenceTrimFilter()).toContain("start_silence=0.120");
+    expect(silenceTrimFilter()).toContain("start_silence=0.260");
     // Head and tail are both trimmed (reverse trick), padding is preserved.
     expect(silenceTrimFilter()).toContain("areverse");
 
     process.env.INDEXTTS2_TRIM_SILENCE_DB = "-30";
     process.env.INDEXTTS2_TRIM_SILENCE_KEEP_MS = "250";
+    process.env.INDEXTTS2_TRIM_TAIL_KEEP_MS = "320";
     try {
       expect(silenceTrimFilter()).toContain("start_threshold=-30dB");
       expect(silenceTrimFilter()).toContain("start_silence=0.250");
+      expect(silenceTrimFilter()).toContain("start_silence=0.320");
       // Out-of-range values are clamped instead of breaking ffmpeg.
       process.env.INDEXTTS2_TRIM_SILENCE_DB = "-5";
       expect(silenceTrimFilter()).toContain("start_threshold=-20dB");
     } finally {
       delete process.env.INDEXTTS2_TRIM_SILENCE_DB;
       delete process.env.INDEXTTS2_TRIM_SILENCE_KEEP_MS;
+      delete process.env.INDEXTTS2_TRIM_TAIL_KEEP_MS;
     }
 
     process.env.INDEXTTS2_TRIM_SILENCE = "0";
@@ -241,6 +252,33 @@ describe("IndexTts2Adapter", () => {
       expect(silenceTrimFilter()).toBeUndefined();
     } finally {
       delete process.env.INDEXTTS2_TRIM_SILENCE;
+    }
+  });
+
+  it("picks the join pause from the boundary punctuation", () => {
+    // Longer breath after a sentence, shorter after a clause split.
+    expect(joinPauseMs("第一句。")).toBe(260);
+    expect(joinPauseMs("第一句！")).toBe(260);
+    expect(joinPauseMs("他说：「好。」")).toBe(260);
+    expect(joinPauseMs("前半句；")).toBe(160);
+    expect(joinPauseMs("前半句，")).toBe(80);
+    expect(joinPauseMs("前半句、")).toBe(80);
+    expect(joinPauseMs("没有标点")).toBe(120);
+
+    process.env.INDEXTTS2_JOIN_SILENCE_SENTENCE_MS = "400";
+    process.env.INDEXTTS2_JOIN_SILENCE_SCALE = "0.5";
+    try {
+      expect(joinPauseMs("第一句。")).toBe(200);
+    } finally {
+      delete process.env.INDEXTTS2_JOIN_SILENCE_SENTENCE_MS;
+      delete process.env.INDEXTTS2_JOIN_SILENCE_SCALE;
+    }
+
+    process.env.INDEXTTS2_JOIN_SILENCE = "0";
+    try {
+      expect(joinPauseMs("第一句。")).toBe(0);
+    } finally {
+      delete process.env.INDEXTTS2_JOIN_SILENCE;
     }
   });
 
@@ -304,7 +342,7 @@ describe("IndexTts2Adapter", () => {
       builtinTtsContext,
     );
 
-    const summary = ledger.summary();
+    const summary = await ledger.summary();
     expect(summary.total).toBeGreaterThan(0);
     expect(summary.done).toBe(summary.total);
     expect(summary.failed).toBe(0);
@@ -345,6 +383,59 @@ describe("IndexTts2Adapter", () => {
     // Every chunk was already synthesized and validated: no new requests.
     expect(requests).toBe(firstRequests);
   }, 90_000);
+
+  it("waits out a busy TTS service instead of failing the chunk", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    let busyLeft = 2;
+    handler = (_req, res, body) => {
+      if (busyLeft > 0) {
+        busyLeft -= 1;
+        res.writeHead(429, { "Content-Type": "application/json" });
+        res.end('{"error":"配音服务正忙（上一段仍在生成），请稍后重试或缩短文本"}');
+        return;
+      }
+      const text = String((JSON.parse(body) as { text?: string }).text ?? "");
+      res.writeHead(200, { "Content-Type": "audio/wav" });
+      res.end(toneWav(Math.max(0.35, text.length / 15)));
+    };
+    const adapter = new IndexTts2Adapter();
+    process.env.INDEXTTS2_BUSY_WAIT_MS = "5000";
+    try {
+      const result = await adapter.synthesize(
+        "等待忙碌服务空闲后再合成。",
+        { voiceId: "default" },
+        { dir: workDir, basename: "busy-wait" },
+        builtinTtsContext,
+      );
+      // Two 429s, then the same chunk succeeds: the job was not lost.
+      expect(requests).toBe(3);
+      expect(fs.existsSync(result.audioPath)).toBe(true);
+    } finally {
+      delete process.env.INDEXTTS2_BUSY_WAIT_MS;
+    }
+  }, 20_000);
+
+  it("reports a busy error only after the wait budget is exhausted", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    handler = (_req, res) => {
+      res.writeHead(429, { "Content-Type": "application/json" });
+      res.end('{"error":"配音服务正忙（上一段仍在生成），请稍后重试或缩短文本"}');
+    };
+    const adapter = new IndexTts2Adapter();
+    process.env.INDEXTTS2_BUSY_WAIT_MS = "0";
+    try {
+      await expect(
+        adapter.synthesize(
+          "忙碌超时测试。",
+          { voiceId: "default" },
+          { dir: workDir, basename: "busy-timeout" },
+          builtinTtsContext,
+        ),
+      ).rejects.toThrow(/正忙/);
+    } finally {
+      delete process.env.INDEXTTS2_BUSY_WAIT_MS;
+    }
+  }, 20_000);
 
   it("uses a slightly slower default speaking rate and honors INDEXTTS2_SPEED", async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
@@ -575,5 +666,81 @@ describe("IndexTts2Adapter", () => {
     // 1 attempt + 2 retries, and nothing was cached or merged.
     expect(requests).toBe(3);
     expect(fs.readdirSync(workDir).filter((name) => name.endsWith(".mp3"))).toHaveLength(0);
+  }, 90_000);
+
+  it("accepts two TTS hosts in preference order and trims trailing slashes", () => {
+    const savedUrl = process.env.INDEXTTS2_URL;
+    const savedFallback = process.env.INDEXTTS2_FALLBACK_URL;
+    process.env.INDEXTTS2_URL = "http://127.0.0.1:8787/, http://192.168.1.23:8787";
+    process.env.INDEXTTS2_FALLBACK_URL = "http://127.0.0.1:9787/";
+    try {
+      expect(indexTts2Urls()).toEqual([
+        "http://127.0.0.1:8787",
+        "http://192.168.1.23:8787",
+        "http://127.0.0.1:9787",
+      ]);
+    } finally {
+      if (savedUrl === undefined) delete process.env.INDEXTTS2_URL;
+      else process.env.INDEXTTS2_URL = savedUrl;
+      if (savedFallback === undefined) delete process.env.INDEXTTS2_FALLBACK_URL;
+      else process.env.INDEXTTS2_FALLBACK_URL = savedFallback;
+    }
+  });
+
+  it("fails over to the second host when the first refuses connections", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    const savedUrl = process.env.INDEXTTS2_URL;
+    process.env.INDEXTTS2_URL = `http://127.0.0.1:1,${serverUrl}`;
+    process.env.INDEXTTS2_CONNECT_TIMEOUT_MS = "300";
+    try {
+      const adapter = new IndexTts2Adapter();
+      const result = await adapter.synthesize(
+        "双机热备：第一台不在线时，第二台继续配音。",
+        { voiceId: "default" },
+        { dir: workDir, basename: "failover-down" },
+        builtinTtsContext,
+      );
+
+      expect(fs.existsSync(result.audioPath)).toBe(true);
+      expect(requests).toBeGreaterThan(0);
+      expect(isMp3(result.audioPath)).toBe(true);
+    } finally {
+      process.env.INDEXTTS2_URL = savedUrl!;
+      delete process.env.INDEXTTS2_CONNECT_TIMEOUT_MS;
+    }
+  }, 90_000);
+
+  it("retries on the other machine when the primary answers 5xx", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    let badRequests = 0;
+    const bad = http.createServer((req, res) => {
+      req.resume();
+      req.on("end", () => {
+        badRequests += 1;
+        res.writeHead(500, { "Content-Type": "text/plain" });
+        res.end("out of memory");
+      });
+    });
+    await new Promise<void>((resolve) => bad.listen(0, "127.0.0.1", resolve));
+    const address = bad.address();
+    if (address === null || typeof address === "string") throw new Error("no port");
+    const savedUrl = process.env.INDEXTTS2_URL;
+    process.env.INDEXTTS2_URL = `http://127.0.0.1:${address.port},${serverUrl}`;
+    try {
+      const adapter = new IndexTts2Adapter();
+      const result = await adapter.synthesize(
+        "主节点返回 500 时，备用节点继续完成这一段。",
+        { voiceId: "default" },
+        { dir: workDir, basename: "failover-5xx" },
+        builtinTtsContext,
+      );
+
+      expect(fs.existsSync(result.audioPath)).toBe(true);
+      expect(badRequests).toBe(1);
+      expect(isMp3(result.audioPath)).toBe(true);
+    } finally {
+      process.env.INDEXTTS2_URL = savedUrl!;
+      await new Promise<void>((resolve) => bad.close(() => resolve()));
+    }
   }, 90_000);
 });

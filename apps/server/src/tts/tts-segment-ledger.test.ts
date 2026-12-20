@@ -1,39 +1,33 @@
 import { afterEach, describe, expect, it } from "vitest";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-import { SqliteService } from "../database/database.module";
-import { SqliteTtsSegmentLedger } from "./tts-segment-ledger";
+import { DatabaseService } from "../database/database.module";
+import { createTestDatabase } from "../database/testing";
+import { TtsSegmentLedgerStore } from "./tts-segment-ledger";
 
-let workDir = "";
-let sqlite: SqliteService | undefined;
+let db: DatabaseService | undefined;
 
-function setup(): SqliteTtsSegmentLedger {
-  workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-ledger-"));
-  sqlite = new SqliteService({ settings: { dataDir: workDir } } as never);
-  return new SqliteTtsSegmentLedger(sqlite);
+function setup(): TtsSegmentLedgerStore {
+  db = createTestDatabase();
+  return new TtsSegmentLedgerStore(db);
 }
 
-afterEach(() => {
-  sqlite?.onModuleDestroy();
-  sqlite = undefined;
-  if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
-  workDir = "";
+afterEach(async () => {
+  await db?.onModuleDestroy();
+  db = undefined;
 });
 
-describe("SqliteTtsSegmentLedger", () => {
-  it("records the plan, then running/done/failed per segment", () => {
+describe("TtsSegmentLedgerStore", () => {
+  it("records the plan, then running/done/failed per segment", async () => {
     const ledger = setup();
-    ledger.begin("job-1", [
+    await ledger.begin("job-1", [
       { key: "a", position: 0, textChars: 100 },
       { key: "b", position: 1, textChars: 120 },
     ]);
-    expect(ledger.summary("job-1")).toEqual({ total: 2, pending: 2, running: 0, done: 0, failed: 0 });
+    expect(await ledger.summary("job-1")).toEqual({ total: 2, pending: 2, running: 0, done: 0, failed: 0 });
 
-    ledger.running("job-1", "a", 1);
-    expect(ledger.summary("job-1").running).toBe(1);
+    await ledger.running("job-1", "a", 1);
+    expect((await ledger.summary("job-1")).running).toBe(1);
 
-    ledger.done("job-1", "a", {
+    await ledger.done("job-1", "a", {
       cacheKey: "cache-a",
       durationSec: 12.5,
       meanVolumeDb: -18,
@@ -41,12 +35,12 @@ describe("SqliteTtsSegmentLedger", () => {
       source: "synthesized",
       issues: { warnings: [] },
     });
-    ledger.failed("job-1", "b", "质量不合格", { issues: "silent" });
+    await ledger.failed("job-1", "b", "质量不合格", { issues: "silent" });
 
-    const summary = ledger.summary("job-1");
+    const summary = await ledger.summary("job-1");
     expect(summary).toEqual({ total: 2, pending: 0, running: 0, done: 1, failed: 1 });
 
-    const [first, second] = ledger.list("job-1");
+    const [first, second] = await ledger.list("job-1");
     expect(first.status).toBe("done");
     expect(first.cacheKey).toBe("cache-a");
     expect(first.durationSec).toBeCloseTo(12.5);
@@ -56,20 +50,20 @@ describe("SqliteTtsSegmentLedger", () => {
     expect(second.error).toBe("质量不合格");
   });
 
-  it("keeps finished segments when the same job is planned again (resume)", () => {
+  it("keeps finished segments when the same job is planned again (resume)", async () => {
     const ledger = setup();
-    ledger.begin("job-2", [{ key: "a", position: 0, textChars: 50 }]);
-    ledger.done("job-2", "a", { durationSec: 5, source: "cache" });
+    await ledger.begin("job-2", [{ key: "a", position: 0, textChars: 50 }]);
+    await ledger.done("job-2", "a", { durationSec: 5, source: "cache" });
 
     // A retry re-registers the same plan; the done row must survive.
-    ledger.begin("job-2", [{ key: "a", position: 0, textChars: 50 }]);
-    expect(ledger.summary("job-2").done).toBe(1);
-    expect(ledger.list("job-2")[0].source).toBe("cache");
+    await ledger.begin("job-2", [{ key: "a", position: 0, textChars: 50 }]);
+    expect((await ledger.summary("job-2")).done).toBe(1);
+    expect((await ledger.list("job-2"))[0].source).toBe("cache");
   });
 
-  it("returns an empty summary for an unknown job", () => {
+  it("returns an empty summary for an unknown job", async () => {
     const ledger = setup();
-    expect(ledger.summary("missing")).toEqual({ total: 0, pending: 0, running: 0, done: 0, failed: 0 });
-    expect(ledger.list("missing")).toEqual([]);
+    expect(await ledger.summary("missing")).toEqual({ total: 0, pending: 0, running: 0, done: 0, failed: 0 });
+    expect(await ledger.list("missing")).toEqual([]);
   });
 });

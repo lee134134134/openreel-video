@@ -63,7 +63,7 @@ const FORMAT_OPTIONS: FormatOption[] = [
   },
 ];
 
-const OpenVideoLogo: React.FC<{ className?: string }> = ({ className = "" }) => (
+const RunReelVideoLogo: React.FC<{ className?: string }> = ({ className = "" }) => (
   <svg
     viewBox="0 0 490 490"
     fill="none"
@@ -254,10 +254,10 @@ export const WelcomeScreen: React.FC<WelcomeScreenProps> = ({ initialTab }) => {
           <div className="mb-14 flex flex-col items-center text-center">
             <div className="mb-7 flex items-center gap-3">
               <div className="h-11 w-11 text-primary">
-                <OpenVideoLogo className="h-full w-full" />
+                <RunReelVideoLogo className="h-full w-full" />
               </div>
               <span className="text-[15px] font-semibold tracking-tight text-text-primary">
-                Open Video
+                RunReel Video
               </span>
             </div>
 

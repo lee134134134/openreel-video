@@ -1,13 +1,9 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { TtsController } from "./tts.module";
-import type { SqliteService } from "../database/database.module";
+import type { DatabaseService } from "../database/database.module";
 import type { TtsRegistry } from "../registry/registry.module";
 import type { StorageService } from "../storage/storage.service";
 import type { OpencodeClient } from "../llm/opencode.client";
-
-// TtsController only uses the service as a DI token; the test supplies a fake
-// below. Mocking avoids loading node:sqlite through Vite's test transformer.
-vi.mock("../database/database.module", () => ({ SqliteService: class {} }));
 
 interface Row {
   id: string;
@@ -17,44 +13,70 @@ interface Row {
   updated_at: string;
 }
 
-/** The small slice of node:sqlite used by TtsController.persistJobs/restoreJobs. */
+/** The small async slice of DatabaseService used by TtsController.persistJobs/restoreJobs. */
 class FakeDb {
   readonly rows = new Map<string, Row>();
 
-  prepare(sql: string): { run?: (...args: unknown[]) => void; all?: () => unknown[] } {
-    if (sql.startsWith("SELECT record FROM tts_jobs")) {
-      return { all: () => [...this.rows.values()].map((row) => ({ record: row.record })) };
-    }
-    if (sql.startsWith("SELECT id FROM tts_jobs")) {
-      return { all: () => [...this.rows.keys()].map((id) => ({ id })) };
-    }
-    if (sql.startsWith("INSERT INTO tts_jobs")) {
-      return {
-        run: (id, status, record, createdAt, updatedAt) => {
-          this.rows.set(String(id), {
-            id: String(id),
-            status: String(status),
-            record: String(record),
-            created_at: String(createdAt),
-            updated_at: String(updatedAt),
-          });
-        },
-      };
-    }
-    if (sql.startsWith("DELETE FROM tts_jobs")) {
-      return { run: (id) => void this.rows.delete(String(id)) };
-    }
+  async query(sql: string): Promise<unknown[]> {
+    if (sql.startsWith("SELECT record FROM tts_jobs")) return [...this.rows.values()].map((row) => ({ record: row.record }));
+    if (sql.startsWith("SELECT id FROM tts_jobs")) return [...this.rows.keys()].map((id) => ({ id }));
+    if (sql.startsWith("SELECT * FROM tts_job_segments")) return [];
+    if (sql.startsWith("SELECT key FROM tts_chunk_cache")) return [];
     throw new Error(`unexpected SQL: ${sql}`);
   }
 
-  exec(sql: string): void {
-    if (!["BEGIN", "COMMIT", "ROLLBACK"].includes(sql)) throw new Error(`unexpected exec: ${sql}`);
+  async get(): Promise<undefined> {
+    return undefined;
+  }
+
+  async run(sql: string, params: unknown[] = []): Promise<{ changes: number }> {
+    if (sql.startsWith("INSERT INTO tts_jobs")) {
+      const [id, status, record, createdAt, updatedAt] = params;
+      this.rows.set(String(id), {
+        id: String(id),
+        status: String(status),
+        record: String(record),
+        created_at: String(createdAt),
+        updated_at: String(updatedAt),
+      });
+      return { changes: 1 };
+    }
+    if (sql.startsWith("DELETE FROM tts_jobs")) {
+      this.rows.delete(String(params[0]));
+      return { changes: 1 };
+    }
+    if (sql.startsWith("DELETE FROM tts_job_segments")) return { changes: 0 };
+    throw new Error(`unexpected SQL: ${sql}`);
+  }
+
+  async transaction<T>(fn: (tx: FakeDb) => Promise<T>): Promise<T> {
+    return fn(this);
+  }
+
+  now(): string {
+    return new Date().toISOString();
   }
 }
+
+function makeController(db: FakeDb, generationJobs: unknown = { listRecoverable: async () => [] }): TtsController {
+  const controller = new TtsController(
+    { list: () => [] } as unknown as TtsRegistry,
+    {} as StorageService,
+    {} as OpencodeClient,
+    db as unknown as DatabaseService,
+    generationJobs as never,
+  );
+  // Do not let the queue actually synthesize inside the unit test.
+  vi.spyOn(controller as unknown as { enqueue(id: string): void }, "enqueue").mockImplementation(() => undefined);
+  return controller;
+}
+
+const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("TtsController job recovery", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("keeps the source text when the free models return empty content", async () => {
@@ -66,7 +88,7 @@ describe("TtsController job recovery", () => {
       { list: () => [] } as unknown as TtsRegistry,
       {} as StorageService,
       llm as unknown as OpencodeClient,
-      {} as SqliteService,
+      {} as DatabaseService,
       {} as never,
     );
     const generate = (
@@ -82,9 +104,7 @@ describe("TtsController job recovery", () => {
     expect(output.warning).toContain("兜底");
   }, 30_000);
 
-  it("requeues running jobs from SQLite after a restart instead of losing them", () => {
-    // The requeue kick-off is a macrotask; keep it from actually synthesizing.
-    vi.useFakeTimers();
+  it("requeues running jobs from the database after a restart instead of losing them", async () => {
     const db = new FakeDb();
     db.rows.set("running-job", {
       id: "running-job",
@@ -121,19 +141,9 @@ describe("TtsController job recovery", () => {
       updated_at: "1970-01-01T00:00:00.001Z",
     });
 
-    const sqlite = {
-      get: () => db,
-      now: () => new Date().toISOString(),
-    } as unknown as SqliteService;
-    const controller = new TtsController(
-      { list: () => [] } as unknown as TtsRegistry,
-      {} as StorageService,
-      {} as OpencodeClient,
-      sqlite,
-      { listRecoverable: () => [] } as never,
-    );
-
+    const controller = makeController(db);
     controller.onModuleInit();
+    await flush();
 
     expect(db.rows.get("running-job")?.status).toBe("queued");
     expect(JSON.parse(db.rows.get("running-job")!.record).status).toBe("queued");
@@ -142,8 +152,7 @@ describe("TtsController job recovery", () => {
     expect(db.rows.get("permanent-failure")?.status).toBe("failed");
   });
 
-  it("cancels a queued job and resumes it without losing its input", () => {
-    vi.useFakeTimers();
+  it("cancels a queued job and resumes it without losing its input", async () => {
     const db = new FakeDb();
     db.rows.set("job-1", {
       id: "job-1",
@@ -152,24 +161,15 @@ describe("TtsController job recovery", () => {
       created_at: "1970-01-01T00:00:00.001Z",
       updated_at: "1970-01-01T00:00:00.001Z",
     });
-    const sqlite = {
-      get: () => db,
-      now: () => new Date().toISOString(),
-    } as unknown as SqliteService;
-    const controller = new TtsController(
-      { list: () => [] } as unknown as TtsRegistry,
-      {} as StorageService,
-      {} as OpencodeClient,
-      sqlite,
-      { listRecoverable: () => [] } as never,
-    );
+    const controller = makeController(db);
     controller.onModuleInit();
+    await flush();
 
-    const cancelled = controller.cancelJob("job-1") as { status: string; retryable?: boolean };
+    const cancelled = (await controller.cancelJob("job-1")) as { status: string; retryable?: boolean };
     expect(cancelled.status).toBe("cancelled");
     expect(cancelled.retryable).toBe(true);
 
-    const resumed = controller.retryJob("job-1") as { status: string };
+    const resumed = (await controller.retryJob("job-1")) as { status: string };
     expect(resumed.status).toBe("queued");
     // The source text is retained, so a resume continues instead of starting over.
     expect(JSON.parse(db.rows.get("job-1")!.record).input).toEqual({ text: "你好" });

@@ -25,6 +25,8 @@ import {
   type VideoGenConfig,
 } from "./video-generation.client";
 import { ComfyUiService } from "./comfyui/service";
+import { FastmetalService } from "./fastmetal/service";
+import { detectDeviceProfile } from "./device-route";
 import {
   CINEMATIC_LAW,
   CINEMATIC_NEGATIVE_PROMPT,
@@ -166,6 +168,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     private readonly settings: SettingsService,
     private readonly comfy: ComfyUiService = new ComfyUiService(),
     private readonly parallax: ParallaxMotionService = new ParallaxMotionService(settings),
+    private readonly fastmetal: FastmetalService = new FastmetalService(),
   ) {}
 
   /** Preflight: lock character identities with reusable anchor portraits. */
@@ -234,6 +237,9 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     fs.mkdirSync(options.outDir, { recursive: true });
     const index = Math.max(0, Math.round(scene.index));
     const useComfy = this.comfy.isEnabled();
+    const device = detectDeviceProfile();
+    const allowComfyVideo = device.videoEngines.includes("comfyui");
+    const allowFastmetal = device.videoEngines.includes("fastmetal");
     const imageConfig = isLocalOnly() ? undefined : readImageGenConfig();
     const noImageProvider = !useComfy && !imageConfig;
 
@@ -351,7 +357,42 @@ export class CinematicAdapter implements LocalVideogenAdapter {
       : undefined;
     const firstFrame = chained ?? still;
 
-    if (useComfy) {
+    // Hardware-routed real video. On Apple Silicon >= 30GB (M6 32GB) the new
+    // route tries FastMetal-5B-QAD (720P T2V) first, then ComfyUI I2V/FLF2V.
+    // On Intel (legacy route) neither local video diffusion engine is called.
+    if (allowFastmetal && this.fastmetal.isEnabled()) {
+      try {
+        const result = await this.fastmetal.generateVideo({
+          prompt: videoPrompt,
+          width: options.width,
+          height: options.height,
+          seed,
+          output: shotPath,
+        });
+        if (!(await hasVideoStreamUse(this.settings.settings.ffprobePath || "ffprobe", shotPath))) {
+          throw new Error("FastMetal 返回的视频没有可解码画面");
+        }
+        return this.clip(scene, shotPath, audio.audioPath, durationSec, {
+          engine: result.engine,
+          still,
+          imageEngine,
+          ...(imageWarnings.length ? { imageWarnings } : {}),
+          ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
+          // Console output is 121 frames @ 24fps (~5.04s); loop under longer narration.
+          ...(durationSec > 5.0 ? { loop: true } : {}),
+        });
+      } catch (error) {
+        const msg = String((error as Error)?.message ?? error).slice(0, 240);
+        videoWarnings.push(`FastMetal T2V 失败: ${msg}`);
+        this.logger.warn(`FastMetal T2V 失败，回退下一个视频引擎: ${msg}`);
+      }
+    }
+
+    if (useComfy && !allowComfyVideo) {
+      videoWarnings.push(`当前设备自动路由为 ${device.route}（${device.label}）：已跳过本地 ComfyUI 视频扩散，使用静帧/2.5D/补帧`);
+    }
+
+    if (useComfy && allowComfyVideo) {
       try {
         // On CPU/slow GPUs a full narration-length clip can take hours. Cap the
         // generated motion and loop it under the narration instead.
@@ -495,7 +536,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
       durationSec,
       subtitle: scene.subtitle ?? scene.narration,
       placeholder: false,
-      kind_meta: meta,
+      kind_meta: { deviceRoute: detectDeviceProfile().route, ...meta },
     };
   }
 

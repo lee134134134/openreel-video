@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildOralizeMessages,
   cleanMarkdownForSpeech,
   mergeOralScript,
   normalizeMinChars,
@@ -27,6 +28,25 @@ describe("cleanMarkdownForSpeech", () => {
     expect(cleaned).not.toContain("https://a.png");
     expect(cleaned).toContain("见 文档。");
     expect(cleaned).not.toContain("| a | b |");
+  });
+});
+
+describe("buildOralizeMessages", () => {
+  it("appends active skill prompts to the system message", () => {
+    const messages = buildOralizeMessages({
+      section: "原文",
+      index: 0,
+      total: 1,
+      targetChars: 800,
+      skills: [{ id: "custom-1", prompt: "必须使用短句。" }],
+    });
+    expect(messages[0].role).toBe("system");
+    expect(messages[0].content).toContain("必须使用短句。");
+  });
+
+  it("keeps the base prompt when no skills are active", () => {
+    const messages = buildOralizeMessages({ section: "原文", index: 0, total: 1, targetChars: 800 });
+    expect(messages[0].content).toContain("口播稿编剧");
   });
 });
 

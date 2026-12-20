@@ -1,6 +1,6 @@
 {
-  "name": "Open Video",
-  "short_name": "Open Video",
+  "name": "RunReel Video",
+  "short_name": "RunReel Video",
   "description": "一句话出成片 - 专业的 AI 视频创作平台",
   "start_url": "/",
   "display": "standalone",

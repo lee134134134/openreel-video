@@ -30,10 +30,10 @@ export class PluginsController {
 
   /** Settings form (Plugin Center credentials + manifest settings). */
   @Put(":id/credentials")
-  credentials(@Param("id") id: string, @Body() body: Record<string, unknown>): unknown {
-    const installed = this.loader.listInstalled().find((p) => p.id === id);
+  async credentials(@Param("id") id: string, @Body() body: Record<string, unknown>): Promise<unknown> {
+    const installed = (await this.loader.listInstalled()).find((p) => p.id === id);
     if (!installed) throw new BadRequestException(`未安装的插件: ${id}`);
-    this.loader.setPluginCredentials(id, body ?? {});
+    await this.loader.setPluginCredentials(id, body ?? {});
     if (installed.enabled) {
       // re-create context so adapters observe new credentials immediately
       void this.loader.enable(id).catch(() => undefined);

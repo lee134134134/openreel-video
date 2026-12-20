@@ -1,29 +1,18 @@
-import { Injectable, OnModuleDestroy, Global, Module } from "@nestjs/common";
-import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import { Injectable, OnModuleDestroy, Global, Module, Logger } from "@nestjs/common";
+import { Pool, types, type PoolClient, type QueryResultRow } from "pg";
 import { SettingsService } from "../config/settings.module";
 
 /**
- * Thin synchronous wrapper around the built-in node:sqlite (no native deps).
- * Schema migrations are idempotent CREATE TABLE IF NOT EXISTS statements.
+ * PostgreSQL connection pool + schema migrations.
  *
- * node:sqlite is loaded through process.getBuiltinModule at runtime: bundlers
- * and test transformers with an outdated builtin list otherwise try to
- * resolve it as the "sqlite" package.
+ * The schema migrations are idempotent CREATE TABLE IF NOT EXISTS statements.
+ * Call sites use `?` placeholders (SQLite style); they are rewritten to `$1..$n`
+ * here so the SQL in the services stays portable and readable.
+ *
+ * BIGINT (OID 20) is returned as a JS number: every counter we store is far
+ * below 2^53, and call sites treat sizes/progress as numbers.
  */
-interface SqliteBuiltin {
-  DatabaseSync: new (path: string) => DatabaseSyncType;
-}
-
-function loadSqlite(): SqliteBuiltin {
-  const loader = (process as unknown as { getBuiltinModule?: (id: string) => unknown }).getBuiltinModule;
-  const sqlite = loader?.("node:sqlite") as SqliteBuiltin | undefined;
-  if (!sqlite?.DatabaseSync) {
-    throw new Error("当前 Node 版本不支持 node:sqlite（需要 Node 22.13+）");
-  }
-  return sqlite;
-}
-
-const { DatabaseSync } = loadSqlite();
+types.setTypeParser(20, (value) => Number(value));
 
 const STATEMENT_SCHEMA = `
 CREATE TABLE IF NOT EXISTS projects (
@@ -37,7 +26,7 @@ CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
   path TEXT NOT NULL,
-  byte_size INTEGER NOT NULL,
+  byte_size BIGINT NOT NULL,
   kind TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
@@ -45,7 +34,7 @@ CREATE TABLE IF NOT EXISTS render_jobs (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
   state TEXT NOT NULL,
-  progress REAL NOT NULL DEFAULT 0,
+  progress DOUBLE PRECISION NOT NULL DEFAULT 0,
   stage TEXT,
   error TEXT,
   output_format TEXT NOT NULL DEFAULT 'mp4',
@@ -60,16 +49,18 @@ CREATE TABLE IF NOT EXISTS render_jobs (
 CREATE TABLE IF NOT EXISTS videogen_jobs (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
-  progress REAL NOT NULL DEFAULT 0,
+  progress DOUBLE PRECISION NOT NULL DEFAULT 0,
   stage TEXT,
   error TEXT,
   plan TEXT NOT NULL,
   adapter_id TEXT,
   project_id TEXT,
-  duration_sec REAL,
+  duration_sec DOUBLE PRECISION,
   video_path TEXT,
   warnings TEXT,
   eval_json TEXT,
+  scene_status_json TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -112,8 +103,10 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   role TEXT NOT NULL,
   content TEXT NOT NULL,
   meta TEXT,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  seq BIGSERIAL
 );
+CREATE INDEX IF NOT EXISTS idx_chat_messages_seq ON chat_messages(seq);
 CREATE TABLE IF NOT EXISTS tts_jobs (
   id TEXT PRIMARY KEY,
   status TEXT NOT NULL,
@@ -125,12 +118,12 @@ CREATE INDEX IF NOT EXISTS idx_tts_jobs_status ON tts_jobs(status);
 CREATE TABLE IF NOT EXISTS tts_chunk_cache (
   key TEXT PRIMARY KEY,
   format TEXT NOT NULL DEFAULT 'mp3',
-  audio BLOB NOT NULL,
+  audio BYTEA NOT NULL,
   byte_size INTEGER NOT NULL,
-  duration_sec REAL NOT NULL,
+  duration_sec DOUBLE PRECISION NOT NULL,
   text_chars INTEGER NOT NULL,
-  mean_volume_db REAL,
-  max_volume_db REAL,
+  mean_volume_db DOUBLE PRECISION,
+  max_volume_db DOUBLE PRECISION,
   checks TEXT,
   created_at TEXT NOT NULL,
   last_used_at TEXT NOT NULL
@@ -145,9 +138,9 @@ CREATE TABLE IF NOT EXISTS tts_job_segments (
   source TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   cache_key TEXT,
-  duration_sec REAL,
-  mean_volume_db REAL,
-  max_volume_db REAL,
+  duration_sec DOUBLE PRECISION,
+  mean_volume_db DOUBLE PRECISION,
+  max_volume_db DOUBLE PRECISION,
   issues TEXT,
   error TEXT,
   created_at TEXT NOT NULL,
@@ -155,12 +148,33 @@ CREATE TABLE IF NOT EXISTS tts_job_segments (
   PRIMARY KEY (job_id, segment_key)
 );
 CREATE INDEX IF NOT EXISTS idx_tts_job_segments_job ON tts_job_segments(job_id, position);
+CREATE TABLE IF NOT EXISTS tts_script_drafts (
+  project_id TEXT PRIMARY KEY,
+  script TEXT NOT NULL DEFAULT '',
+  doc_name TEXT,
+  doc_source TEXT,
+  audio_upload_id TEXT,
+  audio_url TEXT,
+  audio_voice_id TEXT,
+  audio_duration_sec DOUBLE PRECISION,
+  audio_chars INTEGER,
+  audio_job_id TEXT,
+  audio_updated_at TEXT,
+  updated_at TEXT NOT NULL
+);
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_upload_id TEXT;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_url TEXT;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_voice_id TEXT;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_duration_sec DOUBLE PRECISION;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_chars INTEGER;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_job_id TEXT;
+ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_updated_at TEXT;
 CREATE TABLE IF NOT EXISTS generation_jobs (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,
   status TEXT NOT NULL,
   stage TEXT,
-  progress REAL NOT NULL DEFAULT 0,
+  progress DOUBLE PRECISION NOT NULL DEFAULT 0,
   input TEXT,
   state TEXT,
   output TEXT,
@@ -177,7 +191,7 @@ CREATE TABLE IF NOT EXISTS reference_analyses (
   title TEXT NOT NULL,
   source_kind TEXT NOT NULL DEFAULT 'text',
   source_ref TEXT,
-  duration_sec REAL,
+  duration_sec DOUBLE PRECISION,
   summary TEXT NOT NULL DEFAULT '',
   tags TEXT NOT NULL DEFAULT '[]',
   payload TEXT NOT NULL,
@@ -187,62 +201,145 @@ CREATE TABLE IF NOT EXISTS reference_analyses (
 CREATE INDEX IF NOT EXISTS idx_reference_analyses_created ON reference_analyses(created_at);
 `;
 
+/**
+ * Rewrite SQLite-style `?` placeholders into PostgreSQL `$1..$n` while
+ * skipping quoted literals (a `?` inside 'text' or "identifier" stays as is).
+ */
+export function toPgPlaceholders(sql: string): string {
+  let index = 0;
+  let out = "";
+  let quote: "'" | '"' | null = null;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (quote) {
+      out += ch;
+      if (ch === quote) {
+        if (sql[i + 1] === quote) {
+          out += sql[i + 1];
+          i += 1;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "?") {
+      index += 1;
+      out += `$${index}`;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export type DbParams = readonly unknown[];
+
+export interface DbTx {
+  query<T extends QueryResultRow = QueryResultRow>(sql: string, params?: DbParams): Promise<T[]>;
+  get<T extends QueryResultRow = QueryResultRow>(sql: string, params?: DbParams): Promise<T | undefined>;
+  run(sql: string, params?: DbParams): Promise<{ changes: number }>;
+}
+
 @Injectable()
-export class SqliteService implements OnModuleDestroy {
-  private db?: DatabaseSyncType;
+export class DatabaseService implements OnModuleDestroy, DbTx {
+  private readonly logger = new Logger(DatabaseService.name);
+  private pool?: Pool;
+  private ready?: Promise<Pool>;
 
   constructor(private readonly settings: SettingsService) {}
 
-  /** Namespaced key-value store used by plugin state and small flags. */
-  kvGet(table: "plugin_state" | "chat_sessions" | "projects", id: string): Record<string, unknown> | null {
-    const db = this.get();
-    const row = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as
-      | Record<string, unknown>
-      | undefined;
-    return row ?? null;
+  /** Pool factory; tests override this to run against an in-memory pg-mem. */
+  protected createPool(): Pool {
+    return new Pool({ connectionString: this.settings.settings.databaseUrl, max: 10 });
   }
 
-  get(): DatabaseSyncType {
-    if (!this.db) {
-      const fs = require("node:fs") as typeof import("node:fs");
-      fs.mkdirSync(this.settings.settings.dataDir, { recursive: true });
-      this.db = new DatabaseSync(`${this.settings.settings.dataDir}/openreel-server.db`);
-      this.db.exec("PRAGMA journal_mode = WAL;");
-      this.db.exec(STATEMENT_SCHEMA);
-      this.ensureColumn("videogen_jobs", "warnings", "warnings TEXT");
-      this.ensureColumn("videogen_jobs", "project_id", "project_id TEXT");
-      this.ensureColumn("videogen_jobs", "eval_json", "eval_json TEXT");
-      this.ensureColumn("videogen_jobs", "scene_status_json", "scene_status_json TEXT");
-      this.ensureColumn("videogen_jobs", "attempts", "attempts INTEGER NOT NULL DEFAULT 0");
-      this.ensureColumn("publish_records", "scheduled_at", "scheduled_at TEXT");
-      this.ensureColumn("publish_records", "idempotency_key", "idempotency_key TEXT");
-      this.ensureColumn("publish_records", "requested_via", "requested_via TEXT");
-      this.ensureColumn("publish_records", "audit", "audit TEXT");
-      this.ensureColumn("publish_records", "attempt_count", "attempt_count INTEGER NOT NULL DEFAULT 0");
-      this.ensureColumn("publish_records", "last_checked_at", "last_checked_at TEXT");
+  private async connect(): Promise<Pool> {
+    if (!this.ready) {
+      this.ready = (async () => {
+        const pool = this.createPool();
+        pool.on("error", (err) => this.logger.error(`PostgreSQL 连接池错误: ${err.message}`));
+        await pool.query(STATEMENT_SCHEMA);
+        this.pool = pool;
+        return pool;
+      })().catch((err) => {
+        this.ready = undefined;
+        throw err;
+      });
     }
-    return this.db;
+    return this.ready;
   }
 
-  /** Idempotent column backfill for databases created before a schema bump. */
-  private ensureColumn(table: string, column: string, ddl: string): void {
-    const db = this.db!;
-    const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name?: string }>;
-    if (!rows.some((row) => row.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${ddl}`);
+  async query<T extends QueryResultRow = QueryResultRow>(sql: string, params: DbParams = []): Promise<T[]> {
+    const pool = await this.connect();
+    const result = await pool.query<T>(toPgPlaceholders(sql), [...params]);
+    return result.rows;
+  }
+
+  async get<T extends QueryResultRow = QueryResultRow>(sql: string, params: DbParams = []): Promise<T | undefined> {
+    const rows = await this.query<T>(sql, params);
+    return rows[0];
+  }
+
+  async run(sql: string, params: DbParams = []): Promise<{ changes: number }> {
+    const pool = await this.connect();
+    const result = await pool.query(toPgPlaceholders(sql), [...params]);
+    return { changes: result.rowCount ?? 0 };
+  }
+
+  /** Run `fn` inside a single transaction; rolls back when it throws. */
+  async transaction<T>(fn: (tx: DbTx) => Promise<T>): Promise<T> {
+    const pool = await this.connect();
+    const client: PoolClient = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      const tx: DbTx = {
+        query: async (sql, params = []) => (await client.query(toPgPlaceholders(sql), [...params])).rows as never,
+        get: async (sql, params = []) => {
+          const rows = (await client.query(toPgPlaceholders(sql), [...params])).rows;
+          return rows[0] as never;
+        },
+        run: async (sql, params = []) => {
+          const result = await client.query(toPgPlaceholders(sql), [...params]);
+          return { changes: result.rowCount ?? 0 };
+        },
+      };
+      const value = await fn(tx);
+      await client.query("COMMIT");
+      return value;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Namespaced key-value store used by plugin state and small flags. */
+  async kvGet(table: "plugin_state" | "chat_sessions" | "projects", id: string): Promise<Record<string, unknown> | null> {
+    const row = await this.get<Record<string, unknown>>(`SELECT * FROM ${table} WHERE id = ?`, [id]);
+    return row ?? null;
   }
 
   now(): string {
     return new Date().toISOString();
   }
 
-  onModuleDestroy(): void {
-    this.db?.close();
+  async onModuleDestroy(): Promise<void> {
+    await this.pool?.end();
+    this.pool = undefined;
+    this.ready = undefined;
   }
 }
 
 @Global()
 @Module({
-  providers: [SqliteService],
-  exports: [SqliteService],
+  providers: [DatabaseService],
+  exports: [DatabaseService],
 })
 export class DatabaseModule {}

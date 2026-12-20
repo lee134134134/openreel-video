@@ -124,6 +124,82 @@ class TtsBody(BaseModel):
 
 _QUOTE_MAP = str.maketrans({"“": "「", "”": "」", "‘": "「", "’": "」"})
 
+# Full-width alphanumerics confuse the tokenizer/prosody at mixed-language
+# boundaries (e.g. "２.０" vs "2.0"), so normalize them to half-width first.
+_FULLWIDTH_ALNUM = str.maketrans(
+    "０１２３４５６７８９ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ",
+    "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
+)
+
+
+_TERMINAL_PUNCT = "。！？!?…"
+_DANGLING_END_RE = re.compile(r"(?:[等及与和的地得在把被将对向给从比按由把让跟而但或且并则即很更最太]|以及|还有|例如|比如|包括|因为|所以|如果|虽然|由于)$")
+
+
+def validate_text_integrity(text: str) -> list[str]:
+    """Best-effort checks for truncated/incomplete script text."""
+    issues: list[str] = []
+    t = str(text or "").strip()
+    if not t:
+        return ["empty: 文本为空"]
+    if len(t) >= 4 and not re.search(r"[。！？!?…」”\"')）]$", t):
+        # Missing terminal punctuation is suspicious for a complete sentence/segment.
+        if _DANGLING_END_RE.search(t):
+            issues.append("truncated: 文本疑似在词语中间截断（结尾悬空）")
+        else:
+            issues.append("missing-terminal-punct: 文本缺少句末标点，可能被截断")
+    # Broken bracket/quote pairs are a common sign of truncation.
+    pairs = [("「", "」"), ("（", "）"), ("(", ")"), ("[", "]"), ("【", "】")]
+    for left, right in pairs:
+        if t.count(left) != t.count(right):
+            issues.append(f"unbalanced-bracket: 括号不成对（{left}{right}）")
+            break
+    # Very short tail after a comma/colon can indicate cut-off.
+    if re.search(r"[，,：:、]$", t):
+        issues.append("truncated: 文本以逗号/冒号结尾，疑似未说完")
+    return issues
+
+
+def _ensure_terminal_punctuation(text: str) -> str:
+    t = str(text or "").strip()
+    if not t:
+        return t
+    if re.search(r"[。！？!?…]$", t):
+        return t
+    # Keep closing quotes/brackets, add a period before nothing else.
+    if re.search(r"[」”\"')）\]】]$", t):
+        return t
+    return f"{t}。"
+
+
+def _group_long_enumerations(text: str) -> str:
+    """Turn every Nth 、 of a long enumeration into a comma.
+
+    A run like "脚本、素材、配音、渲染、剪辑、发布" is read flat and rushed
+    ("赶字"). Grouping items in pairs gives the model a prosodic boundary to
+    breathe at. Punctuation only: no words are added, removed or reordered.
+    Disabled with INDEXTTS2_ENUM_GROUP=0; group size is the configured value.
+    """
+    configured = env_number("ENUM_GROUP")
+    every = 2 if configured is None else int(configured)
+    if every <= 0:
+        return text
+    out: list[str] = []
+    for sentence in re.split(r"(?<=[。！？!?…；;])", text):
+        if sentence.count("、") < 4:
+            out.append(sentence)
+            continue
+        buffer: list[str] = []
+        seen = 0
+        for char in sentence:
+            if char == "、":
+                seen += 1
+                buffer.append("，" if seen % every == 0 else "、")
+            else:
+                buffer.append(char)
+        out.append("".join(buffer))
+    return "".join(out)
+
 
 def naturalize_text(text: str) -> str:
     """Deterministic cleanup before synthesis. Never rewrites wording."""
@@ -144,16 +220,34 @@ def naturalize_text(text: str) -> str:
     # "旁白：" / "Narrator:" speaker labels.
     t = re.sub(r"^\s*(?:旁白|画外音|字幕|narrator)\s*[：:]\s*", "", t, flags=re.I)
     t = t.translate(_QUOTE_MAP)
+    t = t.translate(_FULLWIDTH_ALNUM)
     t = re.sub(r"\.{3,}|…{2,}", "……", t)
-    t = re.sub(r"[。，,.!！?？；;、]{2,}", lambda m: "。" if "。" in m.group(0) else m.group(0)[0], t)
-    # Newlines are pauses: Chinese gets a comma, latin text a space.
+    # Normalize repeated punctuation but keep sentence-ending strength.
+    t = re.sub(r"[。！？!?]{2,}", lambda m: m.group(0)[-1], t)
+    t = re.sub(r"[，,、；;：:]{2,}", lambda m: m.group(0)[0], t)
+    # Newlines are pauses: paragraph break gets a period, soft break gets a comma.
     if re.search(r"[\u4e00-\u9fff]", t):
-        t = re.sub(r"\s*\n+\s*", "，", t)
+        t = re.sub(r"[ \t]*\n{2,}[ \t]*", "。", t)
+        t = re.sub(r"[ \t]*\n+[ \t]*", "，", t)
     else:
         t = re.sub(r"\s*\n+\s*", " ", t)
     t = re.sub(r"[ \t]{2,}", " ", t)
     t = re.sub(r"，{2,}", "，", t)
-    return t.strip(" ，") or str(text).strip()
+    t = re.sub(r"。{2,}", "。", t)
+    # Mixed Chinese/Latin text tokenizes better with a thin space at the
+    # boundary ("OpenReel2.0的目标" -> "OpenReel 2.0 的目标").
+    t = re.sub(r"([\u4e00-\u9fff])([A-Za-z0-9])", r"\1 \2", t)
+    t = re.sub(r"([A-Za-z0-9])([\u4e00-\u9fff])", r"\1 \2", t)
+    # No space before Chinese punctuation or after an opening bracket.
+    t = re.sub(r"\s+([，。！？、；：）」』】])", r"\1", t)
+    t = re.sub(r"([（「『【])\s+", r"\1", t)
+    # Long enumerations get breathing groups instead of one flat run.
+    t = _group_long_enumerations(t)
+    # Keep terminal punctuation (critical for natural sentence-final F0 downtrend).
+    t = t.strip()
+    t = re.sub(r"^[，,、；;：:\s]+", "", t)
+    t = re.sub(r"[，,、；;：:\s]+$", "", t)
+    return t or str(text).strip()
 
 
 # --------------------------------------------------------------------------
@@ -174,20 +268,28 @@ def master_wav(wav: str) -> None:
     if not env_flag("DEAI", True):
         return
     tmp = wav + ".master.wav"
+    # Pad longer than the fade so the fade only touches added silence: a short
+    # pad + long fade was clipping the model's natural sentence-final decay.
+    tail_fade_ms = max(40, min(300, int(env_number("TAIL_FADE_MS") or 60)))
+    tail_pad_ms = max(120, min(500, int(env_number("TAIL_PAD_MS") or 160)))
+    tail_fade = tail_fade_ms / 1000.0
+    tail_pad = tail_pad_ms / 1000.0
     filters = [
-        "highpass=f=70",
-        "lowpass=f=12000",
+        "highpass=f=65",
+        "lowpass=f=13500",
         # Less mud, a little presence, softer sibilance.
-        "equalizer=f=300:t=q:w=1:g=-1.5",
-        "equalizer=f=3000:t=q:w=1.2:g=1.5",
-        "equalizer=f=7000:t=q:w=1.5:g=-1.5",
+        "equalizer=f=280:t=q:w=1:g=-1.2",
+        "equalizer=f=3200:t=q:w=1.1:g=1.0",
+        "equalizer=f=7500:t=q:w=1.4:g=-1.0",
         # Glue the dynamics like a spoken-word recording.
-        "acompressor=threshold=-18dB:ratio=2.5:attack=8:release=150",
+        "acompressor=threshold=-20dB:ratio=2.2:attack=10:release=180:makeup=1",
         # EBU R128 target for web speech; keeps loudness consistent per clip.
         "loudnorm=I=-16:TP=-1.5:LRA=11",
-        "afade=t=in:d=0.008",
+        # Small tail room prevents hard truncation when the model ends abruptly.
+        f"apad=pad_dur={tail_pad:.3f}",
+        "afade=t=in:st=0:d=0.012",
         "areverse",
-        "afade=t=in:d=0.02",
+        f"afade=t=in:st=0:d={tail_fade:.3f}",
         "areverse",
     ]
     cmd = [
@@ -195,8 +297,11 @@ def master_wav(wav: str) -> None:
         "-af", ",".join(filters), "-ar", "48000", "-ac", "1", tmp,
     ]
     try:
-        if run(cmd, timeout=120).returncode == 0 and os.path.exists(tmp):
+        proc = run(cmd, timeout=120)
+        if proc.returncode == 0 and os.path.exists(tmp):
             os.replace(tmp, wav)
+        elif proc.returncode != 0:
+            print(f"[indextts2] master_wav skipped: {proc.stderr.decode('utf-8', 'ignore')[-240:]}", flush=True)
     except Exception:
         pass
     finally:
@@ -373,7 +478,14 @@ def synthesize_index(
             "IndexTTS2 需要参考音色：把 3–10 秒干净人声放到 services/indextts2/samples/reference.wav，"
             "或设置 INDEXTTS2_REF_AUDIO / 请求里传 promptWav。"
         )
+    raw = str(text or "").strip()
+    issues = validate_text_integrity(raw)
+    if issues:
+        print(f"[indextts2] text integrity warnings: {' | '.join(issues)} :: {raw[-40:]!r}", flush=True)
     spoken = naturalize_text(text)
+    spoken = _ensure_terminal_punctuation(spoken)
+    if not spoken:
+        raise RuntimeError("text 不能为空")
     # IndexTTS-2.5 controls speaking rate with duration_factor (>1 = slower).
     tempo = max(0.5, min(2.0, float(speed or 1.0)))
     # Emotion guidance without loading the extra QwenEmotion model: use the

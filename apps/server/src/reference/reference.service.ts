@@ -2,7 +2,7 @@ import { Injectable, Logger, NotFoundException } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { VideogenPlan } from "@openreel/plugin-sdk";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { VideogenService } from "../videogen/videogen.service";
@@ -38,37 +38,32 @@ export class ReferenceService {
   private readonly logger = new Logger(ReferenceService.name);
 
   constructor(
-    private readonly sqlite: SqliteService,
+    private readonly db: DatabaseService,
     private readonly client: OpencodeClient,
     private readonly videogen: VideogenService,
     private readonly settings: SettingsService,
   ) {}
 
-  list(query?: string): ReferenceAnalysis[] {
+  async list(query?: string): Promise<ReferenceAnalysis[]> {
     const q = String(query ?? "").trim();
     const rows = q
-      ? (this.sqlite
-          .get()
-          .prepare(
-            `SELECT * FROM reference_analyses
-             WHERE title LIKE ? OR summary LIKE ? OR tags LIKE ?
-             ORDER BY created_at DESC LIMIT 100`,
-          )
-          .all(`%${q}%`, `%${q}%`, `%${q}%`) as ReferenceRow[])
-      : (this.sqlite
-          .get()
-          .prepare("SELECT * FROM reference_analyses ORDER BY created_at DESC LIMIT 100")
-          .all() as ReferenceRow[]);
+      ? await this.db.query<ReferenceRow>(
+          `SELECT * FROM reference_analyses
+           WHERE title ILIKE ? OR summary ILIKE ? OR tags ILIKE ?
+           ORDER BY created_at DESC LIMIT 100`,
+          [`%${q}%`, `%${q}%`, `%${q}%`],
+        )
+      : await this.db.query<ReferenceRow>("SELECT * FROM reference_analyses ORDER BY created_at DESC LIMIT 100");
     return rows.map((row) => this.toAnalysis(row));
   }
 
-  get(id: string): ReferenceAnalysis | null {
-    const row = this.sqlite.get().prepare("SELECT * FROM reference_analyses WHERE id = ?").get(id) as ReferenceRow | undefined;
+  async get(id: string): Promise<ReferenceAnalysis | null> {
+    const row = await this.db.get<ReferenceRow>("SELECT * FROM reference_analyses WHERE id = ?", [id]);
     return row ? this.toAnalysis(row) : null;
   }
 
-  remove(id: string): boolean {
-    const result = this.sqlite.get().prepare("DELETE FROM reference_analyses WHERE id = ?").run(id);
+  async remove(id: string): Promise<boolean> {
+    const result = await this.db.run("DELETE FROM reference_analyses WHERE id = ?", [id]);
     return Number(result.changes) > 0;
   }
 
@@ -124,15 +119,12 @@ export class ReferenceService {
     }
 
     const id = crypto.randomUUID();
-    const now = this.sqlite.now();
-    this.sqlite
-      .get()
-      .prepare(
-        `INSERT INTO reference_analyses
-           (id, title, source_kind, source_ref, duration_sec, summary, tags, payload, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
+    const now = this.db.now();
+    await this.db.run(
+      `INSERT INTO reference_analyses
+         (id, title, source_kind, source_ref, duration_sec, summary, tags, payload, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
         id,
         payload.title,
         videoPath ? "video" : "text",
@@ -143,13 +135,14 @@ export class ReferenceService {
         JSON.stringify(payload),
         now,
         now,
-      );
-    return this.get(id)!;
+      ],
+    );
+    return (await this.get(id))!;
   }
 
   /** 保留参考节奏骨架，把台词与画面替换为新主题，产出可渲染的新计划。 */
   async remixPlan(input: RemixInput): Promise<VideogenPlan> {
-    const analysis = this.get(String(input.analysisId ?? ""));
+    const analysis = await this.get(String(input.analysisId ?? ""));
     if (!analysis) throw new NotFoundException(`参考拆解记录不存在: ${input.analysisId}`);
     const topic = String(input.topic ?? "").trim();
     if (!topic) throw new Error("topic 不能为空");
@@ -200,9 +193,9 @@ export class ReferenceService {
   /** 复刻并直接创建/排队渲染任务。 */
   async remixJob(input: RemixInput): Promise<{ plan: VideogenPlan; job: unknown }> {
     const plan = await this.remixPlan(input);
-    const job = this.videogen.create(plan);
+    const job = await this.videogen.create(plan);
     this.videogen.start(job.id);
-    return { plan, job: this.videogen.get(job.id) };
+    return { plan, job: await this.videogen.get(job.id) };
   }
 
   private mergeTags(base: string[], extra?: string[]): string[] {

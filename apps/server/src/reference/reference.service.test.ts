@@ -1,24 +1,20 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import * as fs from "node:fs";
-import * as os from "node:os";
-import * as path from "node:path";
-import { SqliteService } from "../database/database.module";
+import type { DatabaseService } from "../database/database.module";
+import { createTestDatabase } from "../database/testing";
 import { ReferenceService } from "./reference.service";
 
-let workDir = "";
-let sqlite: SqliteService | undefined;
+let db: DatabaseService | undefined;
 const savedEnv: Record<string, string | undefined> = {};
 
 function setup(client: unknown = {}): ReferenceService {
-  workDir = fs.mkdtempSync(path.join(os.tmpdir(), "reference-lib-"));
-  sqlite = new SqliteService({ settings: { dataDir: workDir } } as never);
+  db = createTestDatabase();
   const videogen = {
-    create: vi.fn(() => ({ id: "job-1" })),
-    start: vi.fn(),
-    get: vi.fn(() => ({ id: "job-1", state: "queued" })),
+    create: vi.fn(async () => ({ id: "job-1" })),
+    start: vi.fn(async () => undefined),
+    get: vi.fn(async () => ({ id: "job-1", state: "queued" })),
   };
-  const settings = { settings: { dataDir: workDir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" } };
-  return new ReferenceService(sqlite, client as never, videogen as never, settings as never);
+  const settings = { settings: { dataDir: "/tmp/openreel-test", ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" } };
+  return new ReferenceService(db, client as never, videogen as never, settings as never);
 }
 
 beforeEach(() => {
@@ -28,15 +24,13 @@ beforeEach(() => {
   }
 });
 
-afterEach(() => {
+afterEach(async () => {
   for (const [key, value] of Object.entries(savedEnv)) {
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
   }
-  sqlite?.onModuleDestroy();
-  sqlite = undefined;
-  if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
-  workDir = "";
+  await db?.onModuleDestroy();
+  db = undefined;
 });
 
 describe("ReferenceService", () => {
@@ -52,11 +46,11 @@ describe("ReferenceService", () => {
     expect(analysis.sourceKind).toBe("text");
     expect(analysis.tags).toEqual(expect.arrayContaining(["口播", "节奏"]));
 
-    expect(service.list("复盘").map((item) => item.id)).toContain(analysis.id);
-    expect(service.list("不存在的关键词")).toHaveLength(0);
-    expect(service.get(analysis.id)?.title).toBe("三分钟讲清复盘");
-    expect(service.remove(analysis.id)).toBe(true);
-    expect(service.get(analysis.id)).toBeNull();
+    expect((await service.list("复盘")).map((item) => item.id)).toContain(analysis.id);
+    expect(await service.list("不存在的关键词")).toHaveLength(0);
+    expect((await service.get(analysis.id))?.title).toBe("三分钟讲清复盘");
+    expect(await service.remove(analysis.id)).toBe(true);
+    expect(await service.get(analysis.id)).toBeNull();
   });
 
   it("normalizes and persists the LLM rhythm skeleton", async () => {

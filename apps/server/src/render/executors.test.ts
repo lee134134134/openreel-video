@@ -31,6 +31,29 @@ describe("transcode executor", () => {
     expect(result.outputUrl).toBe(`/api/files/jobs/${row.id}.mp4`);
     expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
   }, 20000);
+
+  it.skipIf(!ffmpegReady)("publishes the final MP4 atomically and clears a stale part file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-test-"));
+    temporary.push(dir);
+    const input = path.join(dir, "input.mp4");
+    const generated = await run(["-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=1", "-pix_fmt", "yuv420p", input]);
+    expect(generated.code).toBe(0);
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "transcode", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    // Simulate a crash that left a half-written encode behind.
+    const part = path.join(dir, `${row.id}.part.mp4`);
+    fs.writeFileSync(part, "truncated");
+
+    const result = await executeRenderJob(row, { input, transcodeOptions: { crfLevel: 28 } }, {
+      jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe",
+    });
+
+    expect(fs.existsSync(result.outputPath)).toBe(true);
+    expect(fs.existsSync(part)).toBe(false);
+    expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
+  }, 20000);
 });
 
 describe("assembly executor clip validation", () => {

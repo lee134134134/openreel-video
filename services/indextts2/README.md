@@ -60,6 +60,17 @@ QwenEmotion 模型，所以不增加内存和首次加载时间。
 
 查看日志：`docker compose logs -f`
 
+## 质量验证
+`verify-voice.sh` 合成固定测试文本（或分析已有音频），输出时长、响度、真峰值、
+LRA、首尾静音、句内停顿分布与检查清单：
+
+```bash
+cd services/indextts2
+./verify-voice.sh                      # 用运行中的服务合成并分析
+./verify-voice.sh clip.wav             # 只分析
+./verify-voice.sh before.wav after.wav  # 优化前后对比
+```
+
 ## 人声克隆（用自己的声音）
 indexTTS2 是零样本克隆：给 3–10 秒干净人声即可，不需要训练。
 
@@ -115,7 +126,7 @@ python3 record_voice_server.py --port 8790
 ## 环境变量（apps/server/.env）
 | 变量 | 默认 | 说明 |
 | --- | --- | --- |
-| `INDEXTTS2_URL` | `http://127.0.0.1:8787` | 服务地址（适配器读取） |
+| `INDEXTTS2_URL` | `http://127.0.0.1:8787` | 服务地址（适配器读取；可逗号分隔多台，按顺序优先） |
 | `INDEXTTS2_ENGINE` | `auto` | `auto` / `index` / `say` |
 | `INDEXTTS2_CFG_PATH` | `checkpoints/config.yaml` | indexTTS2 配置 |
 | `INDEXTTS2_MODEL_DIR` | `checkpoints` | indexTTS2 权重目录 |
@@ -141,9 +152,22 @@ python3 record_voice_server.py --port 8790
 | `INDEXTTS2_SPEED` | `0.86` | 默认语速；0.8 更慢，1.0 原始，>1 更快 |
 | `INDEXTTS2_VOICES` | `default` | 音色列表（逗号分隔） |
 | `INDEXTTS2_TIMEOUT_MS` | `7200000` | 服务端等待配音的超时（毫秒） |
-| `INDEXTTS2_CHUNK_CHARS` | `800` | 长文分段的每段字符数 |
+| `INDEXTTS2_CHUNK_CHARS` | `280` | 长文分段的每段字符数（越小越稳/越不易尾截断，但分段更多） |
 | `INDEXTTS2_RETRY` | `4` | 服务繁忙（429）时的重试次数 |
-| `INDEXTTS2_CACHE` | `1` | 复用通过质检的分段（SQLite 中的 MP3） |
+| `INDEXTTS2_TRIM_SILENCE` | `1` | 是否裁剪首尾静音（1=开，0=关） |
+| `INDEXTTS2_TRIM_SILENCE_DB` | `-50` | 静音判定阈值（dB）；越接近 0 越激进 |
+| `INDEXTTS2_TRIM_SILENCE_KEEP_MS` | `120` | 首部保留的静音/气口（ms） |
+| `INDEXTTS2_TRIM_TAIL_KEEP_MS` | `260` | 尾部保留的静音/收音衰减（ms），防止句尾被掐断 |
+| `INDEXTTS2_TAIL_FADE_MS` | `60` | Python 侧尾部淡出时长（ms） |
+| `INDEXTTS2_TAIL_PAD_MS` | `160` | Python 侧尾部补静音（ms），给自然收音留空间（始终大于淡出） |
+| `INDEXTTS2_ENUM_GROUP` | `2` | 长枚举每 N 项插入一个逗号停顿（0=关闭） |
+| `INDEXTTS2_JOIN_SILENCE` | `1` | 分段拼接时按标点补停顿（0=关闭） |
+| `INDEXTTS2_JOIN_SILENCE_SENTENCE_MS` | `260` | 句末（。！？…）后的额外停顿（ms） |
+| `INDEXTTS2_JOIN_SILENCE_SEMICOLON_MS` | `160` | 分号后的额外停顿（ms） |
+| `INDEXTTS2_JOIN_SILENCE_COMMA_MS` | `80` | 逗号/顿号后的额外停顿（ms） |
+| `INDEXTTS2_JOIN_SILENCE_HARD_MS` | `120` | 无标点硬切处的额外停顿（ms） |
+| `INDEXTTS2_JOIN_SILENCE_SCALE` | `1` | 统一缩放所有段间停顿 |
+| `INDEXTTS2_CACHE` | `1` | 复用通过质检的分段（PostgreSQL 中的 MP3） |
 | `INDEXTTS2_CACHE_MAX` | `400` | 片段缓存条数上限（按最旧淘汰） |
 | `INDEXTTS2_CACHE_MAX_MB` | `1024` | 片段缓存总大小上限（MB） |
 | `INDEXTTS2_QUALITY_RETRIES` | `2` | 分段质检不通过时的重新合成次数 |
@@ -185,7 +209,13 @@ python3 record_voice_server.py --port 8790
 ```bash
 # apps/server/.env
 INDEXTTS2_URL=http://127.0.0.1:8787
+# 两台机器一起配音（按顺序优先，连不上/5xx 自动切换）：
+# INDEXTTS2_URL=http://127.0.0.1:8787,http://192.168.1.23:8787
+# INDEXTTS2_FALLBACK_URL=http://192.168.1.23:8787
 # INDEXTTS2_VOICES=default
 # INDEXTTS2_REF_AUDIO=services/indextts2/samples/reference.wav
 ```
-启动后，`/api/tts/adapters` 会出现 `indextts2`（服务 ready 或 URL 配置时）。
+
+跨机器访问时，另一台机器上要加 `--host 0.0.0.0`
+（`python serve.py --host 0.0.0.0 --port 8787`；Docker 镜像已默认 `0.0.0.0`），
+并确保防火墙放行 8787。启动后，`/api/tts/adapters` 会出现 `indextts2`（服务 ready 或 URL 配置时）。

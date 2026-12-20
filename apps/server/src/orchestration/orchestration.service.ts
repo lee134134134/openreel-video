@@ -121,8 +121,10 @@ export class OrchestrationService {
   }
 
   async generateStoryboard(input: OrchestrationInput): Promise<StoryboardScene[]> {
-    const targetDuration = Math.max(15, Math.min(300, input.targetDurationSec ?? 60));
-    const sceneCount = Math.max(3, Math.min(12, Math.round(targetDuration / 8)));
+    // No 300s or 12-shot product cap. The target duration is a hint for the
+    // model; the actual shot count follows the script it writes.
+    const targetDuration = Math.max(15, input.targetDurationSec ?? 60);
+    const sceneCount = Math.max(1, Math.round(targetDuration / 8));
 
     // F1/F2: LangChain.js chain for script/storyboard generation
     const lcModel = this.buildLangChainModel();

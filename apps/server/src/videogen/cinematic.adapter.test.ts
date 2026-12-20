@@ -15,6 +15,9 @@ import { generateImage, readImageGenConfig } from "./image-generation.client";
 import { TtsRegistry } from "../registry/registry.module";
 import { MockTtsAdapter } from "../tts/mock-tts.adapter";
 import { SettingsService } from "../config/settings.module";
+import type { ComfyUiService } from "./comfyui/service";
+import type { FastmetalService } from "./fastmetal/service";
+import type { ParallaxMotionService } from "./parallax-motion.service";
 
 const ffmpegReady = spawnSync(process.env.FFMPEG_PATH || "ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
 const ffprobe = process.env.FFPROBE_PATH || "ffprobe";
@@ -25,6 +28,7 @@ beforeEach(() => {
   delete process.env.IMAGE_API_KEY;
   delete process.env.IMAGE_MODEL;
   delete process.env.IMAGE_PAYLOAD_STYLE;
+  delete process.env.VIDEOGEN_ROUTE;
 });
 afterEach(() => {
   while (temporary.length) fs.rmSync(temporary.pop()!, { recursive: true, force: true });
@@ -32,6 +36,7 @@ afterEach(() => {
   delete process.env.IMAGE_API_KEY;
   delete process.env.IMAGE_MODEL;
   delete process.env.IMAGE_PAYLOAD_STYLE;
+  delete process.env.VIDEOGEN_ROUTE;
 });
 
 function tempDir(): string {
@@ -59,6 +64,20 @@ function jpegFixture(dir: string): string {
     { stdio: "ignore" },
   );
   if (result.status !== 0) throw new Error("could not create JPEG fixture");
+  return file;
+}
+
+function mp4Fixture(dir: string): string {
+  const file = path.join(dir, "fixture.mp4");
+  const result = spawnSync(
+    process.env.FFMPEG_PATH || "ffmpeg",
+    [
+      "-y", "-f", "lavfi", "-i", "color=c=0x334455:s=160x90:r=24:d=1",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", file,
+    ],
+    { stdio: "ignore" },
+  );
+  if (result.status !== 0) throw new Error("could not create MP4 fixture");
   return file;
 }
 
@@ -251,5 +270,124 @@ describe("cinematic adapter", () => {
     } finally {
       await server.close();
     }
+  });
+
+  it.skipIf(!ffmpegReady)("legacy route skips ComfyUI video diffusion and keeps local motion", async () => {
+    const dir = tempDir();
+    const png = pngFixture(dir);
+    process.env.VIDEOGEN_ROUTE = "legacy";
+    const calls = { generateImage: 0, generateVideo: 0 };
+    const comfy = {
+      isEnabled: () => true,
+      generateImage: async (input: { output: string }) => {
+        calls.generateImage += 1;
+        fs.copyFileSync(png, input.output);
+        return { path: input.output, engine: "comfyui" as const };
+      },
+      generateVideo: async () => {
+        calls.generateVideo += 1;
+        throw new Error("legacy route must not call ComfyUI video");
+      },
+    } as unknown as ComfyUiService;
+    const parallax = {
+      available: async () => false,
+      animate: async () => undefined,
+    } as unknown as ParallaxMotionService;
+    const fastmetal = {
+      isEnabled: () => true,
+      generateVideo: async () => {
+        throw new Error("legacy route must not call FastMetal");
+      },
+    } as unknown as FastmetalService;
+    const tts = new TtsRegistry();
+    tts.register(new MockTtsAdapter());
+    const adapter = new CinematicAdapter(tts, new SettingsService(), comfy, parallax, fastmetal);
+    const clip = await adapter.generateScene(
+      { index: 0, narration: "雨夜的街道", durationSec: 1.2, visualPrompt: "雨夜的街道", motion: "zoom-in" },
+      { outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test" },
+    );
+    expect(calls.generateImage).toBeGreaterThanOrEqual(1);
+    expect(calls.generateVideo).toBe(0);
+    expect(clip.kind_meta?.engine).toBe("frame-sequence");
+    expect(clip.kind_meta?.deviceRoute).toBe("legacy");
+    const warnings = Array.isArray(clip.kind_meta?.warnings) ? clip.kind_meta?.warnings as string[] : [];
+    expect(warnings.some((w) => w.includes("跳过本地 ComfyUI 视频扩散"))).toBe(true);
+  });
+
+  it.skipIf(!ffmpegReady)("fastmetal route uses FastMetal T2V and tags the engine", async () => {
+    const dir = tempDir();
+    const mp4 = mp4Fixture(dir);
+    process.env.VIDEOGEN_ROUTE = "fastmetal";
+    const calls: string[] = [];
+    const comfy = {
+      isEnabled: () => false,
+    } as unknown as ComfyUiService;
+    const parallax = {
+      available: async () => false,
+      animate: async () => undefined,
+    } as unknown as ParallaxMotionService;
+    const fastmetal = {
+      isEnabled: () => true,
+      generateVideo: async (input: { prompt: string; output: string }) => {
+        calls.push(input.prompt);
+        fs.copyFileSync(mp4, input.output);
+        return { path: input.output, engine: "fastmetal-t2v" as const };
+      },
+    } as unknown as FastmetalService;
+    const tts = new TtsRegistry();
+    tts.register(new MockTtsAdapter());
+    const adapter = new CinematicAdapter(tts, new SettingsService(), comfy, parallax, fastmetal);
+    const clip = await adapter.generateScene(
+      {
+        index: 0,
+        narration: "橘猫在窗台",
+        durationSec: 1.2,
+        visualPrompt: "橘猫在窗台",
+        promptPack: { image: "橘猫在窗台", negative: "静态", video: "橘猫跳下窗台，镜头跟随" },
+      },
+      { outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test" },
+    );
+    expect(calls).toEqual(["橘猫跳下窗台，镜头跟随"]);
+    expect(clip.kind_meta?.engine).toBe("fastmetal-t2v");
+    expect(clip.kind_meta?.deviceRoute).toBe("fastmetal");
+    expect(clip.kind_meta?.imageEngine).toBe("local-fallback");
+  });
+
+  it.skipIf(!ffmpegReady)("fastmetal route falls back to ComfyUI video when FastMetal fails", async () => {
+    const dir = tempDir();
+    const png = pngFixture(dir);
+    const mp4 = mp4Fixture(dir);
+    process.env.VIDEOGEN_ROUTE = "fastmetal";
+    const comfy = {
+      isEnabled: () => true,
+      generateImage: async (input: { output: string }) => {
+        fs.copyFileSync(png, input.output);
+        return { path: input.output, engine: "comfyui" as const };
+      },
+      generateVideo: async (input: { output: string }) => {
+        fs.copyFileSync(mp4, input.output);
+        return { path: input.output, engine: "comfyui-i2v" as const };
+      },
+    } as unknown as ComfyUiService;
+    const parallax = {
+      available: async () => false,
+      animate: async () => undefined,
+    } as unknown as ParallaxMotionService;
+    const fastmetal = {
+      isEnabled: () => true,
+      generateVideo: async () => {
+        throw new Error("FastMetal 不可达");
+      },
+    } as unknown as FastmetalService;
+    const tts = new TtsRegistry();
+    tts.register(new MockTtsAdapter());
+    const adapter = new CinematicAdapter(tts, new SettingsService(), comfy, parallax, fastmetal);
+    const clip = await adapter.generateScene(
+      { index: 0, narration: "雨夜的街道", durationSec: 1.2, visualPrompt: "雨夜的街道", motion: "dynamic" },
+      { outDir: dir, width: 320, height: 180, fps: 24, voiceId: "test" },
+    );
+    expect(clip.kind_meta?.engine).toBe("comfyui-i2v");
+    const warnings = Array.isArray(clip.kind_meta?.warnings) ? clip.kind_meta?.warnings as string[] : [];
+    expect(warnings.some((w) => w.includes("FastMetal T2V 失败"))).toBe(true);
   });
 });

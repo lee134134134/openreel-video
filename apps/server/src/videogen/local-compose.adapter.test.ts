@@ -39,7 +39,7 @@ describe("local compose adapter", () => {
     // through ts-node keeps the normal unit-test transform fully offline.
     const req = createRequire(path.join(process.cwd(), "package.json"));
     req("ts-node/register/transpile-only");
-    const { SqliteService } = req("./src/database/database.module.ts") as typeof import("../database/database.module");
+    const { DatabaseService } = req("./src/database/database.module.ts") as typeof import("../database/database.module");
     const { StorageService } = req("./src/storage/storage.service.ts") as typeof import("../storage/storage.service");
     const { RenderService } = req("./src/render/render.service.ts") as typeof import("../render/render.service");
     const { RenderQueueService } = req("./src/render/queue.service.ts") as typeof import("../render/queue.service");
@@ -50,12 +50,12 @@ describe("local compose adapter", () => {
     const oldDir = process.env.OPENREEL_DATA_DIR;
     process.env.OPENREEL_DATA_DIR = dir;
     const settings = new SettingsService();
-    const sqlite = new SqliteService(settings);
+    const sqlite = new DatabaseService(settings);
     try {
       const storage = new StorageService(sqlite, settings);
       const render = new RenderService(sqlite, settings, storage);
       const queue = new RenderQueueService(render, settings, storage);
-      queue.onModuleInit();
+      await queue.onModuleInit();
       const tts = new TtsRegistry();
       tts.register(new MockTtsAdapter());
       const registry = new VideogenRegistry();
@@ -68,13 +68,13 @@ describe("local compose adapter", () => {
         scenes: [0, 1].map((index) => ({ index, narration: `场景${index}`, durationSec: 2, visualPrompt: "card" })),
         estimatedDurationSec: 4,
       };
-      const job = service.create(plan);
+      const job = await service.create(plan);
       const result = await service.execute(job.id);
       expect(result?.state).toBe("done");
       expect(result?.videoUrl).toMatch(/^\/api\/files\/jobs\/.+\.mp4$/);
       queue.onModuleDestroy();
     } finally {
-      sqlite.onModuleDestroy();
+      await sqlite.onModuleDestroy();
       if (oldDir === undefined) delete process.env.OPENREEL_DATA_DIR; else process.env.OPENREEL_DATA_DIR = oldDir;
     }
   }, 120000);

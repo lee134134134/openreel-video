@@ -1,9 +1,9 @@
 #!/bin/bash
-# OpenVideo - Local Development Start Script
+# RunReel Video - Local Development Start Script
 
 set -e
 
-echo "=== OpenVideo - Dev Setup ==="
+echo "=== RunReel Video - Dev Setup ==="
 
 # Install dependencies if needed
 if [ ! -d "node_modules" ]; then
@@ -24,10 +24,10 @@ INDEXTTS_PORT="${INDEXTTS2_PORT:-8787}"
 if ! curl -sf -m 2 "http://127.0.0.1:${INDEXTTS_PORT}/health" >/dev/null 2>&1; then
   if docker info >/dev/null 2>&1 && [ -f "services/indextts2/checkpoints/config.yaml" ]; then
     echo "Starting indexTTS2 container on 127.0.0.1:${INDEXTTS_PORT}..."
-    ( cd services/indextts2 && INDEXTTS2_PORT="${INDEXTTS_PORT}" docker compose up -d >/tmp/openvideo-indextts2.log 2>&1 )
+    ( cd services/indextts2 && INDEXTTS2_PORT="${INDEXTTS_PORT}" docker compose up -d >/tmp/runreel-indextts2.log 2>&1 )
   elif [ -x "services/indextts2/.venv/bin/python" ]; then
     echo "Starting indexTTS2 fallback on 127.0.0.1:${INDEXTTS_PORT}..."
-    ( cd services/indextts2 && nohup ./.venv/bin/python serve.py --host 127.0.0.1 --port "${INDEXTTS_PORT}" >/tmp/openvideo-indextts2.log 2>&1 & )
+    ( cd services/indextts2 && nohup ./.venv/bin/python serve.py --host 127.0.0.1 --port "${INDEXTTS_PORT}" >/tmp/runreel-indextts2.log 2>&1 & )
   else
     echo "indexTTS2 not ready; run services/indextts2/setup.sh and docker compose up -d --build."
   fi
@@ -48,14 +48,14 @@ if [ -n "$COMFY_BASE" ] || [ "$COMFY_ENABLED" = "1" ] || [ "$COMFY_PROVIDER" = "
   if ! curl -sf -m 2 "${COMFY_BASE%/}/system_stats" >/dev/null 2>&1; then
     if [ -x "$COMFY_DIR/.venv/bin/python" ]; then
       echo "Starting ComfyUI on ${COMFY_BASE}..."
-      ( cd "$COMFY_DIR" && nohup .venv/bin/python main.py --listen 127.0.0.1 --port "${COMFY_PORT}" ${COMFY_ARGS} >/tmp/openvideo-comfyui.log 2>&1 & )
+      ( cd "$COMFY_DIR" && nohup .venv/bin/python main.py --listen 127.0.0.1 --port "${COMFY_PORT}" ${COMFY_ARGS} >/tmp/runreel-comfyui.log 2>&1 & )
       # CPU builds import torch for ~20s before the API answers.
       for _ in $(seq 1 60); do
         curl -sf -m 1 "${COMFY_BASE%/}/system_stats" >/dev/null 2>&1 && break
         sleep 1
       done
       if ! curl -sf -m 1 "${COMFY_BASE%/}/system_stats" >/dev/null 2>&1; then
-        echo "ComfyUI did not answer yet; see /tmp/openvideo-comfyui.log"
+        echo "ComfyUI did not answer yet; see /tmp/runreel-comfyui.log"
       fi
     else
       echo "ComfyUI not installed at ${COMFY_DIR}; run scripts/setup-comfyui-intel-mac.sh"
@@ -70,13 +70,13 @@ SERVER_PORT="${SERVER_PORT:-4000}"
 if ! curl -sf -m 2 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1; then
   if [ -f "apps/server/.env" ]; then
     echo "Starting API server on http://localhost:${SERVER_PORT}/api ..."
-    ( cd apps/server && nohup pnpm dev >/tmp/openvideo-server.log 2>&1 & )
+    ( cd apps/server && nohup pnpm dev >/tmp/runreel-server.log 2>&1 & )
     for _ in $(seq 1 20); do
       curl -sf -m 1 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1 && break
       sleep 1
     done
     if ! curl -sf -m 1 "http://127.0.0.1:${SERVER_PORT}/api/health" >/dev/null 2>&1; then
-      echo "API server did not answer yet; see /tmp/openvideo-server.log"
+      echo "API server did not answer yet; see /tmp/runreel-server.log"
     fi
   else
     echo "apps/server/.env missing: cp apps/server/.env.example apps/server/.env (skipping API server)."

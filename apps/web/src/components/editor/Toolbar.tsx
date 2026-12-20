@@ -386,8 +386,8 @@ export const Toolbar: React.FC = () => {
   return (
     <header className="editor-topbar lg-glass-thin relative z-30 flex h-[52px] shrink-0 items-center gap-2.5 border-b px-3.5 sm:gap-5 sm:px-5">
 
-      <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-accent/15 bg-accent-soft px-3.5 py-1 text-[11.5px] font-semibold tracking-[-0.01em] text-accent" aria-label="AI 工作台">
-        AI 工作台
+      <div className="flex shrink-0 items-center gap-1.5 rounded-full border border-accent/15 bg-accent-soft px-3.5 py-1 text-[11.5px] font-semibold tracking-[-0.01em] text-accent" aria-label="RunReel Video">
+        RunReel Video
       </div>
 
       {/* ─── Center: project name ─────────────────────────────── */}

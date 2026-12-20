@@ -6,6 +6,8 @@ export interface ServerSettings {
   port: number;
   corsOrigins: string[];
   dataDir: string;
+  /** PostgreSQL connection string; the server refuses to start without a reachable database. */
+  databaseUrl: string;
   pluginDir: string;
   secret: string;
   ffmpegPath: string;
@@ -34,6 +36,7 @@ export class SettingsService {
       port: Number(process.env.PORT ?? 4000),
       corsOrigins: (process.env.OPENREEL_CORS ?? "http://localhost:5173").split(",").map((s) => s.trim()),
       dataDir: process.env.OPENREEL_DATA_DIR || defaultDataDir(),
+      databaseUrl: process.env.DATABASE_URL || "postgres://openreel:openreel@127.0.0.1:5432/openreel",
       pluginDir: pluginDirEnv || "",
       secret: process.env.OPENREEL_SECRET || "dev-secret",
       ffmpegPath: process.env.FFMPEG_PATH || "ffmpeg",

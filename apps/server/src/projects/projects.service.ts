@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 
 export interface ProjectRow {
   id: string;
@@ -12,54 +12,51 @@ export interface ProjectRow {
 /** Projects CRUD (OpenReel project JSON lives in `data`). */
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly sqlite: SqliteService) {}
+  constructor(private readonly db: DatabaseService) {}
 
-  list(): ProjectRow[] {
-    const rows = this.sqlite
-      .get()
-      .prepare("SELECT id, title, data, created_at, updated_at FROM projects ORDER BY updated_at DESC")
-      .all() as Array<Record<string, unknown>>;
-    return rows.map(this.mapRow);
+  async list(): Promise<ProjectRow[]> {
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id, title, data, created_at, updated_at FROM projects ORDER BY updated_at DESC",
+    );
+    return rows.map((row) => this.mapRow(row));
   }
 
-  get(id: string): ProjectRow | null {
-    const row = this.sqlite.get().prepare("SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ?").get(id) as
-      | Record<string, unknown>
-      | undefined;
+  async get(id: string): Promise<ProjectRow | null> {
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ?",
+      [id],
+    );
     return row ? this.mapRow(row) : null;
   }
 
-  create(project: { id?: string; title: string; data?: unknown }): ProjectRow {
-    const db = this.sqlite.get();
+  async create(project: { id?: string; title: string; data?: unknown }): Promise<ProjectRow> {
     const id = project.id ?? crypto.randomUUID();
-    const now = this.sqlite.now();
-    db.prepare("INSERT INTO projects (id, title, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)").run(
+    const now = this.db.now();
+    await this.db.run("INSERT INTO projects (id, title, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", [
       id,
       project.title,
       JSON.stringify(project.data ?? {}),
       now,
       now,
-    );
-    return this.get(id)!;
+    ]);
+    return (await this.get(id))!;
   }
 
-  update(id: string, patch: { title?: string; data?: unknown }): ProjectRow | null {
-    const existing = this.get(id);
+  async update(id: string, patch: { title?: string; data?: unknown }): Promise<ProjectRow | null> {
+    const existing = await this.get(id);
     if (!existing) return null;
-    const db = this.sqlite.get();
-    db.prepare("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?").run(
+    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [
       patch.title ?? existing.title,
       patch.data !== undefined ? JSON.stringify(patch.data) : existing.data,
-      this.sqlite.now(),
+      this.db.now(),
       id,
-    );
+    ]);
     return this.get(id);
   }
 
-  delete(id: string): boolean {
-    const db = this.sqlite.get();
-    const info = db.prepare("DELETE FROM projects WHERE id = ?").run(id);
-    return Number(info.changes) > 0;
+  async delete(id: string): Promise<boolean> {
+    const info = await this.db.run("DELETE FROM projects WHERE id = ?", [id]);
+    return info.changes > 0;
   }
 
   private mapRow(row: Record<string, unknown>): ProjectRow {

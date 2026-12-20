@@ -1,4 +1,4 @@
-import type { AgentEvent, LlmChatMessage } from "@openreel/plugin-sdk";
+import type { AgentEvent, LlmChatMessage, SkillInput } from "@openreel/plugin-sdk";
 import { resolveServerUrl, ServerApiError } from "./api";
 
 export interface AgentStreamRequest {
@@ -7,7 +7,9 @@ export interface AgentStreamRequest {
   history?: LlmChatMessage[];
   model?: string;
   /** Creative skills loaded for this turn (director skill by default). */
-  skills?: string[];
+  skills?: SkillInput[];
+  /** Current editor project; tools attach their artifacts to it. */
+  projectId?: string;
 }
 
 /** POST-based SSE: EventSource cannot be used for the agent endpoint. */

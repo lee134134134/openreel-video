@@ -62,6 +62,50 @@ describe("PromptDirectorService", () => {
     expect(result.scenes[0].promptPack?.negative).toContain("blur");
     expect(result.scenes[0].promptPack?.seed).toBe(77);
   });
+
+  it("directs every scene across batches instead of capping the shot list", async () => {
+    process.env.OPENCODE_API_KEY = "test";
+    const batchSizes: number[] = [];
+    const client = {
+      complete: async (req: { messages: Array<{ role: string; content: string }> }) => {
+        const user = JSON.parse(
+          req.messages.find((message) => message.role === "user")?.content ?? "{}",
+        ) as { scenes?: Array<{ index: number }> };
+        const scenes = Array.isArray(user.scenes) ? user.scenes : [];
+        batchSizes.push(scenes.length);
+        return {
+          content: JSON.stringify({
+            characters: [],
+            scenes: scenes.map((scene) => ({
+              index: scene.index,
+              imagePrompt: `directed-${scene.index}`,
+              videoPrompt: `motion-${scene.index}`,
+            })),
+          }),
+          toolCalls: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+        };
+      },
+    } as unknown as OpencodeClient;
+    const service = new PromptDirectorService(client);
+    const many = {
+      options: { title: "Batch", aspectRatio: "16:9", fps: 24, resolution: 720 },
+      continuityBible: "batch continuity",
+      scenes: Array.from({ length: 15 }, (_, index) => ({
+        index,
+        narration: `n${index}`,
+        durationSec: 5,
+        visualPrompt: `v${index}`,
+        motion: "zoom-in",
+      })),
+      estimatedDurationSec: 75,
+    } as never;
+    const result = await service.direct(many);
+    expect(batchSizes).toEqual([12, 3]);
+    expect(result.scenes).toHaveLength(15);
+    expect(result.scenes[14].promptPack?.image).toContain("directed-14");
+    expect(result.scenes[14].promptPack?.video).toContain("motion-14");
+  });
 });
 
 describe("ScriptService", () => {
@@ -134,5 +178,57 @@ describe("ScriptService", () => {
     expect(result.script.characters[0].name).toBe("守塔人");
     expect(result.plan.scenes[0].characters).toEqual(["keeper"]);
     expect(result.plan.scenes[0].promptPack?.image).toContain("深蓝工装");
+  });
+
+  it("adapts a long article in ordered sections with no 12-shot cap", async () => {
+    process.env.OPENCODE_API_KEY = "test";
+    const sectionCalls: number[] = [];
+    const client = {
+      complete: async (req: { messages: Array<{ role: string; content: string }> }) => {
+        const system = req.messages.find((message) => message.role === "system")?.content ?? "";
+        if (system.includes("提示词导演")) {
+          return { content: "{}", toolCalls: [], usage: { inputTokens: 0, outputTokens: 0 } };
+        }
+        const userMessage = req.messages.find((message) => message.role === "user")?.content ?? "{}";
+        const payload = JSON.parse(userMessage) as { sectionIndex?: number };
+        const sectionIndex = Number(payload.sectionIndex) || 1;
+        sectionCalls.push(sectionIndex);
+        const scenes = Array.from({ length: 10 }, (_, index) => ({
+          index,
+          narration: `第${sectionIndex}段-${index}`,
+          durationSec: 5,
+          visualPrompt: `第${sectionIndex}段画面-${index}`,
+          motion: "zoom-in",
+          characters: ["hero"],
+        }));
+        return {
+          content: JSON.stringify({
+            title: "长文影片",
+            logline: "长文改编",
+            synopsis: "按段推进",
+            options: { title: "长文影片", aspectRatio: "16:9", fps: 24, resolution: 720 },
+            characters: sectionIndex === 1
+              ? [{ id: "hero", name: "主角", appearance: "黑色外套", seed: 1 }]
+              : [],
+            scenes,
+          }),
+          toolCalls: [],
+          usage: { inputTokens: 0, outputTokens: 0 },
+        };
+      },
+    } as unknown as OpencodeClient;
+    const service = new ScriptService(client, new PromptDirectorService(client), fakeJobs());
+    const article = Array.from({ length: 20 }, (_, index) =>
+      `第${index}段：${"正文".repeat(150)}`,
+    ).join("\n\n");
+    const result = await service.adaptArticle({ article });
+    expect(sectionCalls.length).toBeGreaterThan(1);
+    expect(result.plan.scenes).toHaveLength(sectionCalls.length * 10);
+    expect(result.plan.scenes.length).toBeGreaterThan(12);
+    expect(result.plan.scenes[0].narration).toBe("第1段-0");
+    expect(result.plan.scenes[10].narration).toBe("第2段-0");
+    expect(result.plan.scenes.map((scene) => scene.index)).toEqual(
+      result.plan.scenes.map((_, index) => index),
+    );
   });
 });

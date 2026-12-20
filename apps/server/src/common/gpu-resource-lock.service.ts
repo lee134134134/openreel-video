@@ -1,4 +1,4 @@
-import { Injectable } from "@nestjs/common";
+import { Injectable, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -105,7 +105,7 @@ export class GpuResourceLockService {
   private readonly lockDir: string;
   private readonly ownerPath: string;
 
-  constructor(rootDir?: string) {
+  constructor(@Optional() rootDir?: string) {
     this.rootDir = resolveRootDir(rootDir);
     this.lockDir = path.join(this.rootDir, "gpu.lock");
     this.ownerPath = path.join(this.lockDir, "owner.json");

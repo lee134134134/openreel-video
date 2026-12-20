@@ -71,6 +71,25 @@ describe("AgentLoopService", () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  it("forwards the editor project id to tool calls", async () => {
+    const stream = vi
+      .fn<OpencodeClient["stream"]>()
+      .mockImplementationOnce(() =>
+        chunkStream({ type: "tool_call_delta", index: 0, id: "call-p", name: "create_job", argumentsDelta: "{}", final: true }),
+      )
+      .mockImplementationOnce(() => chunkStream({ type: "content", delta: "ok" }));
+    const tools = new ToolRegistry();
+    const execute = vi.fn(async (_args: Record<string, unknown>, _ctx: ToolCallCtx) => ({ ok: true }));
+    tools.register({ name: "create_job", description: "Create a job", parameters: {}, execute });
+
+    for await (const _event of new AgentLoopService(fakeClient(stream, unusedCompletion()), tools)
+      .run([], { sessionId: "session-1", projectId: "project-1" })) {
+      // drain
+    }
+
+    expect(execute).toHaveBeenCalledWith({}, { sessionId: "session-1", projectId: "project-1" });
+  });
+
   it("uses the non-stream fallback once without duplicating its message", async () => {
     const stream = vi
       .fn<OpencodeClient["stream"]>()

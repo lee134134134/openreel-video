@@ -7,7 +7,6 @@ import {
   StarOff,
   ChevronDown,
   Loader2,
-  Settings,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftIconButton as IconButton } from "@openreel/ui";
@@ -34,7 +33,6 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
     favoriteVoices,
     addFavoriteVoice,
     removeFavoriteVoice,
-    openSettings,
   } = useSettingsStore();
 
   const [voiceSearch, setVoiceSearch] = useState("");
@@ -196,13 +194,9 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
               {filteredVoices.length === 0 ? (
                 <div className="p-3 text-center text-[10px] text-fg-3">
                   {isLoadingVoices ? "正在加载语音…" : allVoices.length === 0 ? (
-                    <Button
-                      label="解锁会话以浏览语音"
-                      variant="ghost"
-                      icon={<Settings size={12} />}
-                      onClick={() => openSettings("api-keys")}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 hover:bg-amber-500/25 transition-colors font-medium"
-                    />
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/15 px-3 py-1.5 font-medium text-amber-400">
+                      会话未解锁：请在设置中解锁后浏览语音
+                    </span>
                   ) : "没有匹配的语音"}
                 </div>
               ) : (

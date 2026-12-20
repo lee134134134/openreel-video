@@ -1,5 +1,5 @@
 import { Injectable, NotFoundException } from "@nestjs/common";
-import { SqliteService } from "../database/database.module";
+import { DatabaseService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -16,7 +16,7 @@ export interface UploadRow {
 /** Uploaded / generated media registry. Physical files live under DATA_DIR. */
 @Injectable()
 export class StorageService {
-  constructor(private readonly sqlite: SqliteService, private readonly settings: SettingsService) {}
+  constructor(private readonly db: DatabaseService, private readonly settings: SettingsService) {}
 
   uploadDir(): string {
     return path.join(this.settings.settings.dataDir, "uploads");
@@ -30,7 +30,7 @@ export class StorageService {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  register(relPath: string, filename: string, kind: string, size: number): UploadRow {
+  async register(relPath: string, filename: string, kind: string, size: number): Promise<UploadRow> {
     const abs = path.isAbsolute(relPath) ? relPath : path.join(this.settings.settings.dataDir, relPath);
     const row: UploadRow = {
       id: crypto.randomUUID(),
@@ -38,31 +38,29 @@ export class StorageService {
       path: abs,
       byteSize: size,
       kind,
-      createdAt: this.sqlite.now(),
+      createdAt: this.db.now(),
     };
-    this.sqlite
-      .get()
-      .prepare("INSERT INTO uploads (id, filename, path, byte_size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(row.id, row.filename, row.path, row.byteSize, row.kind, row.createdAt);
+    await this.db.run(
+      "INSERT INTO uploads (id, filename, path, byte_size, kind, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      [row.id, row.filename, row.path, row.byteSize, row.kind, row.createdAt],
+    );
     return row;
   }
 
   /** Delete a registry row together with its physical file. */
-  remove(id: string): UploadRow {
-    const row = this.get(id);
+  async remove(id: string): Promise<UploadRow> {
+    const row = await this.get(id);
     try {
       fs.rmSync(row.path, { force: true });
     } catch {
       // The DB row must go even when the file was already removed.
     }
-    this.sqlite.get().prepare("DELETE FROM uploads WHERE id = ?").run(id);
+    await this.db.run("DELETE FROM uploads WHERE id = ?", [id]);
     return row;
   }
 
-  get(id: string): UploadRow {
-    const row = this.sqlite.get().prepare("SELECT * FROM uploads WHERE id = ?").get(id) as
-      | Record<string, unknown>
-      | undefined;
+  async get(id: string): Promise<UploadRow> {
+    const row = await this.db.get<Record<string, unknown>>("SELECT * FROM uploads WHERE id = ?", [id]);
     if (!row) throw new NotFoundException(`upload ${id} not found`);
     return {
       id: String(row.id),
@@ -74,13 +72,11 @@ export class StorageService {
     };
   }
 
-  list(kind?: string): UploadRow[] {
+  async list(kind?: string): Promise<UploadRow[]> {
     const sql = kind
       ? "SELECT * FROM uploads WHERE kind = ? ORDER BY created_at DESC"
       : "SELECT * FROM uploads ORDER BY created_at DESC";
-    const rows = (kind ? this.sqlite.get().prepare(sql).all(kind) : this.sqlite.get().prepare(sql).all()) as Array<
-      Record<string, unknown>
-    >;
+    const rows = await this.db.query<Record<string, unknown>>(sql, kind ? [kind] : []);
     return rows.map((r) => ({
       id: String(r.id),
       filename: String(r.filename),

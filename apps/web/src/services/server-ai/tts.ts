@@ -1,4 +1,5 @@
-import { apiRequest } from "./api";
+import type { SkillInput } from "@openreel/plugin-sdk";
+import { apiRequest, resolveServerUrl } from "./api";
 
 export interface SpeakInput {
   text?: string;
@@ -36,6 +37,8 @@ export interface OralizeInput {
   style?: string;
   /** Parallel LLM requests (1-6). */
   concurrency?: number;
+  /** Active creative skills for oral-script writing. */
+  skills?: SkillInput[];
 }
 
 export interface OralizeResult {
@@ -56,4 +59,73 @@ export async function oralizeMarkdown(input: OralizeInput): Promise<OralizeResul
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export interface ScriptDraft {
+  script: string;
+  docName?: string | null;
+  docSource?: string | null;
+  /** Latest generated audio linked to this document -> script chain. */
+  audio?: ScriptAudio | null;
+  updatedAt?: string;
+}
+
+/** Durable reference to the audio generated from a project's oral script. */
+export interface ScriptAudio {
+  uploadId: string | null;
+  /** Server path served under /api/files/... (re-fetchable after refresh). */
+  url: string;
+  voiceId?: string | null;
+  durationSec?: number | null;
+  chars?: number | null;
+  jobId?: string | null;
+  updatedAt?: string;
+}
+
+/** The saved 口播稿 draft for a project, or null when nothing was saved yet. */
+export function getScriptDraft(projectId: string): Promise<ScriptDraft | null> {
+  return apiRequest<ScriptDraft | null>(`/tts/script/draft?projectId=${encodeURIComponent(projectId)}`);
+}
+
+/** Persist the 口播稿 draft so a refresh (or another browser) restores it. */
+export function saveScriptDraft(input: {
+  projectId: string;
+  script: string;
+  docName?: string | null;
+  docSource?: string | null;
+}): Promise<ScriptDraft> {
+  return apiRequest<ScriptDraft>("/tts/script/draft", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+/** Link the generated audio to the project's draft chain (survives refresh). */
+export function saveScriptAudio(input: {
+  projectId: string;
+  uploadId?: string | null;
+  url?: string | null;
+  voiceId?: string | null;
+  durationSec?: number | null;
+  chars?: number | null;
+  jobId?: string | null;
+}): Promise<ScriptAudio> {
+  return apiRequest<ScriptAudio>("/tts/script/audio", {
+    method: "PUT",
+    body: JSON.stringify(input),
+  });
+}
+
+/** Remove the audio link for a project (deleted or promoted to project media). */
+export function clearScriptAudio(projectId: string): Promise<{ ok: boolean }> {
+  return apiRequest<{ ok: boolean }>(`/tts/script/audio?projectId=${encodeURIComponent(projectId)}`, {
+    method: "DELETE",
+  });
+}
+
+/** Re-download a persisted script audio so the panel can show it after refresh. */
+export async function fetchScriptAudio(audio: ScriptAudio): Promise<Blob> {
+  const response = await fetch(resolveServerUrl(audio.url));
+  if (!response.ok) throw new Error(`读取配音失败 (${response.status})`);
+  return await response.blob();
 }

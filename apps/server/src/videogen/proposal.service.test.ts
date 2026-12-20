@@ -15,12 +15,12 @@ function validPlan(count: number): Record<string, unknown> {
 }
 
 describe("videogen proposal", () => {
-  it("extracts fenced JSON and clamps count/durations", () => {
+  it("keeps every shot and duration instead of clamping count/duration", () => {
     const parsed = extractPlanJson(`前置\n\`\`\`json\n${JSON.stringify(validPlan(15))}\n\`\`\``);
     const plan = validatePlan(parsed, { brief: "测试", sceneCount: 15 });
-    expect(plan.scenes.length).toBeLessThanOrEqual(12);
-    expect(plan.estimatedDurationSec).toBeLessThanOrEqual(300);
-    expect(plan.scenes.every((scene) => scene.durationSec >= 2 && scene.durationSec <= 60)).toBe(true);
+    expect(plan.scenes).toHaveLength(15);
+    expect(plan.estimatedDurationSec).toBe(1350);
+    expect(plan.scenes.every((scene) => scene.durationSec === 90)).toBe(true);
     expect(plan.options.aspectRatio).toBe("9:16");
   });
 

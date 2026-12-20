@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
-import type { LlmChatMessage, VideogenPlan } from "@openreel/plugin-sdk";
+import type { LlmChatMessage, VideogenJobDTO, VideogenPlan } from "@openreel/plugin-sdk";
 import {
   getServerUrl,
   setServerUrl as saveServerUrl,
@@ -10,6 +10,8 @@ import {
   type ServerHealth,
 } from "../services/server-ai/api";
 import { streamAgentEvents } from "../services/server-ai/sse";
+import { useVideogenJobsStore } from "./videogen-jobs-store";
+import { useSkillsStore } from "./skills-store";
 
 export interface ServerChatMessage {
   id: string;
@@ -49,9 +51,6 @@ const MAX_STORED_CONVERSATIONS = 12;
 interface ServerChatState {
   serverUrl: string;
   model: string;
-  /** Creative skills sent with every agent turn; the director skill is on by default. */
-  skills: string[];
-  toggleSkill: (id: string) => void;
   health: ServerHealth | null;
   checkingHealth: boolean;
   sessionId: string | null;
@@ -88,7 +87,6 @@ export const useServerChatStore = create<ServerChatState>()(
     (set, get) => ({
       serverUrl: getServerUrl(),
       model: "",
-      skills: ["director"],
       health: null,
       checkingHealth: false,
       sessionId: null,
@@ -150,11 +148,6 @@ export const useServerChatStore = create<ServerChatState>()(
         set({ serverUrl, health: null, error: null });
       },
       setModel: (model) => set({ model }),
-      toggleSkill: (id) => set((state) => ({
-        skills: state.skills.includes(id)
-          ? state.skills.filter((skill) => skill !== id)
-          : [...state.skills, id],
-      })),
       checkHealth: async () => {
         set({ checkingHealth: true });
         const health = await testServerConnection();
@@ -189,7 +182,8 @@ export const useServerChatStore = create<ServerChatState>()(
             message,
             history,
             model: get().model || undefined,
-            skills: get().skills,
+            skills: useSkillsStore.getState().activeSkillInputs("video"),
+            projectId: get().projectId ?? undefined,
           }, controller.signal);
           for await (const event of stream) {
             if (event.type === "session") set({ sessionId: event.sessionId });
@@ -201,6 +195,15 @@ export const useServerChatStore = create<ServerChatState>()(
               const plan = findPlan(event.result);
               if (plan) {
                 set((state) => ({ plans: [...state.plans, { id: makeId("plan"), plan, createdAt: Date.now() }] }));
+              }
+            }
+            if (event.type === "tool_result" && event.name === "create_videogen_job") {
+              // Keep the freshly created render in the thread immediately; it
+              // also survives a refresh through the project-scoped job list.
+              const job = findVideogenJob(event.result);
+              if (job) {
+                useVideogenJobsStore.getState().upsertJob(job);
+                useVideogenJobsStore.getState().subscribe(job.id);
               }
             }
             if (event.type === "error") throw new Error(event.message);
@@ -303,7 +306,6 @@ export const useServerChatStore = create<ServerChatState>()(
         return {
           serverUrl: state.serverUrl,
           model: state.model,
-          skills: state.skills,
           projectId: state.projectId,
           sessionId: state.sessionId,
           messages: state.messages.slice(-MAX_STORED_MESSAGES),
@@ -342,6 +344,17 @@ function findPlan(value: unknown): VideogenPlan | null {
 
 function isPlan(value: object): value is VideogenPlan {
   return "scenes" in value && Array.isArray(value.scenes) && "options" in value && typeof value.options === "object";
+}
+
+function findVideogenJob(value: unknown): VideogenJobDTO | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  if (typeof record.id === "string" && typeof record.state === "string" && record.plan) {
+    return value as VideogenJobDTO;
+  }
+  if ("job" in record) return findVideogenJob(record.job);
+  if ("result" in record) return findVideogenJob(record.result);
+  return null;
 }
 
 function makeId(prefix: string): string {

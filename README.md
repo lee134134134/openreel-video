@@ -1,6 +1,6 @@
 <div align="center">
 
-# Open Video
+# RunReel Video
 
 ### 一句话出成片
 
@@ -20,13 +20,13 @@
 
 ---
 
-> **本仓库的本地完整栈**：Open Video 编辑器（apps/web）+ NestJS AI 服务端（apps/server：对话/分镜成片/
+> **本仓库的本地完整栈**：RunReel Video 编辑器（apps/web）+ NestJS AI 服务端（apps/server：对话/分镜成片/
 > 配音/渲染/发布）+ 本地 TTS 服务。启动方式、TTS 选择优先级、环境变量与故障排查见
 > **[docs/local-stack.md](docs/local-stack.md)**；接口契约见 **[docs/server-api.md](docs/server-api.md)**。
 
 ## Make something worth watching
 
-从快速短视频到长片剪辑，Open Video 提供时间线、实时预览和精细控制；更支持一句话描述，AI 自动生成成片。
+从快速短视频到长片剪辑，RunReel Video 提供时间线、实时预览和精细控制；更支持一句话描述，AI 自动生成成片。
 
 | What you want to do | What you can use |
 | :--- | :--- |
@@ -43,7 +43,7 @@ Connect your own OpenAI, Anthropic, or compatible endpoint to make reversible ti
 
 ## Start editing in minutes
 
-1. **[打开 Open Video](https://openreel.video)** 并创建项目。
+1. **[打开 RunReel Video](https://openreel.video)** 并创建项目。
 2. **Import your media** and drag clips onto the timeline.
 3. **Shape your edit** with cuts, captions, music, color, and transitions.
 4. **Export your video** using a preset or your own settings.
@@ -70,7 +70,7 @@ Browser storage can be cleared by your browser. Keep backups of your project fil
 | **High-resolution delivery** | Resolution presets up to 4K, plus custom frame rate and bitrate controls. |
 | **Further editing and compositing** | Use desktop for ProRes and exports that need transparency. |
 
-浏览器编解码支持、可用内存和硬件会影响可用设置和导出速度。Open Video 会在需要时自动调整不支持的浏览器设置；需要原生导出能力时请使用桌面版。
+浏览器编解码支持、可用内存和硬件会影响可用设置和导出速度。RunReel Video 会在需要时自动调整不支持的浏览器设置；需要原生导出能力时请使用桌面版。
 
 ## A little help from AI, if you want it
 
@@ -156,7 +156,7 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 
 ### 后端（`apps/server`，NestJS）
 - **框架**：NestJS 11（Express 平台）+ TypeScript（CommonJS 构建），`ts-node` 开发；`class-validator`/`class-transformer`、`multer`、`rxjs`、`dotenv`。
-- **数据/存储**：内置 `node:sqlite`（默认数据目录 `~/.openreel/server`，含 DB、uploads、jobs 产物）；`/api/files/*` 提供产物与上传文件访问（含 COEP 兼容的 CORS/CORP 处理）。
+- **数据/存储**：PostgreSQL（`DATABASE_URL`，docker compose 自带 `postgres` 服务）；媒体文件默认在 `~/.openreel/server`（uploads、jobs 产物）；`/api/files/*` 提供产物与上传文件访问（含 COEP 兼容的 CORS/CORP 处理）。
 - **模块**：Settings/Database/Jobs/Registry + Projects/Storage/LLM/Videogen/TTS/Render/Publish/Plugins/Orchestration/Materials/Health/Tasks。
 - **LLM/Agent**：LangChain + OpenAI 兼容网关（默认 OpenCode）；支持多账号/多 free 模型路由池、粘滞路由与错误冷却回退；`/api/agent/stream` 以 SSE 输出 Agent 事件。
 - **Videogen（成片）**：分镜计划/文章改编/提示词导演 → 角色锚点与关键帧（ComfyUI 优先，云端图像回退）→ 视频生成（ComfyUI I2V/FLF2V，Wan/LTX 工作流）→ FFmpeg 合成；支持连续性圣经、末帧衔接、质量自检（ffprobe + freeze/black detect + 可选视觉 LLM）。
@@ -176,13 +176,13 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 3. **AI 生成链路**：前端调用 NestJS `/api`（SSE Agent、分镜成片、TTS、渲染、发布）；服务端编排 LLM + ComfyUI/indexTTS2 + FFmpeg 产出素材/成片，落盘到数据目录并回传前端。
 4. **发布**：服务端通过插件连接器发布到第三方平台，并跟踪发布记录与状态。
 
-## Help shape Open Video
+## Help shape RunReel Video
 
 **Found a bug?** [Open an issue](https://github.com/Augani/openreel-video/issues/new) with what you tried, what happened, your browser or desktop version, and steps to reproduce it.
 
 **Want to contribute?** Start with the [contributing guide](CONTRIBUTING.md). Fixes, documentation, accessibility improvements, and reproducible test cases all help.
 
-**Want to support development?** [Sponsor Augustus on GitHub](https://github.com/sponsors/Augani) to support continued work on Open Video.
+**Want to support development?** [Sponsor Augustus on GitHub](https://github.com/sponsors/Augani) to support continued work on RunReel Video.
 
 ---
 

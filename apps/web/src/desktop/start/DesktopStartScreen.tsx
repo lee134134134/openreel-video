@@ -84,7 +84,7 @@ export function DesktopStartScreen(): JSX.Element {
             <div className="mb-6 flex items-center gap-3">
               <OpenReelMark size={30} className="text-accent" />
               <span className="text-[13px] font-semibold tracking-tight text-fg-2">
-                Open Video
+                RunReel Video
               </span>
             </div>
             <Heading level={1} className="lg-display text-[40px] leading-[1.05] text-fg">

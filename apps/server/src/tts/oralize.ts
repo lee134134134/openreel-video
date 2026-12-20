@@ -11,6 +11,8 @@
  * tested without an LLM.
  */
 
+import { resolveSkillPrompt, type SkillInput } from "@openreel/plugin-sdk";
+
 export const DEFAULT_MIN_ORAL_CHARS = 25_000;
 export const MAX_MIN_ORAL_CHARS = 60_000;
 /** Characters of source Markdown sent to the model per section. */
@@ -111,12 +113,20 @@ export interface OralizeSectionInput {
   total: number;
   targetChars: number;
   style?: string;
+  /** Active creative skills for oral-script writing. */
+  skills?: SkillInput[];
+}
+
+function oralizeSystemPrompt(skills?: SkillInput[]): string {
+  return [ORALIZE_SYSTEM_PROMPT, resolveSkillPrompt(skills)]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 export function buildOralizeMessages(input: OralizeSectionInput): Array<{ role: "system" | "user"; content: string }> {
   const style = input.style?.trim() ? `\n风格要求：${input.style.trim()}` : "";
   return [
-    { role: "system", content: ORALIZE_SYSTEM_PROMPT },
+    { role: "system", content: oralizeSystemPrompt(input.skills) },
     {
       role: "user",
       content: [
@@ -132,12 +142,14 @@ export interface ExpandSectionInput {
   script: string;
   targetChars: number;
   style?: string;
+  /** Active creative skills for oral-script writing. */
+  skills?: SkillInput[];
 }
 
 export function buildExpandMessages(input: ExpandSectionInput): Array<{ role: "system" | "user"; content: string }> {
   const style = input.style?.trim() ? `\n风格要求：${input.style.trim()}` : "";
   return [
-    { role: "system", content: ORALIZE_SYSTEM_PROMPT },
+    { role: "system", content: oralizeSystemPrompt(input.skills) },
     {
       role: "user",
       content: [
