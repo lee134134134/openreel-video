@@ -109,6 +109,40 @@ EOF
     -af 'astats=metadata=0:measure_perchannel=none' -f null - 2>&1 \
     | sed -n 's/.*RMS level dB: *\(-\{0,1\}[0-9.]*\|-inf\).*/\1/p' | head -1)"
 
+  # Effective bandwidth from the average PSD: the highest frequency that still
+  # carries real content. 2-pole highpass measurements leak on MP3 material.
+  local bw
+  bw="$(python3 - "$file" <<'PY'
+import subprocess, sys
+try:
+    import numpy as np
+except Exception:
+    print("?"); sys.exit()
+x = np.frombuffer(subprocess.run(
+    ["ffmpeg", "-v", "error", "-i", sys.argv[1], "-f", "f32le", "-ac", "1", "-ar", "48000", "-"],
+    capture_output=True).stdout, dtype=np.float32)
+if x.size < 8192:
+    print("?"); sys.exit()
+n = 8192; win = np.hanning(n); acc = np.zeros(n // 2 + 1); cnt = 0
+for i in range(0, len(x) - n, n // 2):
+    acc += np.abs(np.fft.rfft(x[i:i + n] * win)) ** 2; cnt += 1
+if not cnt:
+    print("?"); sys.exit()
+acc /= cnt
+freqs = np.fft.rfftfreq(n, 1 / 48000)
+db = 10 * np.log10(acc + 1e-20); db -= db.max()
+below = db < -50
+start = int(np.searchsorted(freqs, 3000))
+cut = None
+for j in range(start, len(db) - 20):
+    if below[j:j + 20].all():
+        cut = freqs[j - 1] if j > start else freqs[j]
+        break
+print("%.0f" % (cut if cut is not None else freqs[-1]))
+PY
+)"
+  echo "有效带宽: ${bw} Hz（参考：indexTTS2 上限约 11000；8000 说明参考音是 16 kHz 上采样）"
+
   echo "-- 检查清单 --"
   check "时长 > 1s" "$(awk -v d="$duration" 'BEGIN{print (d>1)?1:0}')" "$duration"
   check "峰值 < -0.1 dB（无削波）" "$(awk -v m="${max:-0}" 'BEGIN{print (m<-0.1)?1:0}')" "${max:-?} dB"
@@ -117,6 +151,7 @@ EOF
   check "结尾静音 >= 0.05s（无硬截断）" "$(awk -v s="$trailing" 'BEGIN{print (s>=0.05)?1:0}')" "${trailing}s"
   check "句内停顿 <= 1.2s（无异常长停顿）" "$(awk -v s="$longest" 'BEGIN{print (s<=1.2)?1:0}')" "${longest}s"
   check "LRA >= 1.5（有基本动态）" "$(awk -v l="${lra:-0}" 'BEGIN{print (l>=1.5)?1:0}')" "${lra:-?} LU"
+  check "有效带宽 >= 9.5 kHz（参考音不闷）" "$(awk -v b="${bw:-0}" 'BEGIN{print (b=="?"||b>=9500)?1:0}')" "${bw:-?} Hz"
   echo "尾 300ms RMS: ${tail_rms:-?} dB（越低越接近自然收音，-30 以上要听是否有硬切）"
 }
 
