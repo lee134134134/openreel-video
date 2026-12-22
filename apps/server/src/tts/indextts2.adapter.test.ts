@@ -257,13 +257,13 @@ describe("IndexTts2Adapter", () => {
 
   it("picks the join pause from the boundary punctuation", () => {
     // Longer breath after a sentence, shorter after a clause split.
-    expect(joinPauseMs("第一句。")).toBe(260);
-    expect(joinPauseMs("第一句！")).toBe(260);
-    expect(joinPauseMs("他说：「好。」")).toBe(260);
-    expect(joinPauseMs("前半句；")).toBe(160);
-    expect(joinPauseMs("前半句，")).toBe(80);
-    expect(joinPauseMs("前半句、")).toBe(80);
-    expect(joinPauseMs("没有标点")).toBe(120);
+    expect(joinPauseMs("第一句。")).toBe(360);
+    expect(joinPauseMs("第一句！")).toBe(360);
+    expect(joinPauseMs("他说：「好。」")).toBe(360);
+    expect(joinPauseMs("前半句；")).toBe(200);
+    expect(joinPauseMs("前半句，")).toBe(100);
+    expect(joinPauseMs("前半句、")).toBe(100);
+    expect(joinPauseMs("没有标点")).toBe(140);
 
     process.env.INDEXTTS2_JOIN_SILENCE_SENTENCE_MS = "400";
     process.env.INDEXTTS2_JOIN_SILENCE_SCALE = "0.5";

@@ -48,6 +48,14 @@ IndexTTS-2.5 会把语速换算成 `duration_factor`（越慢生成越长、耗�
 实现上使用模型自带的 8 维情感向量（`emo_vector` + `emo_alpha`），不会额外加载
 QwenEmotion 模型，所以不增加内存和首次加载时间。
 
+## 韵律细节（可选）
+- `INTERVAL_SILENCE_MS`：模型内部分段之间的静音，默认 `200` 毫秒。
+- `SEGMENT_TOKENS`：单个内部分段的最大文本 token，默认 `120`。调大能减少
+  长句被模型切开、插入停顿的次数；调小更稳但更碎。
+- 采样参数：`TEMPERATURE` / `TOP_P` / `TOP_K` / `REPETITION_PENALTY` /
+  `NUM_BEAMS` / `LENGTH_PENALTY`（不设即用模型默认）。
+- 母带后处理：`DEAI=0` 可整体关闭，`TAIL_FADE_MS` / `TAIL_PAD_MS` 控制句尾淡出。
+
 ## 本机实测（Intel i5-1038NG7，8 线程，Docker 8GB 内存）
 - 这台机器只能走 CPU：Intel Iris Plus 没有 CUDA，也没有可用的 MPS 加速。
 - 首次请求：约 4 分钟（含模型加载）

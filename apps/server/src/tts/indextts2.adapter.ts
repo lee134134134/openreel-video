@@ -184,8 +184,10 @@ function voiceEmotion(voiceId: string | undefined): string | undefined {
 const MP3_BITRATE = "192k";
 /** Bump when the encoded segment format or the service-side text/audio
  * processing changes so old cache entries miss. v3: prosody pass (enumeration
- * grouping, mixed-language spacing) + tail-safe mastering in the service. */
-const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v3";
+ * grouping, mixed-language spacing) + tail-safe mastering in the service.
+ * v4: the reference voice is part of the cache identity (a swapped voice file
+ * at the same path must not replay segments of the old timbre). */
+const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v4";
 
 function envClamped(name: string, fallback: number, min: number, max: number): number {
   const raw = Number(process.env[name]);
@@ -228,12 +230,25 @@ export function silenceTrimFilter(): string | undefined {
 }
 
 /**
- * Cache identity: the encoded format plus the silence-trim settings. Changing
- * the threshold must miss the cache, otherwise a resume would replay segments
- * trimmed with the old value.
+ * Cache identity: the encoded format, the silence-trim settings and the
+ * reference voice. Swapping a voice file at the same path must miss the cache,
+ * otherwise a resume replays segments synthesized with the old timbre. When
+ * the path is not readable from this process (e.g. a container-side path),
+ * `INDEXTTS2_VOICE_REVISION` lets the caller force a new identity by hand.
  */
-function cacheIdentity(): string {
-  return `${CACHE_FORMAT_VERSION}|trim=${silenceTrimFilter() ?? "off"}`;
+function cacheIdentity(payload?: Record<string, unknown>): string {
+  const promptWav = typeof payload?.promptWav === "string" ? payload.promptWav : "";
+  let ref = promptWav;
+  if (promptWav && !/^(https?|data):/.test(promptWav)) {
+    try {
+      const stat = fs.statSync(promptWav);
+      ref = `${promptWav}@${stat.size}:${Math.round(stat.mtimeMs)}`;
+    } catch {
+      // Unreadable path: fall back to the path alone.
+    }
+  }
+  const revision = process.env.INDEXTTS2_VOICE_REVISION ?? "";
+  return `${CACHE_FORMAT_VERSION}|trim=${silenceTrimFilter() ?? "off"}|ref=${ref}|rev=${revision}`;
 }
 
 /**
@@ -244,10 +259,10 @@ function cacheIdentity(): string {
  *
  * Tuning:
  * - INDEXTTS2_JOIN_SILENCE=0 disables the pauses
- * - INDEXTTS2_JOIN_SILENCE_SENTENCE_MS (default 260) after 。！？!?…
- * - INDEXTTS2_JOIN_SILENCE_SEMICOLON_MS (default 160) after ；;
- * - INDEXTTS2_JOIN_SILENCE_COMMA_MS (default 80) after ，,：:、
- * - INDEXTTS2_JOIN_SILENCE_HARD_MS (default 120) after a hard split
+ * - INDEXTTS2_JOIN_SILENCE_SENTENCE_MS (default 360) after 。！？!?…
+ * - INDEXTTS2_JOIN_SILENCE_SEMICOLON_MS (default 200) after ；;
+ * - INDEXTTS2_JOIN_SILENCE_COMMA_MS (default 100) after ，,：:、
+ * - INDEXTTS2_JOIN_SILENCE_HARD_MS (default 140) after a hard split
  * - INDEXTTS2_JOIN_SILENCE_SCALE (default 1) scales all of them at once
  */
 export function joinPauseMs(previousChunk: string): number {
@@ -258,10 +273,10 @@ export function joinPauseMs(previousChunk: string): number {
   const text = String(previousChunk ?? "").trimEnd().replace(/[」”"')）\]】]+$/g, "");
   const last = text.slice(-1);
   let ms: number;
-  if (/[。！？!?…]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_SENTENCE_MS", 260, 0, 3000);
-  else if (/[；;]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_SEMICOLON_MS", 160, 0, 3000);
-  else if (/[，,：:、]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_COMMA_MS", 80, 0, 3000);
-  else ms = envClamped("INDEXTTS2_JOIN_SILENCE_HARD_MS", 120, 0, 3000);
+  if (/[。！？!?…]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_SENTENCE_MS", 360, 0, 3000);
+  else if (/[；;]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_SEMICOLON_MS", 200, 0, 3000);
+  else if (/[，,：:、]/.test(last)) ms = envClamped("INDEXTTS2_JOIN_SILENCE_COMMA_MS", 100, 0, 3000);
+  else ms = envClamped("INDEXTTS2_JOIN_SILENCE_HARD_MS", 140, 0, 3000);
   return Math.round(ms * scale);
 }
 
@@ -573,7 +588,7 @@ export class IndexTts2Adapter implements TtsAdapter {
       const seen = new Set<string>();
       if (ledger && jobId) {
         const plan: TtsSegmentPlanEntry[] = chunks.map((chunk, index) => {
-          const key = segmentKeyForCacheKey(chunkCacheKey(chunk, payload, cacheIdentity()));
+          const key = segmentKeyForCacheKey(chunkCacheKey(chunk, payload, cacheIdentity(payload)));
           seen.add(key);
           return { key, position: index, textChars: chunk.length };
         });
@@ -811,7 +826,7 @@ async function synthesizeChunk(
 ): Promise<SynthesizedPart> {
   throwIfAborted(signal);
   const speakChunk = ensureChunkTerminalPunctuation(chunk);
-  const cacheKey = chunkCacheKey(speakChunk, payload, cacheIdentity());
+  const cacheKey = chunkCacheKey(speakChunk, payload, cacheIdentity(payload));
   const key = segmentKeyForCacheKey(cacheKey);
   const tag = key.slice(0, 12);
   const mp3Path = path.join(workDir, `chunk-${tag}.mp3`);

@@ -531,6 +531,11 @@ def synthesize_index(
         "num_beams": env_number("NUM_BEAMS"),
         "length_penalty": env_number("LENGTH_PENALTY"),
     }
+    # Optional prosody knobs passed straight to the model: the silence between
+    # its internal segments (default 200 ms) and how much text one segment may
+    # hold (default 120 tokens).
+    interval_ms = env_number("INTERVAL_SILENCE_MS")
+    segment_tokens = env_number("SEGMENT_TOKENS")
     candidates = {
         "spk_audio_prompt": reference,
         "text": spoken,
@@ -547,6 +552,8 @@ def synthesize_index(
         "repetition_penalty": sampling["repetition_penalty"],
         "num_beams": int(sampling["num_beams"]) if sampling["num_beams"] is not None else None,
         "length_penalty": sampling["length_penalty"],
+        "interval_silence": int(interval_ms) if interval_ms is not None else None,
+        "max_text_tokens_per_segment": int(segment_tokens) if segment_tokens is not None else None,
     }
     kwargs = _filter_kwargs(model.infer, {k: v for k, v in candidates.items() if v is not None})
     try:
