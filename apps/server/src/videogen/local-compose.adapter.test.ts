@@ -34,6 +34,47 @@ describe("local compose adapter", () => {
     expect(await probeAudioDuration(clip.audioPath!)).toBeGreaterThan(0);
   });
 
+  it("draws the corner presenter window over slides when a presenter is configured", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-presenter-test-"));
+    temporary.push(dir);
+    const facePath = path.join(dir, "face.png");
+    fs.writeFileSync(facePath, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+    const adapter = new LocalComposeAdapter(
+      new TtsRegistry(),
+      new SettingsService(),
+      new OpencodeClient({ baseUrl: "http://localhost:9", apiKey: "", model: "" }),
+    );
+    const build = (adapter as unknown as {
+      buildSlideSvg: (
+        scene: { index: number; narration: string; subtitle?: string; durationSec: number; visualPrompt: string; slide?: { title: string; bullets: string[] } },
+        beats: string[],
+        beatIndex: number,
+        width: number,
+        height: number,
+        sceneIndex: number,
+        presenter?: { position: "left-top" | "right-top" | "left-bottom" | "right-bottom"; faceImage?: string; label?: string },
+      ) => string;
+    }).buildSlideSvg.bind(adapter);
+    const scene = {
+      index: 0,
+      narration: "讲解要点",
+      subtitle: "标题",
+      durationSec: 4,
+      visualPrompt: "bg",
+      slide: { title: "标题", bullets: ["要点一", "要点二"] },
+    };
+    const plain = build(scene, ["要点一", "要点二"], 0, 1280, 720, 0);
+    expect(plain).not.toContain("presenter-clip");
+    const svg = build(scene, ["要点一", "要点二"], 0, 1280, 720, 0, {
+      position: "right-bottom",
+      faceImage: facePath,
+      label: "小美",
+    });
+    expect(svg).toContain("presenter-clip-0");
+    expect(svg).toContain("data:image/png;base64,");
+    expect(svg).toContain("小美 · 主播");
+  });
+
   it.skipIf(!ffmpegReady || process.env.OPENREEL_TEST_FULL !== "1")("runs two scenes through the database and render queue", async () => {
     // Vite 5 does not externalize node:sqlite. Loading this opt-in integration
     // through ts-node keeps the normal unit-test transform fully offline.

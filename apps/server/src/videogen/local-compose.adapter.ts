@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { promisify } from "node:util";
-import type { VideogenClip, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { VideogenClip, VideogenPresenter, VideogenScenePlan } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
 import { TtsRegistry } from "../registry/registry.module";
 import { run } from "../render/ffmpeg.utils";
@@ -25,6 +25,8 @@ interface SceneOptions {
   /** Deck-wide template note from the planner; kept for plan compatibility. */
   continuity?: string;
   previousVisualPrompt?: string;
+  /** Small corner presenter card rendered over every slide. */
+  presenter?: VideogenPresenter;
 }
 
 const ACCENT = "#0071E3";
@@ -115,7 +117,7 @@ export class LocalComposeAdapter implements LocalVideogenAdapter {
   ): Promise<string[]> {
     const frames: string[] = [];
     for (let beat = 0; beat < beats.length; beat += 1) {
-      const svg = this.buildSlideSvg(scene, beats, beat, options.width, options.height, index);
+      const svg = this.buildSlideSvg(scene, beats, beat, options.width, options.height, index, options.presenter);
       const output = path.join(options.outDir, `scene-${index}-beat-${beat}.png`);
       await this.renderSvgToPng(svg, options.width, options.height, output);
       if (!fs.existsSync(output) || fs.statSync(output).size === 0) throw new Error("幻灯片渲染结果为空");
@@ -132,6 +134,7 @@ export class LocalComposeAdapter implements LocalVideogenAdapter {
     width: number,
     height: number,
     sceneIndex: number,
+    presenter?: VideogenPresenter,
   ): string {
     const portrait = height > width;
     const pad = Math.round(width * (portrait ? 0.09 : 0.075));
@@ -150,6 +153,11 @@ export class LocalComposeAdapter implements LocalVideogenAdapter {
     const diagram = scene.slide?.diagram ?? (["cards", "steps", "metrics", "outline"] as const)[sceneIndex % 4];
     const titleSize = Math.round((portrait ? 42 : 52) - Math.max(0, title.length - 8) * 1.5);
     const titleY = portrait ? Math.round(height * 0.2) : Math.round(height * 0.28);
+    // A top-left presenter card sits inside the header/title column; push the
+    // text column right so the two never overlap.
+    const contentX = presenter?.position === "left-top"
+      ? pad + Math.round(width * (portrait ? 0.22 : 0.115)) + 18
+      : pad;
     const bulletTop = titleY + Math.round(titleSize * 1.35);
     const diagramX = portrait ? pad : Math.round(width * 0.62);
     const diagramY = portrait ? Math.round(height * 0.58) : Math.round(height * 0.28);
@@ -159,22 +167,95 @@ export class LocalComposeAdapter implements LocalVideogenAdapter {
     const bulletSvg = bullets.slice(0, reveal).map((bullet, i) => {
       const y = bulletTop + i * Math.round(height * (portrait ? 0.075 : 0.1));
       return [
-        `<circle cx="${pad + 7}" cy="${y - 8}" r="5" fill="${accentColor}"/>`,
-        `<text x="${pad + 28}" y="${y}" font-family="${FONT}" font-size="${portrait ? 24 : 28}" fill="${INK}">${escapeXml(bullet)}</text>`,
+        `<circle cx="${contentX + 7}" cy="${y - 8}" r="5" fill="${accentColor}"/>`,
+        `<text x="${contentX + 28}" y="${y}" font-family="${FONT}" font-size="${portrait ? 24 : 28}" fill="${INK}">${escapeXml(bullet)}</text>`,
       ].join("");
     }).join("");
 
+    // Keep the page counter clear of a bottom-corner presenter card.
+    const footerRight = !presenter || presenter.position.includes("top");
+    const footerY = height - Math.round(height * 0.07);
+    const footerSvg = footerRight
+      ? `<text x="${width - pad}" y="${footerY}" text-anchor="end" font-family="${FONT}" font-size="${portrait ? 16 : 18}" fill="${MUTED}">${String(beatIndex + 1).padStart(2, "0")} / ${String(beats.length).padStart(2, "0")}</text>`
+      : `<text x="${pad}" y="${footerY}" text-anchor="start" font-family="${FONT}" font-size="${portrait ? 16 : 18}" fill="${MUTED}">${String(beatIndex + 1).padStart(2, "0")} / ${String(beats.length).padStart(2, "0")}</text>`;
     return [
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">`,
       `<rect width="${width}" height="${height}" fill="${BACKGROUND}"/>`,
-      `<text x="${pad}" y="${Math.round(height * 0.1)}" font-family="${FONT}" font-size="${portrait ? 16 : 18}" fill="${MUTED}">分享说明 · 第 ${sceneIndex + 1} 页</text>`,
-      `<rect x="${pad}" y="${Math.round(height * 0.13)}" width="72" height="6" rx="3" fill="${accentColor}"/>`,
-      `<text x="${pad}" y="${titleY}" font-family="${FONT}" font-size="${Math.max(30, titleSize)}" font-weight="600" fill="${INK}">${escapeXml(title)}</text>`,
+      `<text x="${contentX}" y="${Math.round(height * 0.1)}" font-family="${FONT}" font-size="${portrait ? 16 : 18}" fill="${MUTED}">分享说明 · 第 ${sceneIndex + 1} 页</text>`,
+      `<rect x="${contentX}" y="${Math.round(height * 0.13)}" width="72" height="6" rx="3" fill="${accentColor}"/>`,
+      `<text x="${contentX}" y="${titleY}" font-family="${FONT}" font-size="${Math.max(30, titleSize)}" font-weight="600" fill="${INK}">${escapeXml(title)}</text>`,
       bulletSvg,
       this.diagramSvg(diagram, diagramX, diagramY, diagramW, diagramH, reveal, accentColor, MUTED, bullets),
-      `<text x="${width - pad}" y="${height - Math.round(height * 0.07)}" text-anchor="end" font-family="${FONT}" font-size="${portrait ? 16 : 18}" fill="${MUTED}">${String(beatIndex + 1).padStart(2, "0")} / ${String(beats.length).padStart(2, "0")}</text>`,
+      this.presenterSvg(presenter, width, height, sceneIndex),
+      footerSvg,
       "</svg>",
     ].join("");
+  }
+
+  /** Small rounded presenter card anchored to a screen corner (PPT 数字人小窗). */
+  private presenterSvg(
+    presenter: VideogenPresenter | undefined,
+    width: number,
+    height: number,
+    sceneIndex: number,
+  ): string {
+    if (!presenter) return "";
+    const portrait = height > width;
+    const cardW = Math.round(width * (portrait ? 0.22 : 0.115));
+    const cardH = Math.round(cardW * 1.25);
+    const margin = Math.round(Math.min(width, height) * 0.04);
+    const left = presenter.position.includes("left");
+    const top = presenter.position.includes("top");
+    const x = left ? margin : width - margin - cardW;
+    const y = top ? margin : height - margin - cardH;
+    const radius = Math.round(cardW * 0.09);
+    const clipId = `presenter-clip-${sceneIndex}`;
+    const label = escapeXml((presenter.label || "数字人").slice(0, 8));
+    const face = this.readImageDataUri(presenter.faceImage);
+    const badgeH = Math.max(18, Math.round(cardH * 0.18));
+    const font = Math.max(11, Math.round(cardW * 0.095));
+    const content: string[] = [
+      `<defs><clipPath id="${clipId}"><rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" rx="${radius}"/></clipPath></defs>`,
+      `<g clip-path="url(#${clipId})">`,
+      `<rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" fill="#0F172A"/>`,
+    ];
+    if (face) {
+      content.push(
+        `<image href="${face}" x="${x}" y="${y}" width="${cardW}" height="${cardH}" preserveAspectRatio="xMidYMid slice"/>`,
+      );
+    } else {
+      const cx = x + cardW / 2;
+      content.push(
+        `<circle cx="${cx}" cy="${y + cardH * 0.4}" r="${cardW * 0.17}" fill="#E5E7EB" opacity="0.92"/>`,
+        `<path d="M ${cx - cardW * 0.3} ${y + cardH * 0.9} Q ${cx} ${y + cardH * 0.52} ${cx + cardW * 0.3} ${y + cardH * 0.9} Z" fill="#E5E7EB" opacity="0.92"/>`,
+      );
+    }
+    content.push(
+      `<rect x="${x}" y="${y + cardH - badgeH}" width="${cardW}" height="${badgeH}" fill="#111827" opacity="0.74"/>`,
+      `<text x="${x + cardW / 2}" y="${y + cardH - badgeH / 2 + font * 0.36}" text-anchor="middle" font-family="${FONT}" font-size="${font}" fill="#FFFFFF">${label} · 主播</text>`,
+      "</g>",
+      `<rect x="${x}" y="${y}" width="${cardW}" height="${cardH}" rx="${radius}" fill="none" stroke="${ACCENT}" stroke-width="3"/>`,
+    );
+    return content.join("");
+  }
+
+  /** Embed a local face still as a data URI so headless Chrome needs no file access. */
+  private readImageDataUri(ref?: string): string | undefined {
+    const value = String(ref ?? "").trim();
+    if (!value) return undefined;
+    if (value.startsWith("data:image/")) return value;
+    let file = value;
+    if (value.startsWith("file://")) {
+      try { file = decodeURIComponent(new URL(value).pathname); } catch { return undefined; }
+    }
+    try {
+      if (!path.isAbsolute(file) || !fs.existsSync(file)) return undefined;
+      const ext = path.extname(file).toLowerCase();
+      const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+      return `data:${mime};base64,${fs.readFileSync(file).toString("base64")}`;
+    } catch {
+      return undefined;
+    }
   }
 
   /** Minimal geometric diagrams, drawn with SVG primitives only. */

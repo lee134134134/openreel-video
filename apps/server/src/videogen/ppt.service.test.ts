@@ -71,6 +71,28 @@ describe("PptService", () => {
     expect(plan.estimatedDurationSec).toBeGreaterThan(0);
   });
 
+  it("normalizes the presenter overlay and drops invalid corners", () => {
+    const deck = buildDeterministicPptDeck({ markdown: MARKDOWN });
+    const withPresenter = buildPptPlan(deck, {
+      markdown: MARKDOWN,
+      presenter: { position: "left-top", faceImage: "/api/files/uploads/face.png", label: "主播" },
+    });
+    expect(withPresenter.options.presenter).toEqual({
+      position: "left-top",
+      faceImage: "/api/files/uploads/face.png",
+      label: "主播",
+    });
+
+    const withoutPresenter = buildPptPlan(deck, { markdown: MARKDOWN });
+    expect(withoutPresenter.options.presenter).toBeUndefined();
+
+    const invalid = buildPptPlan(deck, {
+      markdown: MARKDOWN,
+      presenter: { position: "center" as never },
+    });
+    expect(invalid.options.presenter).toBeUndefined();
+  });
+
   it("returns a deterministic deck when no opencode credentials are configured", async () => {
     const service = new PptService(fakeClient(""));
     const result = await service.generate({ markdown: MARKDOWN, aspectRatio: "9:16" });

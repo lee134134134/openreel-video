@@ -59,12 +59,14 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | GET | /api/videogen/device | 硬件自动路由判定：`{id,label,platform,arch,memoryGb,chip?,route,realVideo,videoEngines,reason}`（Intel → `legacy`；Apple Silicon ≥30GB / M6 32GB → `fastmetal`） |
 | POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM (+ prompt director) |
 | POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
-| POST | /api/videogen/ppt | {markdown, title?, slideCount?, aspectRatio?, voiceId?, language?, skills?, createJob?, adapterId?, projectId?} → {deck, plan, warning?}；`createJob=true` 时再返回 `job`。MD → 一屏一观点幻灯片分镜 + 每页口播稿 |
+| POST | /api/videogen/ppt | {markdown, title?, slideCount?, aspectRatio?, voiceId?, language?, skills?, presenter?, createJob?, adapterId?, projectId?} → {deck, plan, warning?}；`createJob=true` 时再返回 `job`。MD → 一屏一观点幻灯片分镜 + 每页口播稿；`presenter`（`{position: "left-top"|"right-top"|"left-bottom"|"right-bottom", faceImage?, label?}`）在每页角落渲染数字人小窗 |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
 | GET | /api/videogen/jobs/:id | Job detail |
 | GET | /api/videogen/jobs/:id/assets | {characters:[{id,name,appearance,anchorUrl?}], stills:[{sceneIndex,url}], lastFrames:[{sceneIndex,url}]} |
 | POST | /api/videogen/jobs | {plan, adapterId?} → create + queue |
 | POST | /api/videogen/jobs/:id/run | Execute pipeline now |
+| POST | /api/videogen/jobs/:id/upscale | 480p 审片 → 720p 发布版：ffmpeg Lanczos 上采样 + libx264/yuv420p + AAC，输出 `<base>-720p.mp4`，返回 `{jobId,url,sourceUrl,resolution,width,height,aspectRatio,durationSec,codec}` |
+| POST | /api/videogen/jobs/:id/clips | {count?=2, targetDurationSec?=60, aspectRatio?="9:16"} → 从长成片均匀切 1–2 分钟短视频（对齐分镜边界，9:16 居中裁切），返回 `{jobId,sourceUrl,aspectRatio,targetDurationSec,clips[]}`；供快手/抖音/小红书发布 |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
 ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/installer.ts`）：
@@ -169,9 +171,10 @@ with COEP `require-corp`; removing it makes every cross-origin preview/download 
 | GET | /api/publish/records/:id/status | platform status |
 
 Built-in connectors (as plugins, in `<repo>/plugins/`): `publish-youtube`, `publish-tiktok`, `publish-x`,
-`publish-bilibili`, `publish-douyin`, `publish-xiaohongshu`. Auth kinds: oauth2 (youtube/tiktok/douyin),
-api/oauth1 (x), cookie (xhs), oauth2+appkey (bilibili). Credentials from Plugin Center UI or env fallback
-`OPENREEL_PLUGIN_<ID>_<KEY>`.
+`publish-bilibili`, `publish-douyin`, `publish-xiaohongshu`, `publish-kuaishou`, `publish-ximalaya`. Auth kinds: oauth2 (youtube/tiktok/douyin),
+api/oauth1 (x), cookie (xhs/kuaishou/ximalaya — cookie 连接器的平台接口路径以 `TODO(platform-verify)` 标注，上线前需真机抓包校准), oauth2+appkey (bilibili).
+Credentials from Plugin Center UI or env fallback `OPENREEL_PLUGIN_<ID>_<KEY>`.
+`publish-bilibili`/`publish-douyin`/`publish-xiaohongshu`/`publish-kuaishou`/`publish-ximalaya` 发布前要求人工确认（`MANUAL_CONFIRM_CONNECTORS`）。
 
 ## Plugins
 

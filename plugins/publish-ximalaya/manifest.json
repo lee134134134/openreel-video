@@ -1,0 +1,26 @@
+{
+  "id": "publish-ximalaya",
+  "name": "喜马拉雅发布连接器",
+  "version": "1.0.0",
+  "description": "通过喜马拉雅创作者平台（Cookie 会话）上传口播音频/视频并发布声音。",
+  "author": "OpenReel",
+  "abi": "1.0",
+  "capabilities": ["publish"],
+  "homepage": "https://www.ximalaya.com/creator/",
+  "license": "MIT",
+  "settings": [
+    {
+      "key": "cookie",
+      "label": "登录 Cookie 字符串（需包含 1&_token）",
+      "type": "password",
+      "required": true,
+      "placeholder": "1&_token=...; xmly=...; ..."
+    },
+    {
+      "key": "albumId",
+      "label": "目标专辑 ID（可选，留空则仅上传声音草稿）",
+      "type": "text",
+      "required": false
+    }
+  ]
+}

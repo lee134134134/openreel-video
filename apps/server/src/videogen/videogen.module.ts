@@ -26,6 +26,7 @@ import { PromptDirectorService } from "./prompt-director.service";
 import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
 import { PptService } from "./ppt.service";
+import { VideoPostprocessService, type ExtractClipsInput } from "./video-postprocess.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { ParallaxMotionService } from "./parallax-motion.service";
 import { RegistryModule, VideogenRegistry, TtsRegistry } from "../registry/registry.module";
@@ -46,6 +47,7 @@ export class VideogenController {
     private readonly scripts: ScriptService,
     private readonly live: LiveService,
     private readonly ppt: PptService,
+    private readonly postprocess: VideoPostprocessService,
     private readonly keyframeAnimation: KeyframeAnimationService,
     private readonly comfyEnvironment: ComfyUiEnvironmentService,
     private readonly comfyInstaller: ComfyUiInstallerService,
@@ -108,6 +110,7 @@ export class VideogenController {
       voiceId?: string;
       language?: string;
       skills?: AdaptArticleArgs["skills"];
+      presenter?: import("@openreel/plugin-sdk").VideogenPresenter;
       createJob?: boolean;
       adapterId?: string;
       projectId?: string;
@@ -240,6 +243,22 @@ export class VideogenController {
     const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
     return await this.videogen.retry(id);
+  }
+
+  /** 480p 审片 → 720p 发布版（ffmpeg lanczos 上采样 + H.264/AAC）。 */
+  @Post("jobs/:id/upscale")
+  async upscale(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return await this.postprocess.upscaleTo720(job);
+  }
+
+  /** 长成片 → 1–2 分钟短视频切片（默认 9:16 竖屏，供快手/抖音/小红书发布）。 */
+  @Post("jobs/:id/clips")
+  async clips(@Param("id") id: string, @Body() body: ExtractClipsInput): Promise<unknown> {
+    const job = await this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return await this.postprocess.extractClips(job, body ?? {});
   }
 
   @Post("jobs/:id/scenes/:index")
@@ -674,6 +693,7 @@ function fmtSrt(sec: number): string {
     ScriptService,
     LiveService,
     PptService,
+    VideoPostprocessService,
     ParallaxMotionService,
     KeyframeAnimationService,
   ],

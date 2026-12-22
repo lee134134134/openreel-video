@@ -9,6 +9,7 @@ import {
   Upload,
   Pencil,
   Check,
+  Share2,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
@@ -31,6 +32,7 @@ import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
 import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft, ttsWorkspaceId } from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
+import { useUIStore } from "../../../stores/ui-store";
 import type { ElevenLabsVoice } from "./tts-types";
 
 /** Target spoken length for an oral script generated from a document. */
@@ -50,15 +52,18 @@ const ORAL_TARGET_PRESETS = [
 type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
 
 /**
- * 口播配音（统一创作入口 · 纯音频）：
+ * 文章转语音（统一创作入口 · 纯音频）：
  *   1. MD 文档 -> 口播稿 (LLM rewrite, editable)
  *   2. 口播稿 -> 语音 (local indexTTS2, long-form background job)
+ *   3. 人工审核后发布到喜马拉雅
  *
- * 数字人口播视频在「数字人口播」页签，PPT + 口播在「PPT + 口播」页签，
- * 这里只负责产出口播稿和 MP3，避免同一能力多处入口。
+ * 数字人视频统一在「数字人视频」页签（PPT 数字人 / 数字人成片 / 真人出镜），
+ * 这里只负责产出口播稿和 MP3/发布音频，避免同一能力多处入口。
  */
 export const TextToSpeechPanel: React.FC = () => {
   const { favoriteVoices } = useSettingsStore();
+  const openModal = useUIStore((state) => state.openModal);
+  const uploadId = useTtsAudioStore((state) => state.uploadId);
   // Durable workspace key: the editor project id changes on every refresh
   // unless a project was saved and reopened, which orphaned every draft.
   const projectId = ttsWorkspaceId();
@@ -547,17 +552,34 @@ export const TextToSpeechPanel: React.FC = () => {
       )}
 
       {generatedAudio && (
-        <AudioResult
-          generatedAudio={generatedAudio}
-          voiceName={getSelectedVoiceName()}
-          isPlaying={isPlaying}
-          isGenerating={isGenerating}
-          onTogglePlayback={togglePlayback}
-          onSaveToMedia={saveToMedia}
-          onAddToTimeline={addToTimeline}
-          onDownload={downloadAudio}
-          onDelete={() => void deleteGeneratedAudio()}
-        />
+        <>
+          <AudioResult
+            generatedAudio={generatedAudio}
+            voiceName={getSelectedVoiceName()}
+            isPlaying={isPlaying}
+            isGenerating={isGenerating}
+            onTogglePlayback={togglePlayback}
+            onSaveToMedia={saveToMedia}
+            onAddToTimeline={addToTimeline}
+            onDownload={downloadAudio}
+            onDelete={() => void deleteGeneratedAudio()}
+          />
+          {uploadId && (
+            <Button
+              label="人工审核通过 · 发布到喜马拉雅"
+              icon={<Share2 size={12} aria-hidden />}
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                openModal("publishCenter", {
+                  uploadId,
+                  title: docName ? docName.replace(/\.[^.]+$/, "") : "口播音频",
+                })
+              }
+              className="w-full"
+            />
+          )}
+        </>
       )}
 
       <Text type="supporting" color="secondary" display="block" className="text-[9px] text-center">

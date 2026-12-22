@@ -1,5 +1,7 @@
-import type { SkillInput, VideogenJobDTO, VideogenPlan } from "@openreel/plugin-sdk";
+import type { SkillInput, VideogenJobDTO, VideogenPlan, VideogenPresenter, VideogenPresenterPosition } from "@openreel/plugin-sdk";
 import { apiRequest } from "./api";
+
+export type PptPresenterPosition = VideogenPresenterPosition;
 
 export type PptLayout =
   | "cover"
@@ -35,6 +37,8 @@ export interface GeneratePptInput {
   voiceId?: string;
   language?: string;
   skills?: SkillInput[];
+  /** Corner presenter overlay (数字人小窗) rendered over every slide. */
+  presenter?: VideogenPresenter;
   createJob?: boolean;
   projectId?: string;
 }

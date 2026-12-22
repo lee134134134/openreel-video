@@ -35,12 +35,24 @@ export function PublishCenterDialog(): JSX.Element {
     setTab("connectors");
     void load();
     const videoPath = typeof modalData?.videoPath === "string" ? modalData.videoPath : null;
+    const uploadId = typeof modalData?.uploadId === "string" ? modalData.uploadId : null;
     if (videoPath) {
       selectGeneratedVideo({
         videoPath,
         videoUrl: typeof modalData?.videoUrl === "string" ? modalData.videoUrl : undefined,
         title: typeof modalData?.title === "string" ? modalData.title : "RunReel Video 成片",
         videogenJobId: typeof modalData?.videogenJobId === "string" ? modalData.videogenJobId : undefined,
+      });
+    } else if (uploadId) {
+      const title = typeof modalData?.title === "string" ? modalData.title : "口播音频";
+      usePublishStore.getState().updateDraft({
+        source: "upload",
+        uploadId,
+        videoPath: undefined,
+        videoUrl: undefined,
+        videogenJobId: undefined,
+        sourceLabel: title,
+        title,
       });
     }
   }, [isOpen, modalData, load, selectGeneratedVideo]);

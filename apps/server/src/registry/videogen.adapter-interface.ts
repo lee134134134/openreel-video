@@ -1,4 +1,4 @@
-import type { VideogenClip, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { VideogenClip, VideogenPlan, VideogenPresenter, VideogenScenePlan } from "@openreel/plugin-sdk";
 
 /** 适配器规格 - ComfyUI 风格的元数据。 */
 export interface AdapterSpec {
@@ -28,6 +28,8 @@ export interface SceneGenerationOptions {
    * this frame so consecutive clips join without a visible cut.
    */
   chainedFirstFrame?: string;
+  /** Small corner presenter card rendered over slide scenes (PPT digital human). */
+  presenter?: VideogenPresenter;
 }
 
 /** Result of a one-time plan preflight (character anchors, shared assets). */

@@ -29,6 +29,8 @@ const MANUAL_CONFIRM_CONNECTORS = new Set([
   "publish-bilibili",
   "publish-douyin",
   "publish-xiaohongshu",
+  "publish-kuaishou",
+  "publish-ximalaya",
 ]);
 
 /** Platform-agnostic dispatch: resolves media, credentials, adapter, records. */

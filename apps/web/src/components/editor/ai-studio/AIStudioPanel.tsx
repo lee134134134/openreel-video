@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
-import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film, FileText } from "@/icons/lucide-compat";
+import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film } from "@/icons/lucide-compat";
 
 import {
   ToolcraftIconButton as IconButton,
@@ -17,28 +17,25 @@ import { ServerChatThread } from "./ServerChatThread";
 import { ServerChatComposer } from "./ServerChatComposer";
 import { TextToSpeechPanel } from "../inspector/TextToSpeechPanel";
 import { useTtsJobs } from "../inspector/hooks/useTtsJobs";
-import { OralStudioPanel } from "./OralStudioPanel";
-import { PptStudioPanel } from "./PptStudioPanel";
+import { DigitalHumanStudioPanel } from "./DigitalHumanStudioPanel";
 import { ReferenceLibraryPanel } from "./ReferenceLibraryPanel";
 import { createAgentSession } from "../../../services/server-ai/agents";
 import { toast } from "../../../stores/notification-store";
 
-type StudioTab = "video" | "tts" | "ppt" | "oral" | "remix";
+type StudioTab = "video" | "article" | "presenter" | "remix";
 
 /** Which skill category the current studio tab consumes. */
 const SKILL_CATEGORY_BY_TAB: Record<StudioTab, SkillCategory> = {
   video: "video",
-  tts: "tts",
-  ppt: "video",
-  oral: "oral",
+  article: "tts",
+  presenter: "oral",
   remix: "general",
 };
 
 const STUDIO_TABS: ReadonlyArray<{ id: StudioTab; label: string; icon: JSX.Element }> = [
   { id: "video", label: "视频生成", icon: <Sparkles size={12} aria-hidden /> },
-  { id: "tts", label: "口播配音", icon: <AudioLines size={12} aria-hidden /> },
-  { id: "ppt", label: "PPT + 口播", icon: <FileText size={12} aria-hidden /> },
-  { id: "oral", label: "数字人口播", icon: <Radio size={12} aria-hidden /> },
+  { id: "article", label: "文章转语音", icon: <AudioLines size={12} aria-hidden /> },
+  { id: "presenter", label: "数字人视频", icon: <Radio size={12} aria-hidden /> },
   { id: "remix", label: "爆款复刻", icon: <Film size={12} aria-hidden /> },
 ];
 
@@ -168,10 +165,10 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
           ))}
         </div>
       </div>
-      {tab !== "tts" && activeTts && (
+      {tab !== "article" && activeTts && (
         <button
           type="button"
-          onClick={() => setTab("tts")}
+          onClick={() => setTab("article")}
           className="mx-2.5 mt-1.5 flex shrink-0 items-center gap-1.5 rounded-md border border-accent/30 bg-accent-soft px-2 py-1 text-left text-[10px] text-accent"
         >
           <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden />
@@ -185,9 +182,8 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
       )}
       <ServerUnreachableBanner />
       {tab === "video" && (<><ServerChatThread /><ServerChatComposer /></>)}
-      {tab === "tts" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
-      {tab === "ppt" && <div className="min-h-0 flex-1 overflow-hidden"><PptStudioPanel /></div>}
-      {tab === "oral" && <div className="min-h-0 flex-1 overflow-hidden"><OralStudioPanel /></div>}
+      {tab === "article" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
+      {tab === "presenter" && <div className="min-h-0 flex-1 overflow-hidden"><DigitalHumanStudioPanel /></div>}
       {tab === "remix" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel /></div>}
     </div>
   );

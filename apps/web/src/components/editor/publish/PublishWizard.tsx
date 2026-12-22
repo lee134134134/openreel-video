@@ -118,7 +118,7 @@ function SourceStep(): JSX.Element {
         </div>
       </div>
       <div>
-        <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-medium text-fg-2">上传视频</span><label className="cursor-pointer text-[11px] text-accent"><input type="file" accept="video/*" className="sr-only" disabled={uploading} onChange={(event) => void upload(event.target.files?.[0])} />{uploading ? "上传中…" : "选择本地文件"}</label></div>
+        <div className="mb-2 flex items-center justify-between"><span className="text-[11px] font-medium text-fg-2">上传视频 / 音频</span><label className="cursor-pointer text-[11px] text-accent"><input type="file" accept="video/*,audio/*" className="sr-only" disabled={uploading} onChange={(event) => void upload(event.target.files?.[0])} />{uploading ? "上传中…" : "选择本地文件"}</label></div>
         <div className="flex flex-wrap gap-2">{uploads.map((item) => <Button key={item.id} label={item.filename} size="sm" variant={draft.uploadId === item.id ? "primary" : "secondary"} onClick={() => updateDraft({ source: "upload", uploadId: item.id, videoPath: undefined, videogenJobId: undefined, sourceLabel: item.filename, title: draft.title || item.filename })} icon={<Upload size={12} aria-hidden />} />)}</div>
       </div>
     </div>

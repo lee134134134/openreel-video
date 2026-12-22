@@ -349,6 +349,7 @@ export class VideogenService {
           previousVisualPrompt: index > 0 ? initial.plan.scenes[index - 1]?.visualPrompt : undefined,
           characterAnchors: preparation?.characterAnchors,
           chainedFirstFrame,
+          presenter: initial.plan.options.presenter,
         });
         clips.push(clip);
         // 回写实测时长（TTS/视频探测结果），用于音画对齐与后续重排
@@ -560,6 +561,13 @@ export class VideogenService {
    * http(s) URL; adapters only know how to read local files.
    */
   private async resolveSceneReferences(plan: VideogenPlan, outDir: string): Promise<void> {
+    const presenter = plan.options?.presenter;
+    if (presenter?.faceImage) {
+      try {
+        const resolved = await this.resolveMediaRef(presenter.faceImage, outDir, "presenter-face");
+        if (resolved) presenter.faceImage = resolved;
+      } catch { /* keep the original; the renderer falls back to a placeholder card */ }
+    }
     for (const [index, scene] of (plan.scenes ?? []).entries()) {
       for (const key of ["referenceImage", "mediaAssetRef"] as const) {
         const ref = String(scene[key] ?? "").trim();

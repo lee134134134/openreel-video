@@ -20,6 +20,50 @@ export type VideogenInputValues = Record<string, string | number | boolean | und
 /** Preset canvas formats (CapCut-like). */
 export type VideogenAspectRatio = "16:9" | "9:16" | "1:1" | "4:5";
 
+/** Corner placement for the small presenter window in PPT / digital-human layouts. */
+export type VideogenPresenterPosition = "left-top" | "right-top" | "left-bottom" | "right-bottom";
+
+/**
+ * Presenter overlay for slide-style videos: the human stays in a small corner
+ * card while the PPT background fills the rest of the frame.
+ */
+export interface VideogenPresenter {
+  /** Which corner of the frame the presenter occupies. */
+  position: VideogenPresenterPosition;
+  /** Optional face/anchor image (upload URL, /api/files/... or absolute path). */
+  faceImage?: string;
+  /** Optional display label when no face image is supplied. */
+  label?: string;
+}
+
+/** Ordered cut-down clip derived from a finished long video (short-video publishing). */
+export interface VideogenClipRendition {
+  index: number;
+  title: string;
+  url: string;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  aspectRatio: VideogenAspectRatio;
+  width: number;
+  height: number;
+  /** True when the window is aligned to a scene boundary in the plan. */
+  sceneAligned?: boolean;
+}
+
+/** 480p review cut → 720p publish rendition metadata. */
+export interface VideogenUpscaleRendition {
+  jobId: string;
+  url: string;
+  sourceUrl: string;
+  resolution: 720;
+  width: number;
+  height: number;
+  aspectRatio: VideogenAspectRatio;
+  durationSec?: number;
+  codec: "h264";
+}
+
 export interface VideogenAvatar {
   /** Human-readable persona, e.g. "女主播-甜美". */
   id: string;
@@ -149,6 +193,8 @@ export interface VideogenPlanOptions {
   seed?: number;
   /** preview = faster/cheaper draft; final = full quality. */
   qualityMode?: "preview" | "final";
+  /** Small corner presenter card rendered over every slide (PPT digital human). */
+  presenter?: VideogenPresenter;
 }
 
 export interface VideogenPlan {

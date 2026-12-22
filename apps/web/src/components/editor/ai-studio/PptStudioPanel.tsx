@@ -1,11 +1,11 @@
 import { useRef, useState, type JSX } from "react";
-import { FileText, Film, Loader2, Sparkles, Upload } from "@/icons/lucide-compat";
+import { FileText, Film, ImagePlus, Loader2, Sparkles, Upload, X } from "@/icons/lucide-compat";
 import { useProjectStore } from "../../../stores/project-store";
 import { useSkillsStore } from "../../../stores/skills-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { toast } from "../../../stores/notification-store";
-import { createVideogenJob } from "../../../services/server-ai/agents";
-import { generatePptPlan, type PptDeck } from "../../../services/server-ai/ppt";
+import { createVideogenJob, uploadSourceFile } from "../../../services/server-ai/agents";
+import { generatePptPlan, type PptDeck, type PptPresenterPosition } from "../../../services/server-ai/ppt";
 
 const inputClass =
   "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
@@ -16,24 +16,53 @@ const ghostButton =
 
 const ASPECTS = ["16:9", "9:16", "1:1", "4:5"] as const;
 
+type PresenterPosition = "none" | PptPresenterPosition;
+
+const PRESENTER_POSITIONS: ReadonlyArray<{ value: PresenterPosition; label: string }> = [
+  { value: "none", label: "无（纯 PPT）" },
+  { value: "right-bottom", label: "右下角" },
+  { value: "left-bottom", label: "左下角" },
+  { value: "right-top", label: "右上角" },
+  { value: "left-top", label: "左上角" },
+];
+
 /**
- * PPT + 口播：上传 Markdown → 拆成「一屏一观点」的幻灯片分镜 → 每页带口播稿 →
- * 直接创建成片任务（在「视频生成」页签查看进度）。
+ * 数字人视频 · PPT 模式：上传 Markdown → 拆成「一屏一观点」的幻灯片分镜 →
+ * 每页带口播稿 + 角落数字人小窗 → 直接创建成片任务（在「视频生成」页签查看进度）。
  */
 export function PptStudioPanel(): JSX.Element {
   const projectId = useProjectStore((state) => state.project.id);
   const fileRef = useRef<HTMLInputElement>(null);
+  const faceRef = useRef<HTMLInputElement>(null);
   const [docName, setDocName] = useState<string | null>(null);
   const [markdown, setMarkdown] = useState("");
   const [title, setTitle] = useState("");
   const [slideCount, setSlideCount] = useState(6);
   const [aspectRatio, setAspectRatio] = useState<(typeof ASPECTS)[number]>("16:9");
+  const [presenterPosition, setPresenterPosition] = useState<PresenterPosition>("right-bottom");
+  const [face, setFace] = useState<{ name: string; url: string } | null>(null);
+  const [uploadingFace, setUploadingFace] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [queueing, setQueueing] = useState(false);
   const [deck, setDeck] = useState<PptDeck | null>(null);
   const [plan, setPlan] = useState<Awaited<ReturnType<typeof generatePptPlan>>["plan"] | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+
+  const presenterLabel = PRESENTER_POSITIONS.find((item) => item.value === presenterPosition)?.label ?? presenterPosition;
+
+  const pickFace = async (file: File | null): Promise<void> => {
+    if (!file) return;
+    setUploadingFace(true);
+    try {
+      const uploaded = await uploadSourceFile(file);
+      setFace({ name: uploaded.filename, url: uploaded.url });
+    } catch (error) {
+      toast.error("上传人脸照失败", error instanceof Error ? error.message : undefined);
+    } finally {
+      setUploadingFace(false);
+    }
+  };
 
   const pickDocument = async (file: File | null): Promise<void> => {
     if (!file) return;
@@ -56,7 +85,7 @@ export function PptStudioPanel(): JSX.Element {
 
   const handleGenerate = async (): Promise<void> => {
     if (!markdown.trim()) {
-      toast.warning("先上传或粘贴 Markdown 文档", "PPT + 口播需要一篇 MD 文档作为母本。");
+      toast.warning("先上传或粘贴 Markdown 文档", "PPT 数字人需要一篇 MD 文档作为母本。");
       return;
     }
     setGenerating(true);
@@ -64,17 +93,21 @@ export function PptStudioPanel(): JSX.Element {
     setJobId(null);
     try {
       const skills = useSkillsStore.getState().activeSkillInputs("video");
+      const presenter = presenterPosition === "none"
+        ? undefined
+        : { position: presenterPosition, ...(face ? { faceImage: face.url } : {}), label: "数字人" };
       const result = await generatePptPlan({
         markdown: markdown.trim(),
         title: title.trim() || undefined,
         slideCount,
         aspectRatio,
         skills,
+        ...(presenter ? { presenter } : {}),
       });
       setDeck(result.deck);
       setPlan(result.plan);
       setWarning(result.warning ?? null);
-      toast.success("已生成 PPT 口播方案", `${result.deck.slides.length} 页 · 约 ${Math.round(result.plan.estimatedDurationSec)} 秒`);
+      toast.success("已生成 PPT 数字人方案", `${result.deck.slides.length} 页 · 约 ${Math.round(result.plan.estimatedDurationSec)} 秒`);
     } catch (error) {
       toast.error("生成 PPT 方案失败", error instanceof Error ? error.message : undefined);
     } finally {
@@ -91,7 +124,7 @@ export function PptStudioPanel(): JSX.Element {
       store.upsertJob(job);
       store.subscribe(job.id);
       setJobId(job.id);
-      toast.success("PPT 口播成片已排队", `任务 ${job.id.slice(0, 8)} · 可在「视频生成」查看进度`);
+      toast.success("PPT 数字人成片已排队", `任务 ${job.id.slice(0, 8)} · 可在「视频生成」查看进度`);
     } catch (error) {
       toast.error("创建成片任务失败", error instanceof Error ? error.message : undefined);
     } finally {
@@ -104,8 +137,8 @@ export function PptStudioPanel(): JSX.Element {
       <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-3 py-3">
         <section className="rounded-lg border border-border bg-bg-2/50 p-2.5">
           <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold text-fg">
-            <FileText size={12} aria-hidden /> PPT + 口播
-            <span className="ml-auto text-[10px] font-normal text-fg-muted">MD 文档 → 幻灯片分镜 → 口播成片</span>
+            <FileText size={12} aria-hidden /> PPT 数字人
+            <span className="ml-auto text-[10px] font-normal text-fg-muted">MD 文档 → PPT 背景 + 数字人小窗 + 口播</span>
           </div>
           <textarea
             value={markdown}
@@ -164,13 +197,59 @@ export function PptStudioPanel(): JSX.Element {
                 ))}
               </select>
             </label>
+            <label className="flex items-center gap-1 text-[10px] text-fg-muted">
+              数字人小窗
+              <select
+                aria-label="数字人小窗位置"
+                value={presenterPosition}
+                onChange={(event) => setPresenterPosition(event.target.value as PresenterPosition)}
+                className={`${inputClass} w-24`}
+              >
+                {PRESENTER_POSITIONS.map((item) => (
+                  <option key={item.value} value={item.value}>{item.label}</option>
+                ))}
+              </select>
+            </label>
             <button type="button" className={`${primaryButton} ml-auto`} onClick={() => void handleGenerate()} disabled={generating}>
               {generating ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />}
-              生成 PPT 口播方案
+              生成 PPT 数字人方案
             </button>
           </div>
+          {presenterPosition !== "none" && (
+            <div className="mb-2 flex items-center gap-1.5">
+              <button
+                type="button"
+                className={ghostButton}
+                onClick={() => faceRef.current?.click()}
+                disabled={uploadingFace}
+              >
+                {uploadingFace ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <ImagePlus size={12} aria-hidden />}
+                {face ? "更换主播人脸照" : "上传主播人脸照（可选）"}
+              </button>
+              <input
+                ref={faceRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+                className="hidden"
+                onChange={(event) => {
+                  void pickFace(event.target.files?.[0] ?? null);
+                  event.target.value = "";
+                }}
+              />
+              {face ? (
+                <span className="inline-flex min-w-0 items-center gap-1 rounded bg-bg-2 px-2 py-1 text-[10px] text-fg-muted">
+                  <span className="truncate">{face.name}</span>
+                  <button type="button" aria-label="移除人脸照" onClick={() => setFace(null)}>
+                    <X size={10} aria-hidden />
+                  </button>
+                </span>
+              ) : (
+                <span className="text-[10px] text-fg-muted">未上传时用小窗占位卡（{presenterLabel}）</span>
+              )}
+            </div>
+          )}
           <p className="text-[10px] leading-relaxed text-fg-muted">
-            使用当前启用的创作技能（AI FDE Hub 视频剧本 / 导演技能）拆页并写口播稿；不编造事实，画面提示词不含文字与水印。
+            使用当前启用的创作技能（AI FDE Hub 视频剧本 / 导演技能）拆页并写口播稿；数字人只占画面一小角，PPT 背景随讲解换页；不编造事实，画面提示词不含文字与水印。
           </p>
         </section>
 
@@ -188,6 +267,7 @@ export function PptStudioPanel(): JSX.Element {
                   <div className="truncate text-[12px] font-semibold text-fg">{deck.title}</div>
                   <div className="mt-0.5 text-[10px] text-fg-muted">
                     {deck.slides.length} 页 · {deck.aspectRatio} · 约 {Math.round(plan.estimatedDurationSec)} 秒 · 每页自带口播稿
+                    {plan.options.presenter ? ` · 数字人小窗 ${presenterLabel}` : " · 纯 PPT"}
                   </div>
                 </div>
                 <button type="button" className={primaryButton} onClick={() => void handleQueue()} disabled={queueing}>
@@ -229,7 +309,7 @@ export function PptStudioPanel(): JSX.Element {
 
         {!deck && !generating && (
           <p className="px-1 py-6 text-center text-[11px] leading-relaxed text-fg-muted">
-            上传或粘贴 Markdown，生成「一屏一观点」的 PPT 分镜和口播稿，再一键创建成片任务。
+            上传或粘贴 Markdown，生成「一屏一观点」的 PPT 背景 + 角落数字人小窗与口播稿，再一键创建成片任务。
           </p>
         )}
       </div>

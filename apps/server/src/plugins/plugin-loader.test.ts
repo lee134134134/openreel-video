@@ -88,6 +88,22 @@ describe("PluginLoaderService", () => {
     expect(info[0].error).toBeTruthy();
   });
 
+  it("仓库内置插件目录包含快手与喜马拉雅发布连接器并通过校验", async () => {
+    const repoPlugins = path.resolve(__dirname, "../../../../plugins");
+    const { loader, publish } = makeEnv(repoPlugins);
+    const result = await loader.loadAll();
+    expect(result.failed).toEqual([]);
+    expect(result.loaded).toEqual(
+      expect.arrayContaining(["publish-kuaishou", "publish-ximalaya"]),
+    );
+    const connectors = publish.list();
+    for (const id of ["publish-kuaishou", "publish-ximalaya"]) {
+      const connector = connectors.find((item) => item.id === id);
+      expect(connector).toBeTruthy();
+      expect(connector?.auth).toBe("cookie");
+    }
+  });
+
   it("凭据从 plugin_state（含 connector: 行）与 env 兜底读取", async () => {
     root = path.join(tmpBase, "cred-case");
     const dir = path.join(root, "publish-test");

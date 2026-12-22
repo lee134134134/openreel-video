@@ -2,7 +2,7 @@ import { useEffect, useState, type JSX } from "react";
 import { AlertCircle, RotateCcw } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { SUBTITLE_STYLE_PRESETS } from "@openreel/core";
-import type { VideoEvalReport, VideogenJobDTO } from "@openreel/plugin-sdk";
+import type { VideoEvalReport, VideogenClipRendition, VideogenJobDTO, VideogenUpscaleRendition } from "@openreel/plugin-sdk";
 import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
 import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
@@ -26,6 +26,10 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [reloadKey, setReloadKey] = useState(0);
   const [evalReport, setEvalReport] = useState<VideoEvalReport | undefined>(job.eval);
   const [evaluating, setEvaluating] = useState(false);
+  const [upscaling, setUpscaling] = useState(false);
+  const [slicing, setSlicing] = useState(false);
+  const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(null);
+  const [clips, setClips] = useState<VideogenClipRendition[]>([]);
   const [assets, setAssets] = useState<JobAssets | null>(null);
   useEffect(() => setEvalReport(job.eval), [job.eval]);
   useEffect(() => {
@@ -199,6 +203,46 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           <Button label="发布" size="sm" variant="ghost" onClick={publishVideo} className="whitespace-nowrap border border-emerald-600/40 bg-emerald-600/10 px-1.5 text-[10px] text-emerald-600 hover:bg-emerald-600/25 dark:text-emerald-400" />
           <Button label="下载" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={downloading} onClick={() => void download()} />
         </div>
+        <div className="mt-1.5 grid grid-cols-2 gap-1">
+          <Button label="转 720p 发布版" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={upscaling} onClick={() => void upscale720()} />
+          <Button label="切 1 分钟短视频" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={slicing} onClick={() => void sliceClips()} />
+        </div>
+        {rendition && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[10px]" aria-label="720p 发布版">
+            <span className="min-w-0 truncate text-fg-2">
+              720p 发布版 · {rendition.width}×{rendition.height}
+              {typeof rendition.durationSec === "number" ? ` · ${formatDuration(rendition.durationSec)}` : ""}
+            </span>
+            <a
+              href={resolveServerUrl(rendition.url)}
+              target="_blank"
+              rel="noreferrer"
+              className="shrink-0 text-accent underline-offset-2 hover:underline"
+            >
+              打开
+            </a>
+          </div>
+        )}
+        {clips.length > 0 && (
+          <div className="mt-2 space-y-1 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="短视频切片">
+            <div className="text-[10px] font-medium text-fg-muted">短视频切片（9:16 · 1 分钟）</div>
+            {clips.map((clip) => (
+              <div key={clip.index} className="flex items-center justify-between gap-2 text-[10px]">
+                <span className="min-w-0 truncate text-fg-2">
+                  {clip.title} · {formatDuration(clip.durationSec)}
+                </span>
+                <a
+                  href={resolveServerUrl(clip.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="shrink-0 text-accent underline-offset-2 hover:underline"
+                >
+                  打开
+                </a>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
       <MetadataLoader url={url} onBytes={setBytes} />
     </section>
@@ -323,6 +367,45 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
       toast.error("质量自检失败", error instanceof Error ? error.message : undefined);
     } finally {
       setEvaluating(false);
+    }
+  }
+
+  /** 480p review cut → 720p publish rendition (ffmpeg lanczos upscale on the server). */
+  async function upscale720() {
+    if (upscaling) return;
+    setUpscaling(true);
+    try {
+      const result = await apiRequest<VideogenUpscaleRendition>(
+        `/videogen/jobs/${encodeURIComponent(job.id)}/upscale`,
+        { method: "POST" },
+      );
+      setRendition(result);
+      toast.success("720p 发布版已生成", `${result.width}×${result.height} · 可在卡片下方打开`);
+    } catch (error) {
+      toast.error("转 720p 失败", error instanceof Error ? error.message : undefined);
+    } finally {
+      setUpscaling(false);
+    }
+  }
+
+  /** Cut 1-minute 9:16 short clips for Kuaishou / Douyin / Xiaohongshu publishing. */
+  async function sliceClips() {
+    if (slicing) return;
+    setSlicing(true);
+    try {
+      const result = await apiRequest<{ clips: VideogenClipRendition[] }>(
+        `/videogen/jobs/${encodeURIComponent(job.id)}/clips`,
+        {
+          method: "POST",
+          body: JSON.stringify({ count: 2, targetDurationSec: 60, aspectRatio: "9:16" }),
+        },
+      );
+      setClips(result.clips ?? []);
+      toast.success("短视频切片已生成", `${result.clips?.length ?? 0} 段 · 9:16 竖屏 1 分钟`);
+    } catch (error) {
+      toast.error("切短视频失败", error instanceof Error ? error.message : undefined);
+    } finally {
+      setSlicing(false);
     }
   }
 

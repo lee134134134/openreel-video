@@ -171,7 +171,7 @@ M6 方案下口播分三种形态（都走本地栈，不另起 `factory.py`）�
 | A. 口播音频 | `POST /api/tts/script` → `POST /api/tts/synthesize`（长文用 `POST /api/tts/jobs`） | Markdown/文本先口语化，再合成语音；`synthesize` 已吸收 `markdown/bgmMood/bgmVolume/format/projectId`；长文用 jobs 断点续跑 |
 | B. 数字人口播视频（轻量） | `POST /api/videogen/live` | 脚本+参考脸+人设 → 分镜 I2V 成片（不要求口型模型） |
 | C. 口型同步视频（重型） | `POST /api/videogen/lipsync` | 参考人像+口播音频 → 口型驱动 MP4；需 ComfyUI `lipsync.json` |
-| D. PPT + 口播 | `POST /api/videogen/ppt` | Markdown → 一屏一观点幻灯片分镜 + 每页口播稿；`createJob=true` 直接排队成片 |
+| D. PPT 数字人 | `POST /api/videogen/ppt` | Markdown → 一屏一观点幻灯片分镜 + 每页口播稿 + 可选 `presenter` 角落数字人小窗；`createJob=true` 直接排队成片（统一入口「数字人视频」→ PPT 数字人模式） |
 | E. 爆款复刻 | `/api/reference/analyses*`、`/api/reference/remix/plan|jobs` | 爆款文案/参考片 → 钩子/结构/节奏/运镜/声音/留存/CTA/复刻公式 → 复用节奏出新片 |
 
 > 旧别名（`/api/tts/voiceover*`、`/api/videogen/voiceover*`、`/api/videogen/pipeline`）仍可用，
@@ -190,7 +190,10 @@ node scripts/factory.mjs voiceover --file script.md --face uploads/face.png --vo
 # 已有音频 + 人像 -> 口型视频
 node scripts/factory.mjs compose --face uploads/face.png --audio uploads/narration.wav --fps 25
 
-# PPT + 口播（生成方案，不排队）
+# PPT 数字人（生成方案，不排队；可选 presenter 角落小窗）
+curl -s -X POST http://127.0.0.1:4000/api/videogen/ppt \
+  -H 'Content-Type: application/json' \
+  -d '{"markdown":"# 标题\n## 小节\n- 要点","slideCount":6,"presenter":{"position":"right-bottom"}}'
 curl -s -X POST http://127.0.0.1:4000/api/videogen/ppt \
   -H 'Content-Type: application/json' \
   -d '{"markdown":"# 标题\n## 小节\n- 要点","slideCount":6}'

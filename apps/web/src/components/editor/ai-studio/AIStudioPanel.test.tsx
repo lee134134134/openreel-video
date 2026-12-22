@@ -7,8 +7,7 @@ vi.mock("./ServerUnreachableBanner", () => ({ ServerUnreachableBanner: () => nul
 vi.mock("./ServerChatThread", () => ({ ServerChatThread: () => <div data-testid="video-thread" /> }));
 vi.mock("./ServerChatComposer", () => ({ ServerChatComposer: () => <div data-testid="video-composer" /> }));
 vi.mock("../inspector/TextToSpeechPanel", () => ({ TextToSpeechPanel: () => <div data-testid="tts-panel" /> }));
-vi.mock("./PptStudioPanel", () => ({ PptStudioPanel: () => <div data-testid="ppt-panel" /> }));
-vi.mock("./OralStudioPanel", () => ({ OralStudioPanel: () => <div data-testid="oral-panel" /> }));
+vi.mock("./DigitalHumanStudioPanel", () => ({ DigitalHumanStudioPanel: () => <div data-testid="digital-human-panel" /> }));
 vi.mock("./ReferenceLibraryPanel", () => ({ ReferenceLibraryPanel: () => <div data-testid="remix-panel" /> }));
 
 vi.mock("../../../stores/notification-store", () => ({
@@ -64,30 +63,31 @@ describe("AIStudioPanel unified creation entry", () => {
     cleanup();
   });
 
-  it("exposes exactly the five creation tabs and defaults to video generation", () => {
+  it("exposes exactly the four creation tabs and defaults to video generation", () => {
     render(<AIStudioPanel />);
-    const labels = ["视频生成", "口播配音", "PPT + 口播", "数字人口播", "爆款复刻"];
+    const labels = ["视频生成", "文章转语音", "数字人视频", "爆款复刻"];
     for (const label of labels) {
       expect(screen.getByRole("button", { name: label })).toBeTruthy();
     }
+    // The old five-tab split merged into 数字人视频 / 文章转语音.
     expect(screen.queryByRole("button", { name: "参考拆解" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "PPT + 口播" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "口播配音" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "数字人口播" })).toBeNull();
     expect(screen.getByRole("button", { name: "视频生成" }).getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("video-thread")).toBeTruthy();
     expect(screen.getByTestId("video-composer")).toBeTruthy();
   });
 
-  it("switches between tts, ppt, oral and remix panels", () => {
+  it("switches between article, digital human and remix panels", () => {
     render(<AIStudioPanel />);
 
-    fireEvent.click(screen.getByRole("button", { name: "口播配音" }));
+    fireEvent.click(screen.getByRole("button", { name: "文章转语音" }));
     expect(screen.getByTestId("tts-panel")).toBeTruthy();
     expect(screen.queryByTestId("video-thread")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "PPT + 口播" }));
-    expect(screen.getByTestId("ppt-panel")).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: "数字人口播" }));
-    expect(screen.getByTestId("oral-panel")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "数字人视频" }));
+    expect(screen.getByTestId("digital-human-panel")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "爆款复刻" }));
     expect(screen.getByTestId("remix-panel")).toBeTruthy();

@@ -20,9 +20,11 @@ const job: VideogenJobDTO = {
 
 const resolvedUrl = "http://localhost:4000/api/files/jobs/abc.mp4";
 
-function mockFetch() {
-  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+function mockFetch(extra?: (url: string, init?: RequestInit) => Response | undefined) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    const custom = extra?.(url, init);
+    if (custom) return custom;
     if (url === resolvedUrl) {
       return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }), {
         status: 200,
@@ -107,6 +109,72 @@ describe("RenderedVideoCard", () => {
     const anchor = clicked as HTMLAnchorElement | null;
     expect(anchor?.download).toBe("验证画面.mp4");
     expect(anchor?.href).toBe("blob:finished");
+  });
+
+  it("renders a 720p rendition link after upscaling a review cut", async () => {
+    mockFetch((url) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/upscale")) {
+        return new Response(
+          JSON.stringify({
+            jobId: "job-1",
+            url: "/api/files/jobs/abc-720p.mp4",
+            sourceUrl: "/api/files/jobs/abc.mp4",
+            resolution: 720,
+            width: 1280,
+            height: 720,
+            aspectRatio: "16:9",
+            durationSec: 3,
+            codec: "h264",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+
+    render(<RenderedVideoCard job={job} />);
+    fireEvent.click(screen.getByText("转 720p 发布版"));
+
+    expect(await screen.findByLabelText("720p 发布版")).toBeTruthy();
+    expect(screen.getByText(/720p 发布版 · 1280×720/)).toBeTruthy();
+  });
+
+  it("renders 9:16 short clip links after slicing the finished video", async () => {
+    const fetchMock = mockFetch((url) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/clips")) {
+        return new Response(
+          JSON.stringify({
+            jobId: "job-1",
+            sourceUrl: "/api/files/jobs/abc.mp4",
+            aspectRatio: "9:16",
+            targetDurationSec: 60,
+            clips: [
+              {
+                index: 0,
+                title: "验证画面 · 切片 1",
+                url: "/api/files/jobs/abc-clip-1-9x16.mp4",
+                startSec: 0,
+                endSec: 60,
+                durationSec: 60,
+                aspectRatio: "9:16",
+                width: 720,
+                height: 1280,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+
+    render(<RenderedVideoCard job={job} />);
+    fireEvent.click(screen.getByText("切 1 分钟短视频"));
+
+    expect(await screen.findByLabelText("短视频切片")).toBeTruthy();
+    expect(screen.getByText(/验证画面 · 切片 1 · 1:00/)).toBeTruthy();
+    const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 2, targetDurationSec: 60, aspectRatio: "9:16" });
   });
 
   it("inserts a finished video as separate caption, music and video layers", async () => {

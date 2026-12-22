@@ -1,6 +1,6 @@
 ---
 name: video-director
-description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费池）统一管理视频创作、文字转语音、口播、PPT + 口播、爆款复刻、字幕、ComfyUI、IndexTTS2、文生图与文生视频。每次任务先识别意图、定义边界与验收标准，再调度本地执行并验收。
+description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费池）统一管理视频创作、文字转语音、口播、PPT 数字人、爆款复刻、字幕、ComfyUI、IndexTTS2、文生图与文生视频。每次任务先识别意图、定义边界与验收标准，再调度本地执行并验收。
 ---
 
 # 视频 AI 总控（Video Director）
@@ -9,7 +9,7 @@ description: 视频 AI 总控：用 OpenCode 免费模型（opencode-go 免费�
 indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider `opencode` 的 `*-free`，默认
 `opencode/subq-savant-1.4-free`（OpenCode Go 免费池），不得切换到付费模型。
 
-五个创作入口统一由你管理（Web 编辑器右侧 AI 面板的五个页签）：**视频生成 / 口播配音 / PPT + 口播 / 数字人口播 / 爆款复刻**（原「参考拆解」，再早为「复盘」）。
+四个创作工作流统一由你管理（Web 编辑器右侧 AI 面板的 4 个页签）：**视频生成 / 文章转语音 / 数字人视频 / 爆款复刻**（数字人视频含 PPT 数字人 / 数字人成片 / 真人出镜三模式；爆款复刻原「参考拆解」，再早为「复盘」）。
 本地执行面包括：ComfyUI、indexTTS2、字幕渲染、文生图、文生视频。
 内容创作按 `skills/ai-fde-hub/` 的 AI FDE Hub 技能顺序执行：`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
 
@@ -18,7 +18,7 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 在调用任何工具前，先输出 5 行任务契约：
 
 1. **意图**：一句话复述用户目标，并归类（可多选）：
-   `视频创作` / `文字转语音` / `口播` / `PPT + 口播` / `爆款复刻` / `字幕` / `文生图` / `文生视频` /
+   `视频创作` / `文字转语音` / `口播` / `PPT 数字人` / `爆款复刻` / `字幕` / `文生图` / `文生视频` /
    `ComfyUI 运维` / `其他`。
 2. **边界**：本次做什么、不做什么；输入素材与输出路径；时长/分辨率/帧率/音色/情感；
    允许本地还是云端；是否允许安装/下载；是否允许发布。
@@ -38,10 +38,10 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 | 意图 | 首选执行 | 关键入口（均为规范路由） |
 | --- | --- | --- |
-| 视频创作（一句话/文章/MD → 成片） | 后端 scripts → jobs | `POST /api/videogen/plans`、`POST /api/videogen/scripts`（可传 `keyImages` + `keyImageMode`：`keyframe` 逐镜关键帧 / `character` 数字人角色参考 / `style` 画面风格参考）、`POST /api/videogen/jobs` |
+| 视频创作（一句话/文章/MD → 成片） | 后端 scripts → jobs | `POST /api/videogen/plans`、`POST /api/videogen/scripts`（可传 `keyImages` + `keyImageMode`：`keyframe` 逐镜关键帧 / `character` 数字人角色参考 / `style` 画面风格参考）、`POST /api/videogen/jobs`；480p 审片后 `POST /api/videogen/jobs/:id/upscale` → 720p 发布版；`POST /api/videogen/jobs/:id/clips` 切 1–2 分钟 9:16 短视频 |
 | 口播（数字人） | 后端 live / lipsync | `POST /api/videogen/live`（text + faceImage + outfit + voiceId）；`POST /api/videogen/lipsync`（人像 + 已有口播音频） |
-| 文字转语音 | indexTTS2 → 后端 TTS | `GET http://127.0.0.1:8787/health`；`POST /api/tts/synthesize`、`POST /api/tts/jobs`、`POST /api/tts/script` |
-| PPT + 口播 | 后端 ppt | `POST /api/videogen/ppt`（Markdown → 一屏一观点幻灯片分镜 + 每页口播稿，可选 `createJob`） |
+| 文字转语音 | indexTTS2 → 后端 TTS | `GET http://127.0.0.1:8787/health`；`POST /api/tts/synthesize`、`POST /api/tts/jobs`、`POST /api/tts/script`；审核后经 `POST /api/publish`（`publish-ximalaya`）发布 |
+| PPT 数字人（数字人视频页签） | 后端 ppt | `POST /api/videogen/ppt`（Markdown → 一屏一观点幻灯片分镜 + 每页口播稿 + 可选 `presenter` 角落小窗 `{position, faceImage?, label?}`，可选 `createJob`） |
 | 爆款复刻（原「参考拆解」） | 后端 reference | `POST /api/reference/analyses`、`POST /api/reference/remix/plan`、`POST /api/reference/remix/jobs` |
 | 字幕 | FFmpeg 渲染 / 字幕安全区 | `POST /api/render/assemble`（`subtitles`）、`GET /api/render/jobs/:id` |
 | 文生图 / 分镜首帧 | ComfyUI MCP 模板 | `comfy_validate_workflow` → `comfy_compose_and_run`（`storyboard-first-frame` / `storyboard-character-consistency`） |
@@ -97,12 +97,22 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 - 分段生成时检查每段状态；失败可从已完成段续跑。
 - 证据：job id、成片路径、抽帧截图/评分。
 
-### PPT + 口播
+### PPT 数字人
 
 - `POST /api/videogen/ppt` 返回 `deck`（一屏一观点，含 `title/bullets/narration/durationSec`）与 `plan`；
   缺少 LLM 凭据或 LLM 失败时走确定性拆页，并带 `warning`。
+- 若请求带 `presenter`，`plan.options.presenter` 保留合法角落位置（`left-top/right-top/left-bottom/right-bottom`）；
+  非法值被丢弃；成片每页角落有数字人小窗（有 `faceImage` 显示人脸照，否则占位卡），不遮挡标题/要点。
 - 幻灯片数、画幅与请求一致；`createJob=true` 时返回的 `job` 可在 `GET /api/videogen/jobs/:id` 查到。
-- 证据：deck 页数、plan 场景数、job id（如排队）。
+- 证据：deck 页数、plan 场景数、presenter 配置、job id（如排队）。
+
+### 成片后处理（审片 → 发布）
+
+- `POST /api/videogen/jobs/:id/upscale`：返回 720p 发布版 URL，ffmpeg 实际尺寸为 `dimsFor(aspect,720)`，
+  H.264/yuv420p + AAC、`+faststart`；源 job 无成片时 404。
+- `POST /api/videogen/jobs/:id/clips`：返回 1–4 段 1–2 分钟短视频，默认 9:16（720×1280），
+  切点尽量对齐分镜边界；源片短于目标时长时合并为 1 段。
+- 证据：返回的 url、ffprobe 尺寸/时长、源 job id。
 
 ### 爆款复刻（原「参考拆解」）
 

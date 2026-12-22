@@ -3,6 +3,8 @@ import type {
   SkillInput,
   VideogenAspectRatio,
   VideogenPlan,
+  VideogenPresenter,
+  VideogenPresenterPosition,
   VideogenScenePlan,
 } from "@openreel/plugin-sdk";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
@@ -45,6 +47,8 @@ export interface GeneratePptInput {
   voiceId?: string;
   language?: string;
   skills?: SkillInput[];
+  /** Small corner presenter window (数字人小窗) rendered over the slides. */
+  presenter?: VideogenPresenter;
 }
 
 export interface GeneratePptResult {
@@ -63,7 +67,28 @@ const LAYOUTS = new Set<PptLayout>([
   "closing",
 ]);
 const ASPECTS = new Set<VideogenAspectRatio>(["16:9", "9:16", "1:1", "4:5"]);
+const PRESENTER_POSITIONS = new Set<VideogenPresenterPosition>([
+  "left-top",
+  "right-top",
+  "left-bottom",
+  "right-bottom",
+]);
 const CHINESE_CHARS_PER_SEC = 4.2;
+
+/** Validate the optional presenter overlay; unknown positions are dropped. */
+export function normalizePresenter(raw: unknown): VideogenPresenter | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const value = raw as Record<string, unknown>;
+  const position = asText(value.position, 20) as VideogenPresenterPosition;
+  if (!PRESENTER_POSITIONS.has(position)) return undefined;
+  const faceImage = asText(value.faceImage, 500) || undefined;
+  const label = asText(value.label, 12) || undefined;
+  return {
+    position,
+    ...(faceImage ? { faceImage } : {}),
+    ...(label ? { label } : {}),
+  };
+}
 
 const PPT_SKILL_PROMPT = `你是 AI FDE Hub 的 PPT 口播导演：把 Markdown 文档拆成「一屏一观点」的幻灯片，并为每页写口播。
 - 每页只讲一个核心观点：标题短而具体（不超过 16 字），要点不超过 4 条、每条不超过 20 字。
@@ -256,6 +281,7 @@ export function buildPptPlan(deck: PptDeck, input: GeneratePptInput): VideogenPl
     },
   }));
   const estimatedDurationSec = Math.round(scenes.reduce((sum, scene) => sum + scene.durationSec, 0) * 10) / 10;
+  const presenter = normalizePresenter(input.presenter);
   return {
     options: {
       title: deck.title,
@@ -264,6 +290,7 @@ export function buildPptPlan(deck: PptDeck, input: GeneratePptInput): VideogenPl
       resolution: 720,
       language: input.language?.trim() || "zh",
       ttsVoiceId: input.voiceId,
+      ...(presenter ? { presenter } : {}),
     },
     scenes,
     continuityBible:
