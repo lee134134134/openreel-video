@@ -28,7 +28,11 @@
     "prs": "gh pr list --label needs-claude-review",
     "test:coverage": "pnpm -r --if-present test:coverage",
     "test:e2e": "pnpm --filter @openreel/studio test:e2e",
-    "lint:oxc": "oxlint ."
+    "lint:oxc": "oxlint .",
+    "docker:up": "bash scripts/docker-up.sh",
+    "docker:up:comfy": "bash scripts/docker-up.sh --comfy",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f --tail=100"
   },
   "keywords": [
     "video-editor",

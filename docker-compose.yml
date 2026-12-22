@@ -37,6 +37,12 @@ services:
       dockerfile: apps/server/Dockerfile
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    env_file:
+      # Reuse the local server settings (LLM key, model routing, TTS voices...).
+      # Optional so a clean checkout still starts; `environment` below wins for
+      # container-internal addresses (postgres:5432, indextts2:8787).
+      - path: ./apps/server/.env
+        required: false
     environment:
       PORT: 4000
       OPENREEL_DATA_DIR: /data
@@ -44,13 +50,7 @@ services:
       OPENREEL_CORS: ${OPENREEL_CORS:-http://localhost:5174,http://127.0.0.1:5174}
       OPENREEL_SECRET: ${OPENREEL_SECRET:-change-me}
       OPENREEL_DISABLE_PUBLISH: ${OPENREEL_DISABLE_PUBLISH:-0}
-      # LLM (opencode-go free pool)
-      OPENCODE_BASE_URL: ${OPENCODE_BASE_URL:-https://opencode.ai/inference/go/openai/v1}
-      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
-      OPENCODE_MODEL: ${OPENCODE_MODEL:-}
-      OPENCODE_FALLBACK_BASE_URL: ${OPENCODE_FALLBACK_BASE_URL:-}
-      OPENCODE_FALLBACK_API_KEY: ${OPENCODE_FALLBACK_API_KEY:-}
-      OPENCODE_FALLBACK_MODEL: ${OPENCODE_FALLBACK_MODEL:-}
+      # LLM (opencode-go free pool): OPENCODE_* comes from apps/server/.env.
       # Local generation
       LOCAL_ONLY: ${LOCAL_ONLY:-0}
       VIDEOGEN_PROVIDER: ${VIDEOGEN_PROVIDER:-comfyui}
@@ -98,6 +98,14 @@ services:
       INDEXTTS2_LANG: ${INDEXTTS2_LANG:-ZH}
       INDEXTTS2_DEAI: ${INDEXTTS2_DEAI:-1}
       INDEXTTS2_REF_AUDIO: /samples/reference.wav
+      # Prosody/emotion tuning (mirrors apps/server/.env defaults).
+      INDEXTTS2_TEMPERATURE: ${INDEXTTS2_TEMPERATURE:-0.8}
+      INDEXTTS2_TOP_P: ${INDEXTTS2_TOP_P:-0.85}
+      INDEXTTS2_TOP_K: ${INDEXTTS2_TOP_K:-40}
+      INDEXTTS2_EMO_GAIN: ${INDEXTTS2_EMO_GAIN:-1.25}
+      INDEXTTS2_EMO_SPARSITY: ${INDEXTTS2_EMO_SPARSITY:-2}
+      INDEXTTS2_INTERVAL_SILENCE_MS: ${INDEXTTS2_INTERVAL_SILENCE_MS:-200}
+      INDEXTTS2_SEGMENT_TOKENS: ${INDEXTTS2_SEGMENT_TOKENS:-180}
       OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
       MKL_NUM_THREADS: ${MKL_NUM_THREADS:-4}
     volumes:
