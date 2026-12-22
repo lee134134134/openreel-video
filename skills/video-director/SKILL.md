@@ -89,6 +89,10 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
   不要用云服务兜底。
 - **破坏性操作先确认**：删除、覆盖素材、发布到第三方平台、安装节点、下载数 GB 模型、
   批量重跑，必须先向用户确认。
+- **BGM 只用授权音乐**：需要背景音乐时从 Pixabay Music（https://pixabay.com/music/search/）
+  选取；站点有 Cloudflare 防护，搜索由用户提供曲目链接或直链 mp3 后，用
+  `scripts/fetch-pixabay-bgm.mjs` 入库到 `materials/bgm/` 并在 manifest 登记来源，
+  再把本地路径作为 `bgm` 传给视频任务；不要使用来源不明的音乐。
 - **不伪造结果**：不编造 job id、文件路径、时长、评分；一切以工具/命令返回为准。
 - **分辨率/时长默认**：720p、24fps、16:9；单段视频 ≤4s；ComfyUI 出图 ≤1280×720、≤30 steps；
   超出先说明代价。
