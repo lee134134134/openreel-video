@@ -45,7 +45,16 @@
           "*": "deny",
           "comfyui": "allow"
         },
-        "skill": "allow",
+        "skill": {
+          "*": "deny",
+          "ai-fde-hub-master": "allow",
+          "article-research-writer": "allow",
+          "article-to-spoken-script": "allow",
+          "article-to-video-script": "allow",
+          "content-repurposing": "allow",
+          "technical-validation": "allow",
+          "quality-gate": "allow"
+        },
         "comfyui_*": "allow"
       }
     },

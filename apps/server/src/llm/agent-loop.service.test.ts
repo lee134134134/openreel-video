@@ -153,4 +153,51 @@ describe("AgentLoopService", () => {
     expect(content).toHaveLength(8 * 1024 + "\n...[truncated]".length);
     expect(content.endsWith("\n...[truncated]")).toBe(true);
   });
+
+  it("injects routed workflow skills into the system prompt and skill-aware tool calls", async () => {
+    let received: LlmChatRequest | undefined;
+    const stream = vi
+      .fn<OpencodeClient["stream"]>()
+      .mockImplementationOnce((req) => {
+        received = { ...req, messages: [...req.messages] };
+        return chunkStream({
+          type: "tool_call_delta",
+          index: 0,
+          id: "call-plan",
+          name: "propose_videogen_plan",
+          argumentsDelta: '{"brief":"demo"}',
+          final: true,
+        });
+      })
+      .mockImplementationOnce(() => chunkStream({ type: "content", delta: "ok" }));
+    const tools = new ToolRegistry();
+    const execute = vi.fn(async (_args: Record<string, unknown>, _ctx: ToolCallCtx) => ({ plan: {} }));
+    tools.register({ name: "propose_videogen_plan", description: "Plan", parameters: {}, execute });
+
+    const loop = new AgentLoopService(fakeClient(stream, unusedCompletion()), tools);
+    for await (const _event of loop.run(
+      [{ role: "user", content: "做一个口播视频" }],
+      { sessionId: "session-1", workflow: "oral-presenter", skills: [{ id: "custom-tone", prompt: "更口语。" }] },
+    )) {
+      // drain
+    }
+
+    const system = String(received?.messages[0]?.content ?? "");
+    expect(system).toContain("当前工作流：oral-presenter");
+    expect(system).toContain(
+      "已加载技能（按顺序）：ai-fde-hub-master → article-to-spoken-script → article-to-video-script → quality-gate → custom-tone",
+    );
+    expect(system).toContain("更口语。");
+    expect(execute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        brief: "demo",
+        skills: expect.arrayContaining([
+          expect.objectContaining({ id: "ai-fde-hub-master" }),
+          expect.objectContaining({ id: "article-to-spoken-script" }),
+          expect.objectContaining({ id: "custom-tone" }),
+        ]),
+      }),
+      { sessionId: "session-1", projectId: undefined },
+    );
+  });
 });

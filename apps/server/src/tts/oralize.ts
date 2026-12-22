@@ -11,7 +11,8 @@
  * tested without an LLM.
  */
 
-import { resolveSkillPrompt, type SkillInput } from "@openreel/plugin-sdk";
+import type { SkillInput } from "@openreel/plugin-sdk";
+import { resolveSkillPromptText } from "../llm/workflow-skills";
 
 export const DEFAULT_MIN_ORAL_CHARS = 25_000;
 export const MAX_MIN_ORAL_CHARS = 60_000;
@@ -115,10 +116,12 @@ export interface OralizeSectionInput {
   style?: string;
   /** Active creative skills for oral-script writing. */
   skills?: SkillInput[];
+  /** Routed workflow input/output contract text, when resolved by the server. */
+  contract?: string;
 }
 
-function oralizeSystemPrompt(skills?: SkillInput[]): string {
-  return [ORALIZE_SYSTEM_PROMPT, resolveSkillPrompt(skills)]
+function oralizeSystemPrompt(skills?: SkillInput[], contract?: string): string {
+  return [ORALIZE_SYSTEM_PROMPT, resolveSkillPromptText(skills), contract]
     .filter(Boolean)
     .join("\n\n");
 }
@@ -126,7 +129,7 @@ function oralizeSystemPrompt(skills?: SkillInput[]): string {
 export function buildOralizeMessages(input: OralizeSectionInput): Array<{ role: "system" | "user"; content: string }> {
   const style = input.style?.trim() ? `\n风格要求：${input.style.trim()}` : "";
   return [
-    { role: "system", content: oralizeSystemPrompt(input.skills) },
+    { role: "system", content: oralizeSystemPrompt(input.skills, input.contract) },
     {
       role: "user",
       content: [
@@ -144,12 +147,14 @@ export interface ExpandSectionInput {
   style?: string;
   /** Active creative skills for oral-script writing. */
   skills?: SkillInput[];
+  /** Routed workflow input/output contract text, when resolved by the server. */
+  contract?: string;
 }
 
 export function buildExpandMessages(input: ExpandSectionInput): Array<{ role: "system" | "user"; content: string }> {
   const style = input.style?.trim() ? `\n风格要求：${input.style.trim()}` : "";
   return [
-    { role: "system", content: oralizeSystemPrompt(input.skills) },
+    { role: "system", content: oralizeSystemPrompt(input.skills, input.contract) },
     {
       role: "user",
       content: [

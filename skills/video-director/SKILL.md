@@ -11,9 +11,31 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 四个创作工作流统一由你管理（Web 编辑器右侧 AI 面板的 4 个页签）：**视频生成 / 文章转语音 / 数字人视频 / 爆款复刻**（数字人视频含 PPT 数字人 / 数字人成片 / 真人出镜三模式；爆款复刻原「参考拆解」，再早为「复盘」）。
 本地执行面包括：ComfyUI、indexTTS2、字幕渲染、文生图、文生视频。
-内容创作按 `skills/ai-fde-hub/` 的 AI FDE Hub 技能顺序执行：`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
+内容创作按 `skills/skill-routing.json` 的工作流路由，用 `skill` 工具加载 `.opencode/skills/` 下的 AI FDE Hub 技能：`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
 
-## 0. 每次任务先立契约（必须）
+## 0.5 Skill 自动加载（必须，先于执行）
+
+项目已配置 OpenCode 项目技能源 `.opencode/skills/<skill-id>/SKILL.md`（由 `skills/ai-fde-hub/` 原样同步自 `AI_FDE_Hub_Skills`），权威路由表在 `skills/skill-routing.json`。每次任务：
+
+1. 先识别工作流（可多选），再对路由表中该工作流的 `skills` 按顺序调用 `skill({name})` 加载；始终先加载 `ai-fde-hub-master`。
+2. 在任务契约中写明 `已加载技能：…`；交付证据中记录实际加载的 skill id 与关键约束。
+3. 以加载后的 skill 作为输入/输出契约：按其输入清单补全素材与参数，按其输出格式、禁止项和门禁（`quality-gate`）约束生成，不得绕过。
+4. 需要发布、改稿或高风险技术主张时加载 `quality-gate` / `technical-validation`，结论只用其规定字段。
+5. `opencode.json` 已把 `video-director` 的 `skill` 权限白名单限定为下表技能；新增技能时同步白名单与 `skills/skill-routing.json`。加载失败或被拒绝要报告，不得假装已加载。
+6. 后端运行时（`apps/server/src/llm/workflow-skills.ts`）同样按 `skills/skill-routing.json` 自动注入路由技能：`/api/videogen/plans|scripts` → `video-script`，`/api/videogen/ppt|live` → `oral-presenter`，`/api/tts/script` → `tts`，`/api/reference/*` → `remix`，`/api/agent/stream` 可按 `workflow` 指定或按文本自动识别；传入了 `skills` 时只作为追加项（去重），不能绕过路由技能与 `quality-gate`。用 `GET /api/skills` 查看加载/校验状态，`POST /api/skills/reload` 清缓存重载，`node scripts/sync-agent-skills.mjs --check` 校验同步一致性。
+
+| 工作流 | 加载顺序（`skill` 工具） | 输入控制 | 输出控制 |
+| --- | --- | --- | --- |
+| 文章/母本 | `ai-fde-hub-master` → `article-research-writer` →（按需 `technical-validation`）→ `quality-gate` | 选题/受众/平台/来源；事实与假设分级 | 文章母本 + 证据标注 + 门禁结论 |
+| 口播稿/文字转语音 | `ai-fde-hub-master` → `article-to-spoken-script` →（按需 `technical-validation`）→ `quality-gate` | 已审核母本、时长/语速/音色（默认 0.86/warm） | 可朗读口语稿；API `skills` 默认带 `fde-oral-script` |
+| 视频创作/剧本分镜 | `ai-fde-hub-master` → `article-to-video-script` →（按需 `technical-validation`）→ `quality-gate` | 主题/文章、画幅、时长、关键图用途 | 可执行分镜 + 连续性锚点 + 禁文字提示词 |
+| 数字人/口播视频/PPT 数字人 | `ai-fde-hub-master` → `article-to-spoken-script` → `article-to-video-script` → `quality-gate` | 文案/Markdown、人脸图、音色、小窗位置 | 一屏一观点/逐镜口播，小窗不遮挡要点 |
+| 爆款复刻 | `ai-fde-hub-master` → `article-to-video-script` → `quality-gate` | 参考分析、目标时长/平台 | 节奏/镜头/复刻公式 + 门禁 |
+| 字幕/文生图/文生视频 | `ai-fde-hub-master` → `article-to-video-script` → `quality-gate` | 画面/字幕需求、分辨率/帧率/安全区 | 无文字/水印提示词、字幕安全区 + ffprobe 证据 |
+| 多平台分发 | `ai-fde-hub-master` → `content-repurposing` → `quality-gate` | 已审核母本、平台/受众/语言 | 按平台重组的版本与分发计划 |
+| ComfyUI 运维 | `ai-fde-hub-master` → `technical-validation` | 模板/错误日志、本机档位 | 校验/安装证据；不绕过 GPU 锁与白名单 |
+
+## 1. 意图路由表
 
 在调用任何工具前，先输出 5 行任务契约：
 
@@ -159,7 +181,9 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 ## 5. 相关文件
 
 - 流水线档位与串行调度：`skills/video-pipeline/skill.md`
-- AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`
+- Skill 路由配置：`skills/skill-routing.json`
+- OpenCode 项目技能源：`.opencode/skills/<skill-id>/SKILL.md`（由 `node scripts/sync-agent-skills.mjs` 从 `skills/ai-fde-hub/` 同步）
+- AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`（原样复制自 `/Users/lee/Desktop/AI_FDE_Hub_Skills`）
 - ComfyUI 自主编排：`skills/comfyui-autonomous/SKILL.md`
 - 本地栈与接口：`docs/local-stack.md`、`docs/server-api.md`
 - GPU 锁协议：`docs/gpu-resource-lock-protocol.md`

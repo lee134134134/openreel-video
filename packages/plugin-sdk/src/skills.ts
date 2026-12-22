@@ -9,6 +9,11 @@
  * duplicated on both sides.
  */
 
+import {
+  FDE_SKILL_PACK,
+  SKILL_ROUTING_DATA,
+} from "./skill-pack.generated";
+
 export type SkillCategory = "video" | "tts" | "oral" | "general";
 
 export interface SkillCategoryInfo {
@@ -50,6 +55,10 @@ export interface SkillDefinition {
   readonly prompt: string;
   /** Built-in skills cannot be edited or deleted in the UI. */
   readonly builtin?: boolean;
+  /** Where a built-in prompt comes from (core SDK or AI FDE Hub project pack). */
+  readonly origin?: "core" | "project";
+  /** Canonical/OpenCode source path for project skills. */
+  readonly source?: string;
 }
 
 /** A reference to a skill. Built-in skills only need an id; custom skills
@@ -64,7 +73,7 @@ export interface SkillRef {
 /** Wire format accepted by the server: an id or a full skill reference. */
 export type SkillInput = string | SkillRef;
 
-export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
+const CORE_BUILTIN_SKILLS: readonly SkillDefinition[] = [
   {
     id: "director",
     name: "电影导演（写实摄影）",
@@ -180,6 +189,51 @@ export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
   },
 ];
 
+/** Human labels for the project-synced AI FDE Hub skill pack. */
+const PROJECT_SKILL_LABELS: Readonly<Record<string, string>> = {
+  "ai-fde-hub-master": "AI FDE Hub 总控",
+  "article-research-writer": "AI FDE Hub 研究与文章",
+  "article-to-spoken-script": "AI FDE Hub 文章转口播",
+  "article-to-video-script": "AI FDE Hub 视频剧本与分镜",
+  "content-repurposing": "AI FDE Hub 多平台改编",
+  "technical-validation": "AI FDE Hub 技术验证",
+  "quality-gate": "AI FDE Hub 发布质量门禁",
+};
+
+/** Default UI category for each project-synced skill. */
+const PROJECT_SKILL_CATEGORIES: Readonly<Record<string, SkillCategory>> = {
+  "ai-fde-hub-master": "general",
+  "article-research-writer": "general",
+  "article-to-spoken-script": "tts",
+  "article-to-video-script": "video",
+  "content-repurposing": "general",
+  "technical-validation": "general",
+  "quality-gate": "general",
+};
+
+/**
+ * AI FDE Hub skills generated from `skills/ai-fde-hub` and synced to
+ * `.opencode/skills`. They are browser-safe so both the settings UI and the
+ * NestJS server resolve the exact same prompts.
+ */
+export const PROJECT_SKILLS: readonly SkillDefinition[] = FDE_SKILL_PACK.map((skill) => ({
+  id: skill.id,
+  name: PROJECT_SKILL_LABELS[skill.id] ?? skill.name,
+  description: skill.description,
+  category: PROJECT_SKILL_CATEGORIES[skill.id] ?? "general",
+  prompt: skill.prompt,
+  builtin: true,
+  origin: "project",
+  source: skill.source,
+}));
+
+export const PROJECT_SKILL_IDS: readonly string[] = PROJECT_SKILLS.map((skill) => skill.id);
+
+export const BUILTIN_SKILLS: readonly SkillDefinition[] = [
+  ...CORE_BUILTIN_SKILLS,
+  ...PROJECT_SKILLS,
+];
+
 /** Built-in skills enabled for a category when the user has not chosen yet. */
 export const DEFAULT_SKILL_IDS_BY_CATEGORY: Readonly<Record<SkillCategory, readonly string[]>> = {
   video: ["director", "fde-video-script"],
@@ -228,4 +282,99 @@ export function skillsForCategory(
     ...BUILTIN_SKILLS.filter((skill) => skill.category === category),
     ...customSkills.filter((skill) => skill.category === category),
   ];
+}
+
+/** Workflow id defined in `skills/skill-routing.json`. */
+export type SkillWorkflowId = keyof typeof SKILL_ROUTING_DATA.workflows;
+
+export interface SkillWorkflowDefinition {
+  readonly id: SkillWorkflowId;
+  readonly label: string;
+  readonly intents: readonly string[];
+  readonly skills: readonly string[];
+  readonly optionalSkills: readonly string[];
+  readonly inputContract: readonly string[];
+  readonly outputContract: readonly string[];
+}
+
+interface RawSkillWorkflow {
+  readonly label: string;
+  readonly intents: readonly string[];
+  readonly skills: readonly string[];
+  readonly optionalSkills: readonly string[];
+  readonly inputContract: readonly string[];
+  readonly outputContract: readonly string[];
+}
+
+export const SKILL_ROUTING_RULES = SKILL_ROUTING_DATA.rules;
+
+export const SKILL_WORKFLOWS: readonly SkillWorkflowDefinition[] = Object.entries(
+  SKILL_ROUTING_DATA.workflows as unknown as Record<string, RawSkillWorkflow>,
+).map(([id, workflow]) => ({
+  id: id as SkillWorkflowId,
+  label: workflow.label,
+  intents: [...workflow.intents],
+  skills: [...workflow.skills],
+  optionalSkills: [...workflow.optionalSkills],
+  inputContract: [...workflow.inputContract],
+  outputContract: [...workflow.outputContract],
+}));
+
+export function getSkillWorkflow(id: string): SkillWorkflowDefinition | undefined {
+  return SKILL_WORKFLOWS.find((workflow) => workflow.id === id);
+}
+
+/**
+ * Resolve the ordered skill refs for one workflow: `alwaysLoadFirst` first,
+ * then the workflow's required skills, optional gates when requested, and any
+ * user-selected/custom skills appended once (deduplicated).
+ */
+export function resolveWorkflowSkillRefs(
+  workflow: string,
+  options: { includeOptional?: boolean; skills?: readonly SkillInput[] } = {},
+): SkillRef[] {
+  const definition = getSkillWorkflow(workflow);
+  const alwaysFirst = SKILL_ROUTING_RULES.alwaysLoadFirst;
+  const routeIds: string[] = [alwaysFirst];
+  if (definition) {
+    for (const id of definition.skills) {
+      if (!routeIds.includes(id)) routeIds.push(id);
+    }
+    if (options.includeOptional) {
+      for (const id of definition.optionalSkills) {
+        if (!routeIds.includes(id)) routeIds.push(id);
+      }
+    }
+  }
+  return normalizeSkillRefs([
+    ...routeIds.map((id) => ({ id })),
+    ...(options.skills ?? []),
+  ]);
+}
+
+/**
+ * Deterministic intent detector for chat/API requests that do not pick a
+ * workflow explicitly. Matches the `intents` declared in the routing config;
+ * ties keep the config order, and an unknown request falls back to video.
+ */
+export function detectWorkflowId(
+  text?: string,
+  fallback: SkillWorkflowId = "video-script",
+): SkillWorkflowId {
+  const normalized = String(text ?? "").trim().toLowerCase();
+  if (!normalized) return fallback;
+  let bestId: SkillWorkflowId = fallback;
+  let bestScore = 0;
+  for (const workflow of SKILL_WORKFLOWS) {
+    let score = 0;
+    for (const intent of workflow.intents) {
+      const needle = intent.trim().toLowerCase();
+      if (needle && normalized.includes(needle)) score += needle.length;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestId = workflow.id;
+    }
+  }
+  return bestId;
 }

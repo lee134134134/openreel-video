@@ -1,11 +1,12 @@
 import { Body, Controller, Get, Module, Param, Post, Res } from "@nestjs/common";
 import type { Response } from "express";
-import type { AgentEvent, LlmChatMessage, SkillInput } from "@openreel/plugin-sdk";
+import type { AgentEvent, LlmChatMessage, SkillInput, SkillWorkflowId } from "@openreel/plugin-sdk";
 import { OpencodeClient, type OpencodeClientConfig } from "./opencode.client";
 import { AgentLoopService } from "./agent-loop.service";
 import { ToolRegistry } from "./tool-registry.service";
 import { ChatSessionsService } from "./chat-sessions.service";
 import { ModelsController } from "./models.controller";
+import { SkillsController } from "./skills.controller";
 import { SettingsService } from "../config/settings.module";
 import { StorageModule } from "../storage/storage.module";
 import { resolveOpencodeAccounts, type ResolvedOpencodeAccounts } from "./opencode-free-models";
@@ -28,7 +29,7 @@ export class AgentController {
 
   @Post("stream")
   async stream(
-    @Body() body: { sessionId?: string; message?: string; model?: string; history?: LlmChatMessage[]; skills?: SkillInput[]; projectId?: string },
+    @Body() body: { sessionId?: string; message?: string; model?: string; history?: LlmChatMessage[]; skills?: SkillInput[]; projectId?: string; workflow?: SkillWorkflowId },
     @Res() res: Response,
   ): Promise<void> {
     res.setHeader("Content-Type", "text/event-stream; charset=utf-8");
@@ -64,6 +65,7 @@ export class AgentController {
         model: body.model,
         skills: body.skills,
         projectId: body.projectId,
+        workflow: body.workflow,
       })) {
         if (closed) break;
         if (evt.type === "message") {
@@ -140,7 +142,7 @@ const OPENCODE_PROVIDER = {
 
 @Module({
   imports: [StorageModule],
-  controllers: [AgentController, AgentSessionsController, ModelsController],
+  controllers: [AgentController, AgentSessionsController, ModelsController, SkillsController],
   providers: [OPENCODE_PROVIDER, AgentLoopService, ToolRegistry, ChatSessionsService],
   exports: [ToolRegistry, AgentLoopService, OpencodeClient, ChatSessionsService],
 })

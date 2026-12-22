@@ -6,16 +6,19 @@ import type {
   LlmStreamChunk,
   LlmToolCallRequest,
   SkillInput,
+  SkillWorkflowId,
 } from "@openreel/plugin-sdk";
 import { OpencodeClient } from "./opencode.client";
 import { ToolRegistry } from "./tool-registry.service";
-import { DEFAULT_SKILL_IDS, normalizeSkillRefs, resolveSkillPrompt } from "./skills";
+import { detectWorkflowId, resolveWorkflowContractText, resolveSkillPromptText, resolveWorkflowSkills } from "./workflow-skills";
 
 /** Tools whose own LLM pass must follow the same active skills as the chat. */
 const SKILL_AWARE_TOOLS = new Set([
   "propose_videogen_plan",
   "adapt_article_to_video",
   "revise_videogen_plan",
+  "analyze_reference",
+  "remix_reference_plan",
 ]);
 
 export const AGENT_SYSTEM_PROMPT = `You are the OpenReel Creative Agent (AI 视频/剪辑助手) for an in-browser video editor.
@@ -83,18 +86,39 @@ export class AgentLoopService {
 
   async *run(
     history: LlmChatMessage[],
-    opts: { sessionId: string; model?: string; maxTurns?: number; skills?: SkillInput[]; projectId?: string },
+    opts: {
+      sessionId: string;
+      model?: string;
+      maxTurns?: number;
+      skills?: SkillInput[];
+      projectId?: string;
+      workflow?: SkillWorkflowId;
+    },
   ): AsyncGenerator<AgentEvent, void, undefined> {
     const maxTurns = opts.maxTurns ?? 8;
     const model = opts.model || modelOf(this.llm);
-    const activeSkills = normalizeSkillRefs(
-      opts.skills?.length ? opts.skills : DEFAULT_SKILL_IDS,
-    );
+    const latestUser = [...history].reverse().find((message) => message.role === "user");
+    const lastUserMessage = Array.isArray(latestUser?.content)
+      ? latestUser.content.map((part) => (part.type === "text" ? part.text : "")).join("\n")
+      : (latestUser?.content ?? "");
+    const workflow = opts.workflow ?? detectWorkflowId(lastUserMessage);
+    const resolved = resolveWorkflowSkills({
+      workflow,
+      skills: opts.skills,
+      text: lastUserMessage,
+    });
+    const activeSkills = resolved.skills;
+    const missingSkills = resolved.missingSkillIds.length
+      ? `\n缺失技能（缺少定义/提示词，不得假装已加载）：${resolved.missingSkillIds.join("、")}。`
+      : "";
     const systemPrompt =
       AGENT_SYSTEM_PROMPT +
+      `\n\n当前工作流：${workflow}；已加载技能（按顺序）：${activeSkills.map((skill) => skill.id).join(" → ")}。${missingSkills}` +
       "\n\n" +
-      resolveSkillPrompt(activeSkills) +
-      "\n\n调用 propose_videogen_plan / adapt_article_to_video / revise_videogen_plan 时，把当前激活的技能列表作为 skills 参数传入，确保分镜生成也加载相同技能。";
+      resolveSkillPromptText(activeSkills) +
+      "\n\n" +
+      resolveWorkflowContractText(workflow) +
+      "\n\n调用 propose_videogen_plan / adapt_article_to_video / revise_videogen_plan / analyze_reference / remix_reference_plan 时，把当前激活的技能列表作为 skills 参数传入，确保分镜生成也加载相同技能。";
     const messages: LlmChatMessage[] = [{ role: "system", content: systemPrompt }, ...history.slice(-20)];
     const toolDefs = this.tools.definitions();
 

@@ -12,7 +12,7 @@
 | POST | /api/agent/session | Create a chat session; body {title?} → {id} |
 | GET | /api/agent/sessions | List chat sessions |
 | GET | /api/agent/session/:id/messages | Message history for one session |
-| POST | /api/agent/stream | SSE chat; body {sessionId?, message, model?, history?}; events = AgentEvent |
+| POST | /api/agent/stream | SSE chat; body {sessionId?, message, model?, history?, skills?, workflow?}; events = AgentEvent。未传 `workflow` 时按 message 识别，路由技能由服务端自动注入 |
 
 Config env: `OPENCODE_BASE_URL`, `OPENCODE_API_KEY`, `OPENCODE_MODEL` (fallback only),
 `OPENCODE_TIMEOUT_MS` (default 120000). The second account comes from
@@ -30,6 +30,30 @@ the recovery window expires. `Retry-After` values beyond 5 s are treated as a qu
 fail fast instead of sleeping.
 
 AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see plugin-sdk/src/llm-protocol.ts).
+
+## Skills（OpenCode 项目技能 + AI FDE Hub 工作流路由）
+
+规范源：`skills/ai-fde-hub/<NN-name>/SKILL.md` + `skills/skill-routing.json`；同步目标：
+`.opencode/skills/<skill-id>/SKILL.md` 与浏览器安全的 `packages/plugin-sdk/src/skill-pack.generated.ts`。
+修改后运行 `node scripts/sync-agent-skills.mjs`，提交前用 `node scripts/sync-agent-skills.mjs --check`。
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/skills | 读取并校验项目技能：`{ok, source, routingSource, counts, skills[{id,name,description,source,sourceKind,promptChars}], workflows[{id,label,intents,skills,optionalSkills,inputContract,outputContract}], errors, warnings}` |
+| POST | /api/skills/reload | 清空缓存重新读取 `.opencode/skills`、规范目录与 `skills/skill-routing.json`，返回同上 |
+
+运行时使用规则（`apps/server/src/llm/workflow-skills.ts`）：
+
+- 路由顺序固定以 `rules.alwaysLoadFirst`（`ai-fde-hub-master`）开头，然后是工作流 `skills`，
+  需要技术核验时追加 `optionalSkills`（`technical-validation`，命中代码/API/部署/性能/模型等风险文本时自动加入），
+  最后追加调用方传入的 `skills` 并去重。
+- 后端自动绑定：`/api/videogen/plans`、`/api/videogen/scripts` → `video-script`；
+  `/api/videogen/ppt`、`/api/videogen/live` → `oral-presenter`；`/api/tts/script` → `tts`；
+  `/api/reference/analyses|remix/*` → `remix`；`/api/agent/stream` → body.workflow 或按文本识别（默认 `video-script`）。
+- 提示词解析优先级：调用方自定义 `prompt` → 已加载的 `.opencode/skills` 正文 → `skill-pack.generated.ts` 内置回退。
+  未知且无提示词的技能 id 记入 `missingSkillIds`，不会伪造加载。`POST /api/agent/stream` 的 skill-aware 工具
+  （`propose_videogen_plan` / `adapt_article_to_video` / `revise_videogen_plan` / `analyze_reference` / `remix_reference_plan`）
+  会把当前激活技能列表强制注入工具参数，保证分镜/复刻阶段使用同一套技能。
 
 ## Agent tools (server-side; registered by owning module's onModuleInit)
 
@@ -57,8 +81,8 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | GET | /api/videogen/avatars | Person presets |
 | GET | /api/videogen/adapters | Registered videogen adapters (builtin + plugins) |
 | GET | /api/videogen/device | 硬件自动路由判定：`{id,label,platform,arch,memoryGb,chip?,route,realVideo,videoEngines,reason}`（Intel → `legacy`；Apple Silicon ≥30GB / M6 32GB → `fastmetal`） |
-| POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?} → VideogenPlan via LLM (+ prompt director) |
-| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
+| POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?, skills?} → VideogenPlan via LLM (+ prompt director)；自动加载 `video-script` 路由技能 |
+| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}；自动加载 `video-script` 路由技能。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
 | POST | /api/videogen/ppt | {markdown, title?, slideCount?, aspectRatio?, voiceId?, language?, skills?, presenter?, createJob?, adapterId?, projectId?} → {deck, plan, warning?}；`createJob=true` 时再返回 `job`。MD → 一屏一观点幻灯片分镜 + 每页口播稿；`presenter`（`{position: "left-top"|"right-top"|"left-bottom"|"right-bottom", faceImage?, label?}`）在每页角落渲染数字人小窗 |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
 | GET | /api/videogen/jobs/:id | Job detail |
@@ -96,9 +120,9 @@ image/video/BGM/TTS path.
 |---|---|---|
 | GET | /api/reference/analyses?q= | 检索爆款复刻库（标题/摘要/标签 LIKE） |
 | GET | /api/reference/analyses/:id | 单条爆款复刻拆解详情 |
-| POST | /api/reference/analyses | {title?, text?, videoPath?, tags?} → 拆解钩子/结构/节奏/运镜/声音/留存/CTA/复刻公式并强制入库 |
+| POST | /api/reference/analyses | {title?, text?, videoPath?, tags?, skills?} → 拆解钩子/结构/节奏/运镜/声音/留存/CTA/复刻公式并强制入库；自动加载 `remix` 路由技能 |
 | DELETE | /api/reference/analyses/:id | 删除爆款复刻拆解 |
-| POST | /api/reference/remix/plan | {analysisId, topic, title?, sceneCount?, aspectRatio?} → 复刻出的 VideogenPlan |
+| POST | /api/reference/remix/plan | {analysisId, topic, title?, sceneCount?, aspectRatio?, skills?} → 复刻出的 VideogenPlan；自动加载 `remix` 路由技能 |
 | POST | /api/reference/remix/jobs | 同上，直接创建并排队 videogen 任务 → {plan, job} |
 
 `POST /analyses` 有视频路径时先用 ffprobe 取时长、ffmpeg 场景检测取切点，再由 LLM 产出
@@ -114,7 +138,7 @@ LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经
 | GET | /api/tts/adapters | Registered adapters `[{id,label}]` |
 | GET | /api/tts/voices | Voices grouped by adapter |
 | POST | /api/tts/synthesize | {text or markdown, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?, emotionPromptWav?, bgmMood?, bgmVolume?, format?, projectId?} → {audioPath, url, durationSec, voiceId, text, chars, uploadId} |
-| POST | /api/tts/script | {markdown, minChars?, style?, concurrency?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?} |
+| POST | /api/tts/script | {markdown, minChars?, style?, concurrency?, skills?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?}；自动加载 `tts` 路由技能 |
 | GET | /api/tts/script/draft?projectId= | saved 口播稿 draft {script, docName, docSource, updatedAt} or null |
 | PUT | /api/tts/script/draft | {projectId, script, docName?, docSource?} → upsert the draft in PostgreSQL so a refresh restores it |
 | POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?} → {id, chars}; long synthesis runs in the background |

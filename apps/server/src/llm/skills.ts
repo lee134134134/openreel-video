@@ -8,9 +8,16 @@ import { DEFAULT_SKILL_IDS_BY_CATEGORY } from "@openreel/plugin-sdk";
 export {
   BUILTIN_SKILLS,
   DEFAULT_SKILL_IDS_BY_CATEGORY,
+  PROJECT_SKILLS,
+  PROJECT_SKILL_IDS,
   SKILL_CATEGORIES,
+  SKILL_ROUTING_RULES,
+  SKILL_WORKFLOWS,
+  detectWorkflowId,
+  getSkillWorkflow,
   normalizeSkillRefs,
   resolveSkillPrompt,
+  resolveWorkflowSkillRefs,
   skillsForCategory,
 } from "@openreel/plugin-sdk";
 export type {
@@ -19,8 +26,10 @@ export type {
   SkillDefinition,
   SkillInput,
   SkillRef,
+  SkillWorkflowDefinition,
+  SkillWorkflowId,
 } from "@openreel/plugin-sdk";
 
-/** Skills loaded when a video-creation call supplies none. */
+/** Skills loaded when a video-creation call supplies none (legacy fallback). */
 export const DEFAULT_SKILL_IDS: readonly string[] =
   DEFAULT_SKILL_IDS_BY_CATEGORY.video;

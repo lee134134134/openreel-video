@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { SkillInput, VideogenPlan } from "@openreel/plugin-sdk";
+import { resolveWorkflowSkills } from "../llm/workflow-skills";
 import { ScriptService } from "./script.service";
 
 export interface LivePlanInput {
@@ -74,13 +75,18 @@ export class LiveService {
     const persona = PERSONAS[input.person ?? ""] ?? PERSONAS["pro-host-f"];
     const outfit = this.outfitPrompt(input.outfit);
     const scene = (input.scene ?? persona.scene ?? "clean studio background, soft cinematic lighting").trim();
+    const skills = resolveWorkflowSkills({
+      workflow: "oral-presenter",
+      skills: input.skills,
+      text: input.text,
+    }).skills;
     const base = await this.scripts.adaptArticle({
       article: input.text,
       title: "数字人口播",
       targetDurationSec: input.targetDurationSec ?? 30,
       aspectRatio: (input.aspectRatio ?? "9:16") as any,
       styleHint: `photoreal digital presenter, talking head, ${persona.appearance}, ${outfit}, ${scene}`,
-      skills: input.skills,
+      skills,
     });
     const plan = base.plan;
     // Inject the face reference and outfit into characters/scenes so cinematic adapter

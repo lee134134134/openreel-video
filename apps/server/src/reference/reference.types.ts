@@ -4,7 +4,7 @@
  * LLM 输出不可信：所有 JSON 先经过这里的归一化与边界约束，非法时抛错由
  * 调用方降级到确定性模板，避免脏数据进入 SQLite 或下游分镜流水线。
  */
-import type { VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
+import type { SkillInput, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
 
 export type ReferencePacing = "fast" | "medium" | "slow";
 
@@ -57,6 +57,8 @@ export interface AnalyzeReferenceInput {
   /** 本地参考视频路径（绝对路径或 /api/files/...）。 */
   videoPath?: string;
   tags?: string[];
+  /** Active creative skills (auto-filled from the remix workflow when omitted). */
+  skills?: SkillInput[];
 }
 
 export interface RemixInput {
@@ -65,6 +67,8 @@ export interface RemixInput {
   title?: string;
   sceneCount?: number;
   aspectRatio?: "16:9" | "9:16" | "1:1" | "4:5";
+  /** Active creative skills (auto-filled from the remix workflow when omitted). */
+  skills?: SkillInput[];
 }
 
 const PACING = new Set<ReferencePacing>(["fast", "medium", "slow"]);

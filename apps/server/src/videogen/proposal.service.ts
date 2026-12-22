@@ -2,7 +2,7 @@ import { Injectable, Logger } from "@nestjs/common";
 import type { GenerateVideogenPlanArgs, SkillInput, VideogenAspectRatio, VideogenCharacter, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
 const ALLOWED_EMOTIONS = ["neutral", "calm", "gentle", "serious", "friendly"] as const;
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
-import { DEFAULT_SKILL_IDS, resolveSkillPrompt } from "../llm/skills";
+import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { PromptDirectorService } from "./prompt-director.service";
 import { applyKeyImages, type KeyImageMode } from "./key-images";
 
@@ -377,7 +377,7 @@ export class ProposalService {
     if (!request.brief) throw new Error("brief 不能为空");
     const withKeyImages = (plan: VideogenPlan): VideogenPlan =>
       applyKeyImages(plan, request.keyImages, request.keyImageMode);
-    if (!hasOpencodeCredentials(this.client)) return withKeyImages(await this.direct(fallbackPlan(request)));
+    if (!hasOpencodeCredentials(this.client)) return withKeyImages(await this.direct(fallbackPlan(request), request.skills));
     try {
       const structured = await completeStructuredJson(this.client, {
         // Empty model lets the client use the auto-discovered free model of
@@ -390,7 +390,11 @@ export class ProposalService {
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(request.skills?.length ? request.skills : DEFAULT_SKILL_IDS) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的主体（人物/动物/物体），为每个主体写固定外观描述，后续镜头必须逐字复用；没有明确主体时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、主体、外观、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。镜头数量由台词和关键分镜的需要决定，若请求里给了 sceneCount 仅作参考目标，不是上限；场景时长按台词长度与动作需要决定（至少 2 秒），不设固定上限。如果用户只给一句简短画面描述（不是文章），就按该描述直接拍 1-3 个镜头，不要擅自扩写成长故事；narration 写一句自然可读的短旁白（不要复述“生成一个视频/做一个视频”这类指令），如果画面本身已足够表达也可以用极短的氛围旁白；visualPrompt 要把主体、动作、情绪、环境写具体，让图像模型能直接画出画面。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveWorkflowSkillPrompt({
+              workflow: "video-script",
+              skills: request.skills,
+              text: `${request.brief}\n${request.styleHint ?? ""}`,
+            }) + "\n\n你是电影导演兼摄影指导。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。先识别全片反复出现的主体（人物/动物/物体），为每个主体写固定外观描述，后续镜头必须逐字复用；没有明确主体时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；motionDescription 写一句具体运镜。beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述（地点、主体、外观、动作、光线、景别、焦段），禁止任何文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5，默认 16:9。镜头数量由台词和关键分镜的需要决定，若请求里给了 sceneCount 仅作参考目标，不是上限；场景时长按台词长度与动作需要决定（至少 2 秒），不设固定上限。如果用户只给一句简短画面描述（不是文章），就按该描述直接拍 1-3 个镜头，不要擅自扩写成长故事；narration 写一句自然可读的短旁白（不要复述“生成一个视频/做一个视频”这类指令），如果画面本身已足够表达也可以用极短的氛围旁白；visualPrompt 要把主体、动作、情绪、环境写具体，让图像模型能直接画出画面。",
           },
           {
             role: "user",
@@ -411,18 +415,18 @@ export class ProposalService {
         onRepair: (error, attempt) =>
           this.logger.warn(`视频计划 JSON 不合法（第 ${attempt} 次修复）: ${error.slice(0, 200)}`),
       });
-      return withKeyImages(await this.direct(structured.value));
+      return withKeyImages(await this.direct(structured.value, request.skills));
     } catch (err) {
       this.logger.warn(`LLM plan failed, using deterministic fallback: ${String((err as Error)?.message ?? err)}`);
-      return withKeyImages(await this.direct(fallbackPlan(request)));
+      return withKeyImages(await this.direct(fallbackPlan(request), request.skills));
     }
   }
 
   /** Run the second prompt-engineering pass when wired in production. */
-  private async direct(plan: VideogenPlan): Promise<VideogenPlan> {
+  private async direct(plan: VideogenPlan, skills?: SkillInput[]): Promise<VideogenPlan> {
     if (!this.director) return plan;
     try {
-      return await this.director.direct(plan);
+      return await this.director.direct(plan, { skills });
     } catch (err) {
       this.logger.warn(`提示词导演失败，保留原计划: ${String((err as Error)?.message ?? err)}`);
       return plan;
@@ -450,15 +454,19 @@ export class ProposalService {
         messages: [
           {
             role: "system",
-            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveSkillPrompt(skills?.length ? skills : DEFAULT_SKILL_IDS) + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。保留原有人物的固定外观，新增人物必须补全外观；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
+            content: NARRATION_STYLE_GUIDE + "\n\n" + CINEMATIC_VISUAL_REQUIREMENTS + "\n\n" + CINEMATIC_SYSTEM_REQUIREMENTS + "\n\n" + resolveWorkflowSkillPrompt({
+              workflow: "video-script",
+              skills,
+              text: `${feedback}\n${base.options?.title ?? ""}`,
+            }) + "\n\n你是电影导演兼摄影指导。用户会给一个现有分镜计划和修改要求，输出修订后的完整计划，保持同一部片子的连续性。只输出严格 JSON，不要 Markdown。结构为 {options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible:「影片摄影圣经」,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats:[「镜头内画面动作1」,「镜头内画面动作2」],requiresVideo,emotion,characters:[角色id]}],estimatedDurationSec}。保留原有人物的固定外观，新增人物必须补全外观；没有人物时 characters 输出空数组。motion 必须是 zoom-in / zoom-out / pan-left / pan-right / pan-up / pan-down / dynamic 之一，禁止 static；beats 写镜头内按时间发生的画面动作，2 到 4 条。visualPrompt 必须是可实拍的真实场景描述，禁止文字、图示、幻灯片与卡通元素。fps 默认 24，只能是24/30/60；resolution只能720/1080/2160；aspectRatio只能16:9/9:16/1:1/4:5；未涉及修改的部分保持原样。",
           },
           { role: "user", content: JSON.stringify({ originalPlan: base, feedback: request.brief }) },
         ],
       });
-      return this.direct(validatePlan(parsePlanResponse(result.content, request), request));
+      return this.direct(validatePlan(parsePlanResponse(result.content, request), request), skills);
     } catch (err) {
       this.logger.warn(`LLM plan revision failed, keeping base plan: ${String((err as Error)?.message ?? err)}`);
-      return this.direct(base);
+      return this.direct(base, skills);
     }
   }
 }

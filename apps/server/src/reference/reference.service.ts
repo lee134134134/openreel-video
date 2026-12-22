@@ -5,6 +5,7 @@ import type { VideogenPlan } from "@openreel/plugin-sdk";
 import { DatabaseService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
+import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { VideogenService } from "../videogen/videogen.service";
 import { probeVideoDurationUse, run } from "../render/ffmpeg.utils";
 import {
@@ -97,6 +98,11 @@ export class ReferenceService {
       payload = fallback();
     } else {
       try {
+        const skillPrompt = resolveWorkflowSkillPrompt({
+          workflow: "remix",
+          skills: input.skills,
+          text: `${title}\n${text}`,
+        });
         const result = await this.client.complete({
           model: "",
           maxTokens: 4000,
@@ -108,7 +114,8 @@ export class ReferenceService {
                 "你是资深爆款短视频拆解与复刻分析师（参考 GitHub 热门开源爆款拆解项目的拆解维度），擅长拆解爆款短片的分镜节奏、运镜、声音与留存设计。只输出严格 JSON，不要 Markdown。" +
                 "结构为 {title,summary,hook,pacing:'fast'|'medium'|'slow',rhythm:[{startSec,durationSec,role:'hook'|'setup'|'build'|'turn'|'payoff'|'cta',beat,camera,tension:0..1}],cameraMoves:[{atSec,move,purpose}],retentionTricks:[string],replicationFormula:string,tags:[string]}。" +
                 "拆解维度：开头 3 秒钩子类型（问题/冲突/结果/反常识）、叙事结构、镜头时长与切点节奏、画面主体与运镜、字幕/配音/音效与音乐情绪、留存设计（悬念/反转/信息密度/互动引导）、结尾 CTA、可复刻公式所需素材。" +
-                "要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化、运镜与声音提示，tension 随节奏递进，replicationFormula 用一句话写出可复刻模板，全部用中文。",
+                "要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化、运镜与声音提示，tension 随节奏递进，replicationFormula 用一句话写出可复刻模板，全部用中文。" +
+                (skillPrompt ? `\n\n已加载 AI FDE Hub 技能（必须遵守）：\n${skillPrompt}` : ""),
             },
             { role: "user", content: JSON.stringify({ title, text: text || undefined, durationSec, cuts }) },
           ],
@@ -153,6 +160,11 @@ export class ReferenceService {
 
     if (!hasOpencodeCredentials(this.client)) return buildDeterministicRemixPlan(analysis, remix);
     try {
+      const skillPrompt = resolveWorkflowSkillPrompt({
+        workflow: "remix",
+        skills: input.skills,
+        text: topic,
+      });
       const result = await this.client.complete({
         model: "",
         maxTokens: 5000,
@@ -161,7 +173,8 @@ export class ReferenceService {
           {
             role: "system",
             content:
-              "你是短片导演。基于参考片的节奏骨架复刻一支新主题短片，只输出严格 JSON 的 VideogenPlan：{options:{title,aspectRatio,fps,resolution,language},scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo:true}],continuityBible,estimatedDurationSec}。保留参考节奏的拍数与相对时长、情绪递进与运镜意图；台词和画面全部换成新主题；visualPrompt 必须是可实拍的写实场景（地点、主体、光线、景别），motion 只能是 zoom-in/zoom-out/pan-left/pan-right/pan-up/pan-down/dynamic；每个场景 1-60 秒。",
+              "你是短片导演。基于参考片的节奏骨架复刻一支新主题短片，只输出严格 JSON 的 VideogenPlan：{options:{title,aspectRatio,fps,resolution,language},scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo:true}],continuityBible,estimatedDurationSec}。保留参考节奏的拍数与相对时长、情绪递进与运镜意图；台词和画面全部换成新主题；visualPrompt 必须是可实拍的写实场景（地点、主体、光线、景别），motion 只能是 zoom-in/zoom-out/pan-left/pan-right/pan-up/pan-down/dynamic；每个场景 1-60 秒。" +
+              (skillPrompt ? `\n\n已加载 AI FDE Hub 技能（必须遵守）：\n${skillPrompt}` : ""),
           },
           {
             role: "user",

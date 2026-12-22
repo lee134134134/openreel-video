@@ -6,7 +6,14 @@ import {
   ToolcraftPopover,
   ToolcraftSwitchControl,
 } from "@openreel/ui";
-import { SKILL_CATEGORIES, skillsForCategory, type SkillCategory } from "@openreel/plugin-sdk";
+import {
+  BUILTIN_SKILLS,
+  SKILL_CATEGORIES,
+  SKILL_WORKFLOWS,
+  skillsForCategory,
+  type SkillCategory,
+  type SkillDefinition,
+} from "@openreel/plugin-sdk";
 import { ChatModeSwitch } from "../chat/ChatModeSwitch";
 import { useProjectStore } from "../../../stores/project-store";
 import { useServerChatStore } from "../../../stores/server-chat-store";
@@ -30,6 +37,14 @@ const SKILL_CATEGORY_BY_TAB: Record<StudioTab, SkillCategory> = {
   article: "tts",
   presenter: "oral",
   remix: "general",
+};
+
+/** Server-side workflow each studio tab routes through (skills/skill-routing.json). */
+const WORKFLOW_BY_TAB: Record<StudioTab, string> = {
+  video: "video-script",
+  article: "tts",
+  presenter: "oral-presenter",
+  remix: "remix",
 };
 
 const STUDIO_TABS: ReadonlyArray<{ id: StudioTab; label: string; icon: JSX.Element }> = [
@@ -93,9 +108,19 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
 
   const skillCategory = SKILL_CATEGORY_BY_TAB[tab];
   const categoryInfo = SKILL_CATEGORIES.find((entry) => entry.id === skillCategory);
+  const routeSkillIds = SKILL_WORKFLOWS.find((workflow) => workflow.id === WORKFLOW_BY_TAB[tab])?.skills ?? [];
+  const autoSkillIds = new Set(routeSkillIds);
   const availableSkills = [
     ...skillsForCategory(skillCategory, customSkills),
     ...(skillCategory === "general" ? [] : skillsForCategory("general", customSkills)),
+  ];
+  const routedSkills = routeSkillIds
+    .map((id) => BUILTIN_SKILLS.find((skill) => skill.id === id))
+    .filter((skill): skill is SkillDefinition => Boolean(skill));
+  const listedIds = new Set(routedSkills.map((skill) => skill.id));
+  const displaySkills = [
+    ...routedSkills,
+    ...availableSkills.filter((skill) => !listedIds.has(skill.id)),
   ];
   const anySkillEnabled = enabled[skillCategory].length > 0 || enabled.general.length > 0;
 
@@ -116,19 +141,23 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
                   创作技能 · {categoryInfo?.label ?? "通用"}
                 </div>
                 <p className="mb-2 text-[11px] leading-relaxed text-fg-muted">
-                  {categoryInfo?.description} 技能会在请求时自动注入，约束大模型的输出。
+                  {categoryInfo?.description} AI FDE Hub 项目技能由服务端按工作流强制加载（总控 → 领域技能 → 门禁），开关只控制额外追加的自定义提示词。
                 </p>
                 <div className="space-y-2">
-                  {availableSkills.map((skill) => (
-                    <ToolcraftSwitchControl
-                      key={skill.id}
-                      label={`${skill.name}${skill.category === "general" && skillCategory !== "general" ? "（通用）" : ""}`}
-                      description={skill.description}
-                      checked={enabled[skill.category].includes(skill.id)}
-                      onCheckedChange={() => toggleSkill(skill.category, skill.id)}
-                    />
-                  ))}
-                  {availableSkills.length === 0 && (
+                  {displaySkills.map((skill) => {
+                    const autoLoaded = skill.origin === "project" && autoSkillIds.has(skill.id);
+                    return (
+                      <ToolcraftSwitchControl
+                        key={skill.id}
+                        label={`${skill.name}${autoLoaded ? " · 自动加载" : skill.category === "general" && skillCategory !== "general" ? "（通用）" : ""}`}
+                        description={skill.description}
+                        checked={autoLoaded || enabled[skill.category].includes(skill.id)}
+                        disabled={autoLoaded}
+                        onCheckedChange={() => toggleSkill(skill.category, skill.id)}
+                      />
+                    );
+                  })}
+                  {displaySkills.length === 0 && (
                     <p className="text-[11px] text-fg-muted">该分类还没有技能。</p>
                   )}
                 </div>

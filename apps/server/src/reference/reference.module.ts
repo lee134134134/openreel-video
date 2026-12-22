@@ -1,4 +1,5 @@
 import { Module, type OnModuleInit } from "@nestjs/common";
+import type { SkillInput } from "@openreel/plugin-sdk";
 import { LlmModule } from "../llm/llm.module";
 import { ToolRegistry } from "../llm/tool-registry.service";
 import { VideogenModule } from "../videogen/videogen.module";
@@ -48,6 +49,7 @@ export class ReferenceModule implements OnModuleInit {
         text: args.text ? String(args.text) : undefined,
         videoPath: args.videoPath ? String(args.videoPath) : undefined,
         tags: Array.isArray(args.tags) ? args.tags.map(String) : undefined,
+        skills: Array.isArray(args.skills) ? (args.skills as SkillInput[]) : undefined,
       }),
     });
     this.tools.register({
@@ -72,6 +74,7 @@ export class ReferenceModule implements OnModuleInit {
         aspectRatio: ["16:9", "9:16", "1:1", "4:5"].includes(String(args.aspectRatio))
           ? (String(args.aspectRatio) as "16:9" | "9:16" | "1:1" | "4:5")
           : undefined,
+        skills: Array.isArray(args.skills) ? (args.skills as SkillInput[]) : undefined,
       }),
     });
   }

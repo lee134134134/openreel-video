@@ -1,11 +1,13 @@
 import { Injectable, Logger } from "@nestjs/common";
 import type {
+  SkillInput,
   VideogenCharacter,
   VideogenPlan,
   VideogenPromptPack,
   VideogenScenePlan,
 } from "@openreel/plugin-sdk";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
+import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import {
   CINEMATIC_LAW,
   CHARACTER_LOCK_NEGATIVE,
@@ -133,9 +135,17 @@ export class PromptDirectorService {
 
   constructor(private readonly client: OpencodeClient) {}
 
-  async direct(plan: VideogenPlan): Promise<VideogenPlan> {
+  async direct(
+    plan: VideogenPlan,
+    options: { skills?: SkillInput[]; text?: string } = {},
+  ): Promise<VideogenPlan> {
     const base = this.withDeterministicPacks(plan);
     if (!hasOpencodeCredentials(this.client)) return base;
+    const skillPrompt = resolveWorkflowSkillPrompt({
+      workflow: "video-script",
+      skills: options.skills,
+      text: options.text ?? `${plan.options?.title ?? ""}\n${plan.continuityBible ?? ""}`,
+    });
     let characters = base.characters ?? [];
     const directedByIndex = new Map<number, DirectedScene>();
     // Batch size is an LLM output-budget concern, not a shot-count cap. The
@@ -152,6 +162,7 @@ export class PromptDirectorService {
           batch,
           start,
           base.scenes.length,
+          skillPrompt,
         );
         characters = mergeCharacters(characters, parseCharacters(payload.characters));
         const directedScenes = Array.isArray(payload.scenes)
@@ -227,6 +238,7 @@ export class PromptDirectorService {
     scenes: VideogenScenePlan[],
     start: number,
     total: number,
+    skillPrompt: string,
   ): Promise<DirectedPayload> {
     const structured = await completeStructuredJson(this.client, {
       maxTokens: DIRECTOR_MAX_TOKENS,
@@ -242,9 +254,10 @@ export class PromptDirectorService {
             "语言要求：imagePrompt、videoPrompt、negativePrompt、appearance、anchorPrompt 一律用英文（图像/视频模型的 CLIP 只理解英文）；narration 等用户可见文本保持原语言。",
             "一致性要求：相邻镜头保持场景/服装/光线/色调连续；动作要符合物理常识（重力、接触、惯性），避免瞬移与肢体扭曲；运镜与动作节奏匹配 narration 时长。",
             "只输出严格 JSON：{characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,characters:[角色id],imagePrompt,videoPrompt,negativePrompt,seed}]}。",
+            skillPrompt,
             CINEMATIC_LAW,
             `身份漂移负向词参考：${CHARACTER_LOCK_NEGATIVE}`,
-          ].join("\n"),
+          ].filter(Boolean).join("\n"),
         },
         {
           role: "user",

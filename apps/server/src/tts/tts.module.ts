@@ -11,6 +11,7 @@ import { DatabaseService } from "../database/database.module";
 import { GenerationJobsService } from "../jobs/generation-jobs.service";
 import { LlmModule } from "../llm/llm.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
+import { resolveWorkflowContractText, resolveWorkflowSkills } from "../llm/workflow-skills";
 import { mapPool } from "../common/async-pool";
 import { MockTtsAdapter } from "./mock-tts.adapter";
 import { IndexTts2Adapter, TtsAbortedError } from "./indextts2.adapter";
@@ -477,6 +478,12 @@ export class TtsController implements OnModuleInit {
     const minChars = normalizeMinChars(body.minChars);
     const sections = splitMarkdownSections(markdown);
     if (!sections.length) throw new BadRequestException("文档没有可朗读的内容");
+    const workflowSkills = resolveWorkflowSkills({
+      workflow: "tts",
+      skills: body.skills,
+      text: markdown,
+    }).skills;
+    const workflowContract = resolveWorkflowContractText("tts");
     const targets = sectionTargets(sections.map((section) => section.length), minChars);
     const concurrency = Math.max(1, Math.min(6, Math.round(Number(body.concurrency) || 3)));
 
@@ -496,7 +503,8 @@ export class TtsController implements OnModuleInit {
             // passes below take care of the remaining length.
             targetChars: Math.min(targets[index], 3_500),
             style: body.style,
-            skills: body.skills,
+            skills: workflowSkills,
+            contract: workflowContract,
           }),
         });
         const content = String(result.content ?? "").trim();
@@ -536,7 +544,7 @@ export class TtsController implements OnModuleInit {
             maxTokens: 4_096,
             reasoningEffort: "low",
             timeoutMs: SCRIPT_TIMEOUT_MS,
-            messages: buildExpandMessages({ script: slice, targetChars: target, style: body.style, skills: body.skills }),
+            messages: buildExpandMessages({ script: slice, targetChars: target, style: body.style, skills: workflowSkills, contract: workflowContract }),
           });
           // Never let an expansion pass shrink the script.
           const content = String(result.content ?? "").trim();

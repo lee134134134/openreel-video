@@ -12,7 +12,7 @@ import { extractPlanJson } from "./plan-json";
 import { completeStructuredJson } from "../llm/structured-output";
 import { PromptDirectorService } from "./prompt-director.service";
 import { CINEMATIC_LAW } from "./prompting";
-import { resolveSkillPrompt } from "../llm/skills";
+import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { applyKeyImages } from "./key-images";
 import {
   DEFAULT_SCRIPT_SECTION_CHARS,
@@ -262,7 +262,7 @@ export class ScriptService {
       const plan = state.plan;
       if (!plan) throw new Error("剧本计划为空");
       if (!state.directed) {
-        state.directed = await this.director.direct(plan);
+        state.directed = await this.director.direct(plan, { skills: input.skills, text: input.title ?? input.article.slice(0, 200) });
         await this.jobs.update(jobId, { stage: "镜头提示词已锁定", progress: 0.7, state });
       }
       const withImages = applyKeyImages(state.directed, input.keyImages, input.keyImageMode);
@@ -496,7 +496,11 @@ export class ScriptService {
         : "",
       keyImageDirective(keyImageMode),
       CINEMATIC_LAW,
-      resolveSkillPrompt(skills),
+      resolveWorkflowSkillPrompt({
+        workflow: "video-script",
+        skills,
+        text: section.text,
+      }),
       format,
     ].filter(Boolean).join("\n");
   }

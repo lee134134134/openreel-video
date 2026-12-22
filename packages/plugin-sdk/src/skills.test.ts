@@ -2,8 +2,15 @@ import { describe, expect, it } from "vitest";
 import {
   BUILTIN_SKILLS,
   DEFAULT_SKILL_IDS_BY_CATEGORY,
+  PROJECT_SKILL_IDS,
+  PROJECT_SKILLS,
+  SKILL_ROUTING_RULES,
+  SKILL_WORKFLOWS,
+  detectWorkflowId,
+  getSkillWorkflow,
   normalizeSkillRefs,
   resolveSkillPrompt,
+  resolveWorkflowSkillRefs,
   skillsForCategory,
 } from "./skills";
 
@@ -55,5 +62,72 @@ describe("skillsForCategory", () => {
     expect(resolveSkillPrompt(["fde-video-script"])).toContain("AI FDE Hub");
     expect(resolveSkillPrompt(["fde-oral-script"])).toContain("口播");
     expect(resolveSkillPrompt(["fde-quality-gate"])).toContain("PASS");
+  });
+});
+
+describe("AI FDE Hub project skill pack", () => {
+  it("registers the seven project skills as built-ins with origin metadata", () => {
+    const ids = ["ai-fde-hub-master", "article-research-writer", "article-to-spoken-script", "article-to-video-script", "content-repurposing", "technical-validation", "quality-gate"];
+    expect([...PROJECT_SKILL_IDS].sort()).toEqual([...ids].sort());
+    for (const id of ids) {
+      const skill = BUILTIN_SKILLS.find((entry) => entry.id === id);
+      expect(skill?.builtin).toBe(true);
+      expect(skill?.origin).toBe("project");
+      expect(skill?.prompt.length).toBeGreaterThan(200);
+      expect(resolveSkillPrompt([id])).toBe(skill?.prompt);
+    }
+    expect(PROJECT_SKILLS.every((skill) => skill.source?.endsWith("/SKILL.md"))).toBe(true);
+  });
+
+  it("exposes all nine routed workflows with master first and a release gate", () => {
+    expect(SKILL_ROUTING_RULES.alwaysLoadFirst).toBe("ai-fde-hub-master");
+    expect(SKILL_WORKFLOWS.length).toBeGreaterThanOrEqual(9);
+    for (const workflow of SKILL_WORKFLOWS) {
+      expect(workflow.skills[0]).toBe("ai-fde-hub-master");
+      if (workflow.id === "comfy-ops") {
+        expect(workflow.skills).toContain("technical-validation");
+      } else {
+        expect(workflow.skills).toContain("quality-gate");
+      }
+      expect(workflow.inputContract.length).toBeGreaterThan(0);
+      expect(workflow.outputContract.length).toBeGreaterThan(0);
+      expect(getSkillWorkflow(workflow.id)?.skills).toEqual(workflow.skills);
+    }
+    expect(getSkillWorkflow("comfy-ops")?.skills).toEqual(["ai-fde-hub-master", "technical-validation"]);
+  });
+});
+
+describe("resolveWorkflowSkillRefs", () => {
+  it("loads master first, then workflow skills, deduping user skills", () => {
+    const refs = resolveWorkflowSkillRefs("video-script", {
+      skills: [{ id: "quality-gate" }, { id: "custom-1", prompt: "自定义" }, { id: "ai-fde-hub-master" }],
+    });
+    expect(refs.map((ref) => ref.id)).toEqual([
+      "ai-fde-hub-master",
+      "article-to-video-script",
+      "quality-gate",
+      "custom-1",
+    ]);
+  });
+
+  it("appends optional technical validation only when requested", () => {
+    expect(resolveWorkflowSkillRefs("oral-presenter").map((ref) => ref.id)).not.toContain("technical-validation");
+    expect(
+      resolveWorkflowSkillRefs("oral-presenter", { includeOptional: true }).map((ref) => ref.id),
+    ).toContain("technical-validation");
+  });
+
+  it("still loads the master skill for an unknown workflow id", () => {
+    expect(resolveWorkflowSkillRefs("unknown-workflow", { skills: [{ id: "custom-1", prompt: "x" }] }).map((ref) => ref.id))
+      .toEqual([SKILL_ROUTING_RULES.alwaysLoadFirst, "custom-1"]);
+  });
+});
+
+describe("detectWorkflowId", () => {
+  it("routes requests to the matching workflow and keeps a fallback", () => {
+    expect(detectWorkflowId("帮我做一支爆款复刻短片")).toBe("remix");
+    expect(detectWorkflowId("把 PPT 数字人做成成片")).toBe("oral-presenter");
+    expect(detectWorkflowId("请检查 ComfyUI 运维 安装依赖 报错")).toBe("comfy-ops");
+    expect(detectWorkflowId("完全无关的闲聊", "video-script")).toBe("video-script");
   });
 });

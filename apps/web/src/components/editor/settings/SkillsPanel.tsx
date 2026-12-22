@@ -114,7 +114,7 @@ export const SkillsPanel: React.FC = () => {
                     </Text>
                     {skill.builtin && (
                       <span className="shrink-0 rounded border border-border px-1 py-0.5 text-[9px] text-fg-3">
-                        内置
+                        {skill.origin === "project" ? "AI FDE Hub" : "内置"}
                       </span>
                     )}
                   </div>
@@ -198,8 +198,9 @@ export const SkillsPanel: React.FC = () => {
       <div className="flex items-start gap-2 rounded-lg border border-border/70 bg-bg-2/40 p-3">
         <Sparkles size={13} className="mt-0.5 shrink-0 text-primary" aria-hidden />
         <Text type="supporting" color="secondary" className="text-[11px] leading-relaxed">
-          提示：自定义技能只保存在本浏览器。启用后会在对应功能的下一次请求中自动注入；
-          关闭则立即失效。
+          提示：自定义技能只保存在本浏览器，启用后会在对应功能的下一次请求中注入。
+          AI FDE Hub 项目技能来自 .opencode/skills，由服务端按工作流强制加载
+          （总控 → 领域技能 → quality-gate），这里的开关只控制是否额外追加该技能。
         </Text>
       </div>
     </div>

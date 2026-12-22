@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "description": "工作流 → OpenCode Skill 路由与输入/输出控制配置；AI 在执行前必须用 skill 工具按顺序加载对应技能。",
+  "skillSource": {
+    "openCodeDir": ".opencode/skills",
+    "canonicalDir": "skills/ai-fde-hub",
+    "externalPack": "/Users/lee/Desktop/AI_FDE_Hub_Skills",
+    "syncCommand": "node scripts/sync-agent-skills.mjs"
+  },
+  "rules": {
+    "alwaysLoadFirst": "ai-fde-hub-master",
+    "loadBeforeWork": true,
+    "loadViaTool": "skill",
+    "recordLoadedSkillsIn": [
+      "任务契约",
+      "交付证据"
+    ],
+    "releaseGate": "quality-gate",
+    "technicalGate": "technical-validation",
+    "onLoadFailure": "报告缺失技能，不得假装已加载或跳过输入/输出约束"
+  },
+  "workflows": {
+    "article": {
+      "label": "文章 / 内容母本",
+      "intents": [
+        "写文章",
+        "研究",
+        "内容母本",
+        "选题"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-research-writer",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "选题、目标受众、目标平台与目标长度",
+        "来源清单；区分事实/推断/观点/预测"
+      ],
+      "outputContract": [
+        "可复用文章母本（标题、结构、证据标注）",
+        "事实分级与风险标注",
+        "quality-gate 结论"
+      ]
+    },
+    "spoken-script": {
+      "label": "文章 → 口播稿",
+      "intents": [
+        "口播稿",
+        "文章转语音",
+        "文字转语音文案",
+        "文章改口播"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-spoken-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "已审核文章或内容母本",
+        "目标时长/语速/平台与语气"
+      ],
+      "outputContract": [
+        "可直接朗读的口语稿（短句、自然过渡、保留事实）",
+        "时长估算与不得编造说明",
+        "quality-gate 结论"
+      ]
+    },
+    "video-script": {
+      "label": "文章 / 母本 → 视频剧本与分镜",
+      "intents": [
+        "视频生成",
+        "视频创作",
+        "剧本",
+        "分镜",
+        "storyboard"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-video-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "文章母本或一句话主题",
+        "目标时长/画幅/分辨率/平台",
+        "关键图片与用途（keyImageMode）"
+      ],
+      "outputContract": [
+        "可执行的剧本/分镜表：景别、画面、旁白、字幕、运镜、时长",
+        "角色与场景连续性锚点",
+        "visualPrompt 禁止画面内文字/水印",
+        "quality-gate 结论"
+      ]
+    },
+    "tts": {
+      "label": "文字转语音（indexTTS2）",
+      "intents": [
+        "文字转语音",
+        "配音",
+        "TTS",
+        "语音合成"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-spoken-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "待朗读文本或文章母本",
+        "音色/情感/语速；默认 indexTTS2 speed 0.86 / warm"
+      ],
+      "outputContract": [
+        "口播化且可直接合成的文本",
+        "服务端 API skills 传入内置 fde-oral-script 默认项",
+        "音频时长/健康检查/quality-gate 证据"
+      ]
+    },
+    "oral-presenter": {
+      "label": "口播 / 数字人视频 / PPT 数字人 / 真人出镜",
+      "intents": [
+        "口播",
+        "数字人",
+        "PPT 数字人",
+        "真人出镜",
+        "数字人成片"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-spoken-script",
+        "article-to-video-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "文案或 Markdown/文章",
+        "人脸参考图、服装、音色、角落位置（如适用）",
+        "画幅/时长/平台"
+      ],
+      "outputContract": [
+        "一屏一观点或逐镜口播结构",
+        "每段旁白与画面/幻灯片对应",
+        "数字人小窗不遮挡标题要点",
+        "quality-gate 结论"
+      ]
+    },
+    "remix": {
+      "label": "爆款复刻（参考拆解 / 复盘）",
+      "intents": [
+        "爆款复刻",
+        "参考拆解",
+        "复盘",
+        "拆解对标视频"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-video-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "参考视频/分析记录",
+        "复刻目标时长与平台"
+      ],
+      "outputContract": [
+        "节奏、角色、镜头、张力覆盖全片且时间连续",
+        "复刻公式与保留的拍数/情绪递进",
+        "quality-gate 结论"
+      ]
+    },
+    "subtitle-image-video": {
+      "label": "字幕 / 文生图 / 文生视频 / 本地生成",
+      "intents": [
+        "字幕",
+        "文生图",
+        "文生视频",
+        "关键帧",
+        "ComfyUI"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-video-script",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "画面/字幕需求与素材路径",
+        "分辨率/帧率/时长/安全区约束"
+      ],
+      "outputContract": [
+        "提示词不含文字/水印，角色参考图正确传入",
+        "字幕在底部安全区、最多两行",
+        "输出路径/参数/ffprobe 证据",
+        "quality-gate 结论"
+      ]
+    },
+    "repurpose": {
+      "label": "多平台矩阵分发",
+      "intents": [
+        "多平台",
+        "切片",
+        "分发",
+        "矩阵",
+        "改标题"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "content-repurposing",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "已审核内容母本",
+        "目标平台、受众与语言"
+      ],
+      "outputContract": [
+        "按平台语境重组的版本（标题/摘要/短文/切片/分发计划）",
+        "不得复制粘贴同一文案",
+        "quality-gate 结论"
+      ]
+    },
+    "comfy-ops": {
+      "label": "ComfyUI 运维 / 环境自愈",
+      "intents": [
+        "ComfyUI 运维",
+        "安装依赖",
+        "工作流校验",
+        "模型缺失"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "technical-validation"
+      ],
+      "optionalSkills": [],
+      "inputContract": [
+        "目标模板或错误日志",
+        "本机档位/平台/显存约束"
+      ],
+      "outputContract": [
+        "comfy_validate_workflow / comfy_auto_install_deps 证据",
+        "不绕过 GPU 锁与白名单",
+        "环境证据"
+      ]
+    }
+  }
+}

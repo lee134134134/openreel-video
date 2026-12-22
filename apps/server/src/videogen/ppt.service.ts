@@ -8,7 +8,7 @@ import type {
   VideogenScenePlan,
 } from "@openreel/plugin-sdk";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
-import { resolveSkillPrompt } from "../llm/skills";
+import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 
 export type PptLayout =
   | "cover"
@@ -316,7 +316,11 @@ export class PptService {
     }
 
     try {
-      const skillPrompt = resolveSkillPrompt(input.skills) || PPT_SKILL_PROMPT;
+      const skillPrompt = resolveWorkflowSkillPrompt({
+        workflow: "oral-presenter",
+        skills: input.skills,
+        text: markdown,
+      }) || PPT_SKILL_PROMPT;
       const target = Math.max(2, Math.min(30, Number(input.slideCount) || 6));
       const result = await this.client.complete({
         model: "",
