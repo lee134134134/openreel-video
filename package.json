@@ -32,7 +32,9 @@
     "docker:up": "bash scripts/docker-up.sh",
     "docker:up:comfy": "bash scripts/docker-up.sh --comfy",
     "docker:down": "docker compose down",
-    "docker:logs": "docker compose logs -f --tail=100"
+    "docker:logs": "docker compose logs -f --tail=100",
+    "docker:rebuild": "docker compose build && docker compose up -d",
+    "dev:services": "docker compose up -d postgres indextts2 && docker compose stop web server"
   },
   "keywords": [
     "video-editor",
