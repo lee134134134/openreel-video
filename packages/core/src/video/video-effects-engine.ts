@@ -388,6 +388,8 @@ export class VideoEffectsEngine {
   private texCoordBuffer: WebGLBuffer | null = null;
   private framebuffers: WebGLFramebuffer[] = [];
   private renderTextures: WebGLTexture[] = [];
+  /** Reused source-upload texture (L2): avoids createTexture/deleteTexture per frame. */
+  private sourceTexture: WebGLTexture | null = null;
   private currentRenderTarget = 0;
   private width: number;
   private height: number;
@@ -503,6 +505,7 @@ export class VideoEffectsEngine {
     }
 
     this.gl = gl;
+    this.sourceTexture = null;
     this.quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
     gl.bufferData(
@@ -522,7 +525,17 @@ export class VideoEffectsEngine {
       const tex = this.createRenderTexture();
       this.framebuffers.push(fb);
       this.renderTextures.push(tex);
+      // Attach once (L2): steady-state frames only bind the existing FBO.
+      gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        tex,
+        0,
+      );
     }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
     // Compile all shaders
     this.compileShader("passthrough", VERTEX_SHADER, PASSTHROUGH_SHADER);
@@ -739,17 +752,10 @@ export class VideoEffectsEngine {
         }
       }
 
-      // Upload source image to texture
+      // Upload source image to texture (reused across frames)
       const sourceTexture = this.uploadTexture(image);
       for (let i = 0; i < 2; i++) {
         gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffers[i]);
-        gl.framebufferTexture2D(
-          gl.FRAMEBUFFER,
-          gl.COLOR_ATTACHMENT0,
-          gl.TEXTURE_2D,
-          this.renderTextures[i],
-          0,
-        );
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
       }
@@ -781,8 +787,7 @@ export class VideoEffectsEngine {
       gl.viewport(0, 0, this.width, this.height);
       this.renderPassthrough(currentTexture);
 
-      // Clean up source texture
-      gl.deleteTexture(sourceTexture);
+      // Source texture is kept for reuse; released in dispose()/resize().
       const error = gl.getError();
       if (error !== gl.NO_ERROR) {
         console.warn("[VideoEffectsEngine] WebGL error:", error);
@@ -799,16 +804,20 @@ export class VideoEffectsEngine {
 
   private uploadTexture(image: ImageBitmap): WebGLTexture {
     const gl = this.gl!;
-    const texture = gl.createTexture()!;
+    if (!this.sourceTexture) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.sourceTexture = texture;
+    }
 
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    return texture;
+    return this.sourceTexture;
   }
 
   private renderWithShader(
@@ -822,13 +831,6 @@ export class VideoEffectsEngine {
     gl.bindFramebuffer(
       gl.FRAMEBUFFER,
       this.framebuffers[this.currentRenderTarget],
-    );
-    gl.framebufferTexture2D(
-      gl.FRAMEBUFFER,
-      gl.COLOR_ATTACHMENT0,
-      gl.TEXTURE_2D,
-      this.renderTextures[this.currentRenderTarget],
-      0,
     );
     gl.viewport(0, 0, this.width, this.height);
 
@@ -1813,8 +1815,20 @@ export class VideoEffectsEngine {
       this.renderTextures = [];
 
       for (let i = 0; i < 2; i++) {
-        this.renderTextures.push(this.createRenderTexture());
+        const tex = this.createRenderTexture();
+        this.renderTextures.push(tex);
+        if (this.framebuffers[i]) {
+          this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, this.framebuffers[i]);
+          this.gl.framebufferTexture2D(
+            this.gl.FRAMEBUFFER,
+            this.gl.COLOR_ATTACHMENT0,
+            this.gl.TEXTURE_2D,
+            tex,
+            0,
+          );
+        }
       }
+      this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
     }
   }
 
@@ -1866,6 +1880,10 @@ export class VideoEffectsEngine {
       }
       for (const tex of this.renderTextures) {
         this.gl.deleteTexture(tex);
+      }
+      if (this.sourceTexture) {
+        this.gl.deleteTexture(this.sourceTexture);
+        this.sourceTexture = null;
       }
 
       this.framebuffers = [];

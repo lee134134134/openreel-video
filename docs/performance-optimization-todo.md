@@ -189,10 +189,12 @@
   - 方案：一个共享 GL2 上下文 + 纹理/FBO 池；按需切换 program。
   - 验收：GL 上下文数为 1；效果链无上下文重建。
 
-- [ ] **L2 纹理/FBO/Program 缓存**
+- [x] **L2 纹理/FBO/Program 缓存**
   - 现状：每帧 `createTexture`/`createFramebuffer`（如 `video-effects-engine.ts:521/548/802`）。
   - 方案：按尺寸与格式池化；尺寸变化才重建；program 按源码哈希缓存。
-  - 验收：稳态帧不再创建 GL 对象。
+  - 已落地：`VideoEffectsEngine` 复用单个 `sourceTexture`（`texImage2D` 覆盖上传，稳态不再每帧 `createTexture/deleteTexture`），初始化时把 ping-pong render texture 一次性 `framebufferTexture2D` 挂到对应 FBO，稳态帧只 `bindFramebuffer`；`resize()` 重建 render texture 时重新挂载，`dispose()` 统一删除 source/FBO/texture/program。`ColorGradingEngine` 同样复用 `sourceTexture`，`dispose()` 释放。
+  - 验证：`video-effects-engine.test.ts` / `color-grading-engine.test.ts` 新增资源复用测试（3 次上传仅 1 次 `createTexture`，dispose 仅 1 次 `deleteTexture`）；`pnpm -C packages/core exec vitest run src/video/video-effects-engine.test.ts src/video/color-grading-engine.test.ts src/video/video-effects-engine.shader.test.ts src/video/webgpu-renderer-lifecycle.test.ts` → 4 files / 37 passed / 5 skipped；`pnpm -C packages/core typecheck` exit 0。
+  - 验收：稳态帧不再创建 GL 对象（legacy WebGL2 效果/调色引擎路径）。
 
 - [ ] **L3 异步读回替代 2D 中转**
   - 现状：`willReadFrequently` 的 2D canvas 读取（`video-effects-engine.ts:1016/1039`、`color-grading-engine.ts:522`）。

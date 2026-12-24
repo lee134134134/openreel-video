@@ -384,6 +384,37 @@ describe("VideoEffectsEngine", () => {
     });
   });
 
+  describe("WebGL2 resource reuse (L2)", () => {
+    it("reuses one source texture across frames and deletes it on dispose", () => {
+      const texture = { id: "tex-1" } as unknown as WebGLTexture;
+      const gl = {
+        createTexture: vi.fn(() => texture),
+        bindTexture: vi.fn(),
+        texImage2D: vi.fn(),
+        texParameteri: vi.fn(),
+        deleteTexture: vi.fn(),
+      };
+      const engine = new VideoEffectsEngine({ width: 8, height: 8, useGPU: false }) as any;
+      engine.gl = gl;
+      const frame = { width: 8, height: 8 } as ImageBitmap;
+
+      const first = engine.uploadTexture(frame);
+      const second = engine.uploadTexture(frame);
+      const third = engine.uploadTexture(frame);
+
+      expect(first).toBe(texture);
+      expect(second).toBe(texture);
+      expect(third).toBe(texture);
+      expect(gl.createTexture).toHaveBeenCalledTimes(1);
+      expect(gl.texImage2D).toHaveBeenCalledTimes(3);
+      expect(gl.deleteTexture).not.toHaveBeenCalled();
+
+      engine.dispose();
+      expect(gl.deleteTexture).toHaveBeenCalledTimes(1);
+      expect(gl.deleteTexture).toHaveBeenCalledWith(texture);
+    });
+  });
+
   describe("needsResize (canvas-reuse decision)", () => {
     it("reports no resize when dimensions are unchanged", () => {
       const canvas = { width: 1920, height: 1080 } as OffscreenCanvas;

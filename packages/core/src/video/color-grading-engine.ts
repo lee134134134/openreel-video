@@ -377,6 +377,8 @@ export class ColorGradingEngine {
   private quadBuffer: WebGLBuffer | null = null;
   private texCoordBuffer: WebGLBuffer | null = null;
   private curveLUTTexture: WebGLTexture | null = null;
+  /** Reused source-upload texture (L2): steady frames avoid createTexture/deleteTexture. */
+  private sourceTexture: WebGLTexture | null = null;
   private width: number;
   private height: number;
   private initialized = false;
@@ -406,6 +408,7 @@ export class ColorGradingEngine {
     }
 
     this.gl = gl;
+    this.sourceTexture = null;
     this.quadBuffer = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quadBuffer);
     gl.bufferData(
@@ -562,8 +565,7 @@ export class ColorGradingEngine {
     this.setupVertexAttributes(shader);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
-    gl.deleteTexture(sourceTexture);
-
+    // Source texture is kept for reuse; released in dispose().
     const result = await createImageBitmap(this.canvas!);
     return {
       image: result,
@@ -912,16 +914,20 @@ export class ColorGradingEngine {
 
   private uploadTexture(image: ImageBitmap): WebGLTexture {
     const gl = this.gl!;
-    const texture = gl.createTexture()!;
+    if (!this.sourceTexture) {
+      const texture = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.sourceTexture = texture;
+    }
 
-    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.bindTexture(gl.TEXTURE_2D, this.sourceTexture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
-    return texture;
+    return this.sourceTexture;
   }
 
   private setupVertexAttributes(shader: ShaderProgram): void {
@@ -968,6 +974,10 @@ export class ColorGradingEngine {
       if (this.quadBuffer) this.gl.deleteBuffer(this.quadBuffer);
       if (this.texCoordBuffer) this.gl.deleteBuffer(this.texCoordBuffer);
       if (this.curveLUTTexture) this.gl.deleteTexture(this.curveLUTTexture);
+      if (this.sourceTexture) {
+        this.gl.deleteTexture(this.sourceTexture);
+        this.sourceTexture = null;
+      }
     }
 
     this.canvas = null;

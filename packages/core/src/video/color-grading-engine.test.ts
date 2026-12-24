@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ColorGradingEngine,
   DEFAULT_CURVES,
@@ -162,5 +162,34 @@ describe("ColorGradingEngine CPU transforms", () => {
     const data = pixel(33, 77, 211);
     engine.applyLutToData(data, lut);
     expect(Array.from(data)).toEqual([33, 77, 211, 255]);
+  });
+});
+
+describe("ColorGradingEngine WebGL2 resource reuse (L2)", () => {
+  it("reuses one source texture across frames and deletes it on dispose", () => {
+    const texture = { id: "grade-tex-1" } as unknown as WebGLTexture;
+    const gl = {
+      createTexture: vi.fn(() => texture),
+      bindTexture: vi.fn(),
+      texImage2D: vi.fn(),
+      texParameteri: vi.fn(),
+      deleteTexture: vi.fn(),
+    };
+    const engine = new ColorGradingEngine(8, 8) as any;
+    engine.gl = gl;
+    const frame = { width: 8, height: 8 } as ImageBitmap;
+
+    const first = engine.uploadTexture(frame);
+    const second = engine.uploadTexture(frame);
+
+    expect(first).toBe(texture);
+    expect(second).toBe(texture);
+    expect(gl.createTexture).toHaveBeenCalledTimes(1);
+    expect(gl.texImage2D).toHaveBeenCalledTimes(2);
+    expect(gl.deleteTexture).not.toHaveBeenCalled();
+
+    engine.dispose();
+    expect(gl.deleteTexture).toHaveBeenCalledTimes(1);
+    expect(gl.deleteTexture).toHaveBeenCalledWith(texture);
   });
 });
