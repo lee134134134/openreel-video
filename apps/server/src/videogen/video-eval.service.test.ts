@@ -34,6 +34,24 @@ async function makeVideo(name: string, source: string): Promise<string> {
 }
 
 describe("video quality self-check", () => {
+  it("passes a moving 480p review export with resolution/fps/freeze/black metrics (V4)", async () => {
+    process.env.VIDEO_EVAL_VISION = "0";
+    const moving480 = await makeVideo("moving-480.mp4", "testsrc2=s=854x480");
+    const reviewPlan: VideogenPlan = {
+      ...plan,
+      options: { ...plan.options, resolution: 480 },
+    };
+
+    const report = await service().evaluate(moving480, reviewPlan, dir);
+
+    expect(report.metrics.width).toBe(854);
+    expect(report.metrics.height).toBe(480);
+    expect(report.metrics.fps).toBeGreaterThanOrEqual(29);
+    expect(report.metrics.freezeRatio).toBeLessThan(0.2);
+    expect(report.metrics.blackRatio).toBeLessThan(0.1);
+    expect(report.passed).toBe(true);
+  }, 30_000);
+
   it("rewards cinematic motion and flags a frozen shot", async () => {
     process.env.VIDEO_EVAL_VISION = "0";
     const still = await makeVideo("still.mp4", "color=c=blue:s=640x360");

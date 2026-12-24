@@ -49,3 +49,6 @@ export * from "./adjustment-layer-engine";
 
 // Upscaling
 export * from "./upscaling";
+
+// Export quality regression metrics (V4)
+export * from "./quality-metrics";

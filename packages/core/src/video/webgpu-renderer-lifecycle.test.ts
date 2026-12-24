@@ -136,6 +136,34 @@ describe("WebGPURenderer lifecycle", () => {
     expect(internal.readbackBuffer).toBeNull();
   });
 
+  it("releases staging resources across 10 teardown cycles (V2)", () => {
+    vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
+    vi.stubGlobal("GPUBufferUsage", { COPY_DST: 8, MAP_READ: 1 });
+    for (let cycle = 0; cycle < 10; cycle += 1) {
+      const device = {
+        lost: new Promise<GPUDeviceLostInfo>(() => undefined),
+        destroy: vi.fn(),
+        createBuffer: vi.fn(() => ({ destroy: vi.fn() })),
+      } as unknown as GPUDevice;
+      const renderer = new WebGPURenderer({
+        canvas: {} as HTMLCanvasElement,
+        width: 64,
+        height: 32,
+      });
+      const internal = renderer as unknown as {
+        device: GPUDevice | null;
+        acquireReadbackBuffer: (size: number) => GPUBuffer;
+        readbackBuffer: GPUBuffer | null;
+      };
+      internal.device = device;
+      const buffer = internal.acquireReadbackBuffer(8192);
+      renderer.destroy();
+      expect(buffer.destroy).toHaveBeenCalledOnce();
+      expect(device.destroy).toHaveBeenCalledOnce();
+      expect(internal.readbackBuffer).toBeNull();
+    }
+  });
+
   it("keeps device-lost listeners when recreating the device", async () => {
     vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
     const device = {

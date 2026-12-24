@@ -136,6 +136,42 @@ describe("PlaybackEngine foreground priority lease (M4)", () => {
   });
 });
 
+describe("Playback lifecycle regression (V2)", () => {
+  it("leaves no foreground leases or open frames after 10 play/stop cycles", () => {
+    const engine = new PlaybackEngine();
+    const priv = engine as unknown as {
+      config: PlaybackEngineConfig | null;
+      setState: (state: "idle" | "buffering" | "playing" | "paused" | "seeking") => void;
+      emitFrame: (frame: ImageBitmap, timestamp: number) => void;
+      clearBuffer: () => void;
+    };
+    priv.config = {
+      frameRate: 30,
+      width: 10,
+      height: 10,
+      bufferAhead: 10,
+      onFrame: vi.fn(),
+    };
+    const scheduler = getDefaultTaskPriorityScheduler();
+
+    for (let cycle = 0; cycle < 10; cycle += 1) {
+      priv.setState("playing");
+      expect(scheduler.isForegroundActive()).toBe(true);
+      const frames = Array.from({ length: 6 }, () => fakeBitmap());
+      for (const [index, frame] of frames.entries()) {
+        priv.emitFrame(frame as unknown as ImageBitmap, index / 30);
+      }
+      priv.setState("idle");
+      priv.clearBuffer();
+      expect(scheduler.isForegroundActive()).toBe(false);
+      for (const frame of frames) {
+        expect(frame.close).toHaveBeenCalledTimes(1);
+      }
+    }
+    expect(scheduler.stats().foregroundLeases).toBe(0);
+  });
+});
+
 describe("FrameRingBuffer bitmap lifecycle (M2)", () => {
   it("closes evicted, overwritten and reset bitmaps", () => {
     const buffer = new FrameRingBuffer(2);

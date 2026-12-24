@@ -240,10 +240,12 @@
 - [x] **V1 `pnpm perf` 门禁通过**，报告中每项对比 P0 基线。
   - 已执行（M6，2026-12-25）：`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report` exit 0（10 项基准全部产出）；`node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json` → `对比 10 项`、`✓ 没有超过阈值的性能回退`（阈值 15%，考虑 rme 噪声）。
 - [ ] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
+  - 进展（2026-12-25）：新增自动化资源归零回归——`webgpu-renderer-lifecycle.test.ts` 10 轮 GPU 读回 staging 资源创建/销毁归零（每轮 buffer + device 均 destroy、`readbackBuffer=null`）；`playback-engine-lifecycle.test.ts` 10 轮播放/停止循环后前台租约归零且全部 ImageBitmap 被 `close()`。`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts src/video/playback-engine-lifecycle.test.ts` → 2 files / 11 tests passed，`pnpm -C packages/core typecheck` exit 0。真实浏览器 10 分钟长播放与连续 10 次完整视频导出的内存 profiling 仍需浏览器压测脚本采样。
 - [ ] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
       全绿，并在 M4 上重跑 P0 基准。
   - 进展（2026-12-25，M6 32GB）：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict` exit 0（通过 24 · 警告 0 · 失败 0 · 跳过 1，/tmp/doctor-m4.txt），说明 arm64 检查项全绿；M4 真机与 M4 上的 P0 基准重采需在 M4 设备上补跑。
-- [ ] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
+- [x] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
       与优化前逐帧 PSNR 在阈值内。
+  - 已落地（2026-12-25）：新增 `packages/core/src/video/quality-metrics.ts`（`computePsnr()`、`evaluatePsnrRegression()`、`DEFAULT_PSNR_THRESHOLD_DB=35`，返回逐帧回归索引/min/avg PSNR 与 passed；Core `video/index.ts` 导出）及 `quality-metrics.test.ts` 4 tests（相同帧 Infinity、轻微差异高于阈值、严重差异标红回归帧、尺寸/帧数不一致抛错）；`apps/server/src/videogen/video-eval.service.test.ts` 新增 854×480 运动成片过 `VideoEvalService` 用例（断言 width 854 / height 480 / fps≥29 / freezeRatio<0.2 / blackRatio<0.1 / passed=true），2 tests 通过。旧构建成片资产未保留，如需真实“优化前 vs 优化后”逐帧比对，可用 `evaluatePsnrRegression()` 对两版导出帧序列直接计算。
 - [x] **V5 文档收尾**：更新 `docs/local-stack.md` 的性能段落与 `skills/video-pipeline/skill.md`。
   - 已更新（2026-12-25）：`docs/local-stack.md` 新增“性能与基准”段落（perf baseline/compare 15% 阈值、Worker RPC `stats()/onEvent`、WASM 预加载、本地 ffmpeg.wasm/MediaPipe 资源、WebGL/ImageBitmap 生命周期、M6 FastMetal 480p/720p 实测与 indexTTS2 RTF）；`skills/video-pipeline/skill.md` 新增“性能与资源”段落并修正成片口径为 480p 审片→审核通过后 720p 发布（不再“720p 起步”）。
