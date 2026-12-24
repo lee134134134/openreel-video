@@ -108,6 +108,46 @@ describe("FFmpeg loader resources", () => {
     expect(fallback.isLoaded()).toBe(false);
   });
 
+  it("loads the local ffmpeg core first and falls back to the CDN on 404", async () => {
+    const requested: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      requested.push(url);
+      if (url.startsWith("/ffmpeg-core/")) return response(404);
+      return response(200);
+    });
+    const fallback = new FFmpegFallback();
+    await fallback.load();
+    expect(requested.slice(0, 2)).toEqual([
+      "/ffmpeg-core/ffmpeg-core.js",
+      "/ffmpeg-core/ffmpeg-core.wasm",
+    ]);
+    expect(requested).toContain("https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.js");
+    expect(requested).toContain("https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm/ffmpeg-core.wasm");
+    expect(fallback.isLoaded()).toBe(true);
+    expect(worker.load).toHaveBeenCalledWith({ coreURL: "blob:ffmpeg-1", wasmURL: "blob:ffmpeg-2" });
+  });
+
+  it("uses the local multithread core when crossOriginIsolated is enabled", async () => {
+    const requested: string[] = [];
+    fetchMock.mockImplementation(async (url: string) => {
+      requested.push(url);
+      return response(200);
+    });
+    vi.stubGlobal("crossOriginIsolated", true);
+    const fallback = new FFmpegFallback();
+    await fallback.load();
+    expect(requested.slice(0, 3)).toEqual([
+      "/ffmpeg-core-mt/ffmpeg-core.js",
+      "/ffmpeg-core-mt/ffmpeg-core.wasm",
+      "/ffmpeg-core-mt/ffmpeg-core.worker.js",
+    ]);
+    expect(worker.load).toHaveBeenCalledWith({
+      coreURL: "blob:ffmpeg-1",
+      wasmURL: "blob:ffmpeg-2",
+      workerURL: "blob:ffmpeg-3",
+    });
+  });
+
   it("terminating an owner without a caller signal cancels its downloads", async () => {
     let downloadSignal!: AbortSignal;
     fetchMock.mockImplementation((_url: string, options: { signal?: AbortSignal | null }) => {

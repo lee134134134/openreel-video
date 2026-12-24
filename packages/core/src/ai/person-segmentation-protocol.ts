@@ -1,5 +1,11 @@
 export interface SegmentationWorkerInitRequest {
   type: "init";
+  /** Base URL for vision_bundle.cjs + wasm dir (default "/mediapipe-assets"). */
+  assetBaseUrl?: string;
+  /** Base URL for the .tflite selfie models (default "/mediapipe-models"). */
+  modelBaseUrl?: string;
+  /** Allow CDN fallback when local assets are unavailable (default true). */
+  remoteFallback?: boolean;
 }
 
 export interface SegmentationWorkerFrameRequest {

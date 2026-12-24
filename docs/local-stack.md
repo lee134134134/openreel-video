@@ -15,6 +15,7 @@
 | FastMetal 引擎 | `FASTMETAL_HOME`（M6 默认 `/Volumes/HD/FastMetal`） | http://127.0.0.1:8766 | Apple Silicon 主视频引擎：生成 480p 审片源（T2V，`--fast` 离线缓存） |
 | 2.5D 运镜（视差） | `services/motion`（Python/OpenCV） | 无端口 | 静态图生成立体视差运镜，无 ComfyUI 时也能出动态镜头（可选） |
 | Whisper 字幕模型 | `services/whisper/models/`（本地静态服务 `/whisper-models/`） | — | 浏览器端自动字幕 ONNX 模型（离线可用，`bootstrap.mjs --only=whisper-fast,whisper-accurate --yes`） |
+| MediaPipe 分割模型 | `services/mediapipe/models/`（本地静态服务 `/mediapipe-models/`） | — | 人物抠像主体遮罩模型（`selfie_multiclass_256x256.tflite` 16.4MB + `selfie_segmenter.tflite` 250KB，见 `services/mediapipe/README.md`） |
 | FFmpeg / ffprobe | `FFMPEG_PATH`（M6 用 `brew install ffmpeg-full` 后指向 `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`） | — | 合成、转码、字幕（drawtext/ass）、探时长（**必需**） |
 
 数据库是 PostgreSQL：默认由 docker compose 的 `postgres` 服务提供（数据卷 `openreel_pgdata`），
@@ -387,6 +388,20 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
   返回带时间戳文本。详见 `services/whisper/README.md`。
 - 加载失败时 `AutoCaptionPanel` 给出本地模型下载/放置提示，并提供“切换为 Whisper Tiny（约 100MB）”按钮。
 
+## 浏览器本地运行时资源（ffmpeg.wasm / MediaPipe）
+
+- Vite 插件 `apps/web/vite-plugins/local-runtime-assets.ts` 在 dev/preview 提供并在 `build` 时打包：
+  `/ffmpeg-core/`（`ffmpeg-core.js` + 32MB wasm）、`/ffmpeg-core-mt/`（多线程 core + `worker.js`）、
+  `/mediapipe-assets/vision_bundle.cjs` 与全部 wasm（SIMD / non-SIMD）、`/mediapipe-models/*.tflite`。
+- `packages/core/src/media/ffmpeg-fallback.ts` 本地优先；`crossOriginIsolated && SharedArrayBuffer` 时自动使用
+  `@ffmpeg/core-mt`（含 `workerURL`）；仅当本地资源 404 或网络失败时回退 unpkg（可通过
+  `VITE_FFMPEG_CORE_BASE` / `VITE_FFMPEG_CORE_MT_BASE` 覆盖）。桌面端仍走原生 FFmpeg，不加载 wasm。
+- `packages/core/src/ai/person-segmentation-worker.ts` 本地优先加载 MediaPipe 资产与 `services/mediapipe/models`
+  模型（可用 `VITE_MEDIAPIPE_ASSET_BASE` / `VITE_MEDIAPIPE_MODEL_BASE` 覆盖，`VITE_MEDIAPIPE_REMOTE_FALLBACK=0`
+  禁用 CDN 兜底）；模型在 worker 内单例复用，120s 无帧后自动释放并在下次分析按需重载。
+- 实测：本地 7 个资源 URL 均返回 200；`pnpm -C apps/web build` 产物包含 `dist/ffmpeg-core*`、
+  `dist/mediapipe-assets`、`dist/mediapipe-models`；core 相关 15 个单测通过。
+
 ## 口型驱动（MuseTalk）当前状态
 
 - `apps/server/comfy-workflows/lipsync.json` 是占位模板（`TODO_MuseTalk_Or_LipSync_Node`），MuseTalk 节点/模型
@@ -403,6 +418,7 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
 |---|---|---|
 | `opencode.ai` 免费 LLM | 分镜脚本、口播稿改写、AI 对话、可选视觉复评 | `LOCAL_ONLY=1` **不会**禁用 LLM；完全离线请把 `OPENCODE_BASE_URL` 指向本地 OpenAI 兼容端点，或直接使用已有文案/关闭 `VIDEO_EVAL_VISION` |
 | `media.openreel.video` | 旧 Whisper 模型源 | 已本地化为 `services/whisper/models` + Vite `/whisper-models/` |
+| unpkg / jsdelivr / storage.googleapis.com | ffmpeg.wasm core、MediaPipe bundle/wasm、自拍分割模型 | 已本地化为 Vite `/ffmpeg-core*`、`/mediapipe-assets/` 与 `services/mediapipe/models`；仅本地 404/网络失败时回退 CDN |
 | HuggingFace / hf-mirror | 模型下载 | 通过 `bootstrap.mjs`（aria2c）预下载到本地缓存；运行时 FastMetal RIFE/TAEH 已离线 |
 | GitHub / codeload | ComfyUI custom nodes 安装 | `comfy_auto_install_deps` 白名单安装；运行时不依赖 GitHub |
 | 云端图像/视频/BGM | `IMAGE_BASE_URL` / `VIDEO_BASE_URL` 等 | `LOCAL_ONLY=1` 时全部禁止；由 ComfyUI/FastMetal/indexTTS2/motion 本地承担 |

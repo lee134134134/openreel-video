@@ -6,6 +6,7 @@ import path from "path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { stripFfmpegPlugin } from "./vite-plugins/strip-ffmpeg";
 import { pruneFontsPlugin } from "./vite-plugins/prune-fonts";
+import { localRuntimeAssetsPlugin } from "./vite-plugins/local-runtime-assets";
 
 const WHISPER_MODELS_ROOT = path.resolve(
   process.env.WHISPER_MODELS_DIR || path.join(import.meta.dirname, "../../services/whisper/models"),
@@ -98,6 +99,7 @@ export default defineConfig({
     desktopHtmlPlugin(),
     stripFfmpegPlugin(isDesktop),
     pruneFontsPlugin(isDesktop),
+    localRuntimeAssetsPlugin(isDesktop),
     whisperModelsPlugin(),
   ],
   assetsInclude: ["**/*.wasm"],

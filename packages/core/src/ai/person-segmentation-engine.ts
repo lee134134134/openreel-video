@@ -1,5 +1,6 @@
 import type {
   SegmentationWorkerFrameRequest,
+  SegmentationWorkerInitRequest,
   SegmentationWorkerRequest,
   SegmentationWorkerResponse,
 } from "./person-segmentation-protocol";
@@ -124,7 +125,11 @@ export class PersonSegmentationEngine {
           reject(new Error(event.message || "Person segmentation worker failed"));
         };
 
-        const request: SegmentationWorkerRequest = { type: "init" };
+        const workerEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+        const request: SegmentationWorkerInitRequest = { type: "init" };
+        if (workerEnv.VITE_MEDIAPIPE_ASSET_BASE) request.assetBaseUrl = workerEnv.VITE_MEDIAPIPE_ASSET_BASE;
+        if (workerEnv.VITE_MEDIAPIPE_MODEL_BASE) request.modelBaseUrl = workerEnv.VITE_MEDIAPIPE_MODEL_BASE;
+        if (workerEnv.VITE_MEDIAPIPE_REMOTE_FALLBACK === "0") request.remoteFallback = false;
         worker.postMessage(request);
       });
     } catch (error) {

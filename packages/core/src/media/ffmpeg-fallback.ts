@@ -1,6 +1,17 @@
 import type { ExportProgress } from "../export/types";
 
-const FFMPEG_CORE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+// Local-first WebAssembly cores served/bundled by the web app (see
+// apps/web/vite-plugins/local-runtime-assets.ts). Remote CDN stays as a
+// fallback when a host does not ship the assets (e.g. 404 / network failure).
+const FFMPEG_CORE_LOCAL_BASE_URL = "/ffmpeg-core";
+const FFMPEG_CORE_MT_LOCAL_BASE_URL = "/ffmpeg-core-mt";
+const FFMPEG_CORE_REMOTE_BASE_URL = "https://unpkg.com/@ffmpeg/core@0.12.6/dist/esm";
+const FFMPEG_CORE_MT_REMOTE_BASE_URL = "https://unpkg.com/@ffmpeg/core-mt@0.12.6/dist/esm";
+
+interface CoreFile {
+  name: string;
+  mime: string;
+}
 type FFmpegInstance = {
   load(options?: {
     coreURL?: string;
@@ -188,7 +199,6 @@ export class FFmpegFallback {
     this.loadingAbortController = controller;
     const urls: string[] = [];
     let instance: FFmpegInstance | undefined;
-    let downloadFailure: unknown;
     const checkAborted = () => {
       if (controller.signal.aborted) throw new DOMException("Aborted", "AbortError");
     };
@@ -203,45 +213,110 @@ export class FFmpegFallback {
       checkAborted();
       instance = new FFmpeg() as unknown as FFmpegInstance;
       this.ffmpeg = instance;
-      const download = async (filename: string, mime: string): Promise<string> => {
+
+      const runtimeEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+      const useMultithread =
+        (globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated === true &&
+        typeof SharedArrayBuffer !== "undefined";
+      const localBase = (
+        useMultithread
+          ? runtimeEnv.VITE_FFMPEG_CORE_MT_BASE?.trim() || FFMPEG_CORE_MT_LOCAL_BASE_URL
+          : runtimeEnv.VITE_FFMPEG_CORE_BASE?.trim() || FFMPEG_CORE_LOCAL_BASE_URL
+      ).replace(/\/+$/, "");
+      const remoteBase = useMultithread
+        ? FFMPEG_CORE_MT_REMOTE_BASE_URL
+        : FFMPEG_CORE_REMOTE_BASE_URL;
+      const bases = localBase === remoteBase ? [localBase] : [localBase, remoteBase];
+      const files: CoreFile[] = useMultithread
+        ? [
+            { name: "ffmpeg-core.js", mime: "text/javascript" },
+            { name: "ffmpeg-core.wasm", mime: "application/wasm" },
+            { name: "ffmpeg-core.worker.js", mime: "text/javascript" },
+          ]
+        : [
+            { name: "ffmpeg-core.js", mime: "text/javascript" },
+            { name: "ffmpeg-core.wasm", mime: "application/wasm" },
+          ];
+
+      const downloadFromBase = async (base: string): Promise<Map<string, string>> => {
+        const attempt = new AbortController();
+        const forwardAbort = () => attempt.abort();
+        if (controller.signal.aborted) attempt.abort();
+        else controller.signal.addEventListener("abort", forwardAbort, { once: true });
+        let failure: unknown;
         try {
-          const response = await fetch(`${FFMPEG_CORE_BASE_URL}/${filename}`, { signal: controller.signal });
-          if (!response.ok) throw new Error(`FFmpeg download failed (${response.status}): ${filename}`);
-          const bytes = await response.arrayBuffer();
-          checkAborted();
-          const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-          urls.push(url);
-          return url;
-        } catch (error) {
-          if (!controller.signal.aborted) {
-            downloadFailure = error;
-            controller.abort();
+          const download = async (file: CoreFile): Promise<readonly [string, string]> => {
+            try {
+              const response = await fetch(`${base}/${file.name}`, { signal: attempt.signal });
+              if (!response.ok) {
+                const error = new Error(
+                  `FFmpeg download failed (${response.status}): ${file.name}`,
+                ) as Error & { status?: number };
+                error.status = response.status;
+                throw error;
+              }
+              const bytes = await response.arrayBuffer();
+              checkAborted();
+              const url = URL.createObjectURL(new Blob([bytes], { type: file.mime }));
+              urls.push(url);
+              return [file.name, url] as const;
+            } catch (error) {
+              if (!attempt.signal.aborted) {
+                failure = error;
+                attempt.abort();
+              }
+              throw error;
+            }
+          };
+          // Wait for all tasks to settle so no late download can create a URL
+          // after cleanup; a failed download aborts its siblings.
+          const results = await Promise.allSettled(files.map((file) => download(file)));
+          if (failure) throw failure;
+          const urlsByName = new Map<string, string>();
+          for (let index = 0; index < results.length; index++) {
+            const result = results[index];
+            if (result.status === "rejected") throw result.reason;
+            urlsByName.set(files[index].name, result.value[1]);
           }
-          throw error;
+          return urlsByName;
+        } finally {
+          controller.signal.removeEventListener("abort", forwardAbort);
         }
       };
-      // Wait for both tasks to settle so no late download can create a URL
-      // after cleanup; a failed download aborts its sibling request.
-      const downloads = await Promise.allSettled([
-        download("ffmpeg-core.js", "text/javascript"),
-        download("ffmpeg-core.wasm", "application/wasm"),
-      ]);
-      if (downloadFailure) throw downloadFailure;
-      checkAborted();
-      const [core, wasm] = downloads;
-      if (core.status === "rejected") throw core.reason;
-      if (wasm.status === "rejected") throw wasm.reason;
-      const coreURL = core.value;
-      const wasmURL = wasm.value;
 
-      await instance.load({
-        coreURL,
-        wasmURL,
-      });
+      const fallbackEligible = (error: unknown): boolean => {
+        if (controller.signal.aborted) return false;
+        const candidate = error as { name?: string; status?: number } | null;
+        if (candidate?.name === "AbortError") return false;
+        if (typeof candidate?.status === "number") return candidate.status === 404;
+        return true;
+      };
+
+      let coreMap: Map<string, string> | null = null;
+      let coreError: unknown = null;
+      for (const base of bases) {
+        try {
+          coreMap = await downloadFromBase(base);
+          break;
+        } catch (error) {
+          coreError = error;
+          if (!fallbackEligible(error)) throw error;
+        }
+      }
+      if (!coreMap) throw coreError ?? new Error("FFmpeg core download failed");
+      checkAborted();
+
+      const coreURL = coreMap.get("ffmpeg-core.js");
+      const wasmURL = coreMap.get("ffmpeg-core.wasm");
+      const workerURL = coreMap.get("ffmpeg-core.worker.js");
+      if (!coreURL || !wasmURL) throw new Error("FFmpeg core download incomplete");
+      await instance.load(
+        workerURL ? { coreURL, wasmURL, workerURL } : { coreURL, wasmURL },
+      );
       checkAborted();
       this.loaded = true;
     } catch (error) {
-      const aborted = signal?.aborted || (controller.signal.aborted && !downloadFailure);
+      const aborted = signal?.aborted || controller.signal.aborted;
       // A cancelled loader must never reset a replacement loader's state.
       if (this.loadingAbortController === controller) this.terminate();
       else if (!controller.signal.aborted) instance?.terminate();

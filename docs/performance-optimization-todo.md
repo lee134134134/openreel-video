@@ -85,10 +85,12 @@
   - 路径：`video/mask-engine.ts`、`chroma-key-engine.ts`、`stabilization/`、`motion-tracking-engine.ts`。
   - 验收：这些阶段不再阻塞预览 rAF；输入输出帧零拷贝。
 
-- [ ] **W5 AI Worker 模型复用**
+- [~] **W5 AI Worker 模型复用**
   - 现状：`apps/web/src/workers/whisper-worker.ts`、`packages/core/src/ai/person-segmentation-worker.ts`
     各自加载模型（含 unpkg/CDN 依赖）。
   - 方案：模型资源本地打包 + worker 内单例缓存；同一模型多任务复用，空闲后按需释放。
+  - 已落地：`person-segmentation-worker.ts` 改为本地优先加载 `/mediapipe-assets/vision_bundle.cjs` + `/mediapipe-assets/wasm` 与 `/mediapipe-models/*.tflite`（缺失时才回退 CDN，可用 `VITE_MEDIAPIPE_ASSET_BASE/MODEL_BASE/REMOTE_FALLBACK=0` 配置）；worker 内 `doInitialize()` 并发去重、`segmenter` 单例复用，并在 120s 无帧后自动 `close()` 释放模型/状态，下次分析按需重载（本地缓存不再下载）；`getPersonSegmentationEngine()` 全局单例。
+  - 仍缺：`multicam-transcription.ts` 每次批量转写仍新建 worker（同一面板内复用已有缓存）；内存峰值压测未量化。
   - 验收：第二次分析不再重新下载/加载模型；内存峰值不随任务数增长。
 
 - [ ] **W6 音频 DSP 进 AudioWorklet**
@@ -125,14 +127,18 @@
   - 用 AssemblyScript SIMD 改写热点循环，对比 `wasm` 与 `wasm+simd`。
   - 验收：降噪路径 CPU 时间下降 ≥30%。
 
-- [ ] **A3 ffmpeg.wasm：本地化与多线程**
+- [~] **A3 ffmpeg.wasm：本地化与多线程**
   - 现状：`media/ffmpeg-fallback.ts:3` 仍从 unpkg CDN 取 core。
   - 方案：core/wasm 打进本地资源；`crossOriginIsolated` 时启用多线程；仅作回退（桌面走原生）。
+  - 已落地：新增 `apps/web/vite-plugins/local-runtime-assets.ts`（dev/preview 静态服务 + `generateBundle` 打包），提供 `/ffmpeg-core/` 与 `/ffmpeg-core-mt/`；`ffmpeg-fallback.ts` 优先本地下载，`crossOriginIsolated && SharedArrayBuffer` 时用 `@ffmpeg/core-mt`（含 `workerURL`），仅本地 404/网络失败才回退 unpkg（HTTP 503 等直接失败）；可用 `VITE_FFMPEG_CORE_BASE` / `VITE_FFMPEG_CORE_MT_BASE` 覆盖。验证：本地 7 个资源 URL curl 200；`ffmpeg-loader-lifecycle.test.ts` 新增本地优先+404 回退+多线程 core 3 个用例，相关 15 tests 通过；`pnpm -C apps/web build` 产物包含 `dist/ffmpeg-core*`。
+  - 仍缺：Vite 未默认下发 COOP/COEP（`crossOriginIsolated` 需宿主启用）；多线程 ≥1.5× 吞吐未实测。
   - 验收：离线可用；多线程导出吞吐 ≥1.5× 单线程；CDN 依赖为 0。
 
-- [ ] **A4 MediaPipe/ONNX WASM 本地化**
+- [~] **A4 MediaPipe/ONNX WASM 本地化**
   - 现状：`person-segmentation-worker.ts` 从 unpkg/jsdelivr 取 `vision_bundle.cjs` 与 wasm。
   - 方案：本地打包，开启 SIMD 与多线程代理；模型文件走本地缓存。
+  - 已落地：Vite 插件服务/打包 `@mediapipe/tasks-vision@0.10.35` 的 `vision_bundle.cjs` 与全部 wasm（含 SIMD/non-SIMD 版本）；selfie 分割模型缓存到 `services/mediapipe/models/`（gitignored，`services/mediapipe/README.md` 记录下载方式，16.4MB + 250KB）；worker 改为本地优先、远端仅兜底；`apps/web/dist/mediapipe-assets` 与 `dist/mediapipe-models` 构建产物已验证；本地 5 个资源 URL curl 200。
+  - 仍缺：多线程代理与分割帧率提升未实测。
   - 验收：离线可用；分割帧率提升可测。
 
 - [~] **A5 WASM 实例与内存复用**

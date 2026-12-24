@@ -136,6 +136,8 @@ xcuserdata/
 /services/motion/models/
 # Whisper ONNX caption models (downloaded via bootstrap --only=whisper-fast,whisper-accurate)
 /services/whisper/models/
+# MediaPipe selfie segmentation models (served locally, remote CDN fallback kept)
+/services/mediapipe/models/
 /services/indextts2/checkpoints/
 /services/indextts2/datasets/
 /services/indextts2/*.pt

@@ -4,6 +4,7 @@ import type {
 } from "@mediapipe/tasks-vision";
 import type {
   SegmentationWorkerFrameRequest,
+  SegmentationWorkerInitRequest,
   SegmentationWorkerRequest,
   SegmentationWorkerResponse,
 } from "./person-segmentation-protocol";
@@ -12,6 +13,13 @@ import type {
 // classic CJS bundle is loaded with importScripts and has its own top-level
 // declarations; isolating ours prevents collisions between the two scripts.
 (() => {
+// Local-first paths are served/bundled by the web app (see
+// apps/web/vite-plugins/local-runtime-assets.ts). Remote CDN URLs stay as an
+// explicit fallback for hosts that do not ship the assets.
+const LOCAL_ASSET_BASE_PATH = "/mediapipe-assets";
+const LOCAL_MODEL_BASE_PATH = "/mediapipe-models";
+const LOCAL_HIGH_QUALITY_MODEL_FILE = "selfie_multiclass_256x256.tflite";
+const LOCAL_FAST_MODEL_FILE = "selfie_segmenter.tflite";
 const HIGH_QUALITY_MODEL_URL =
   "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite";
 const FAST_FALLBACK_MODEL_URL =
@@ -20,6 +28,10 @@ const TASKS_VISION_BUNDLE_URL =
   "https://unpkg.com/@mediapipe/tasks-vision@0.10.35/vision_bundle.cjs";
 const TASKS_VISION_WASM_URL =
   "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm";
+
+function joinUrl(base: string, subpath: string): string {
+  return `${base.replace(/\/+$/, "")}/${subpath.replace(/^\/+/, "")}`;
+}
 const SEGMENTATION_LONG_EDGE = 384;
 const DISCONTINUITY_THRESHOLD_MS = 500;
 const MAX_STREAM_STATES = 4;
@@ -55,13 +67,42 @@ let segmenter: ImageSegmenter | null = null;
 let canvas: OffscreenCanvas | null = null;
 let context: OffscreenCanvasRenderingContext2D | null = null;
 let lastModelTimestamp = 0;
+let initializing: Promise<void> | null = null;
+let lastInitRequest: SegmentationWorkerInitRequest | undefined;
+let idleReleaseTimer: ReturnType<typeof setTimeout> | null = null;
+const MODEL_IDLE_RELEASE_MS = 120_000;
 const streamStates = new Map<string, WorkerStreamState>();
+
+function clearIdleReleaseTimer(): void {
+  if (idleReleaseTimer !== null) {
+    clearTimeout(idleReleaseTimer);
+    idleReleaseTimer = null;
+  }
+}
+
+function releaseIdleModel(): void {
+  clearIdleReleaseTimer();
+  segmenter?.close();
+  segmenter = null;
+  streamStates.clear();
+  canvas = null;
+  context = null;
+}
+
+function scheduleIdleRelease(): void {
+  clearIdleReleaseTimer();
+  if (typeof setTimeout !== "function") return;
+  idleReleaseTimer = setTimeout(() => {
+    idleReleaseTimer = null;
+    releaseIdleModel();
+  }, MODEL_IDLE_RELEASE_MS);
+}
 
 function post(message: SegmentationWorkerResponse, transfer?: Transferable[]): void {
   workerScope.postMessage(message, transfer);
 }
 
-function loadVisionTasks(): {
+function loadVisionTasks(bundleUrl: string): {
   FilesetResolver: typeof FilesetResolverType;
   ImageSegmenter: typeof import("@mediapipe/tasks-vision").ImageSegmenter;
 } {
@@ -69,7 +110,7 @@ function loadVisionTasks(): {
   const cjsExports: Record<string, unknown> = {};
   workerScope.exports = cjsExports;
   try {
-    workerScope.importScripts(TASKS_VISION_BUNDLE_URL);
+    workerScope.importScripts(bundleUrl);
   } finally {
     workerScope.exports = previousExports;
   }
@@ -89,11 +130,45 @@ function loadVisionTasks(): {
   };
 }
 
-async function initialize(): Promise<void> {
+async function initialize(request?: SegmentationWorkerInitRequest): Promise<void> {
+  if (request) lastInitRequest = request;
+  if (segmenter) return;
+  if (initializing) return initializing;
+  const pending = doInitialize(lastInitRequest);
+  initializing = pending;
+  try {
+    await pending;
+  } finally {
+    if (initializing === pending) initializing = null;
+  }
+}
+
+async function doInitialize(request?: SegmentationWorkerInitRequest): Promise<void> {
   if (segmenter) return;
 
-  const { FilesetResolver, ImageSegmenter } = loadVisionTasks();
-  const vision = await FilesetResolver.forVisionTasks(TASKS_VISION_WASM_URL);
+  const assetBase = request?.assetBaseUrl?.trim() || LOCAL_ASSET_BASE_PATH;
+  const modelBase = request?.modelBaseUrl?.trim() || LOCAL_MODEL_BASE_PATH;
+  const remoteFallback = request?.remoteFallback !== false;
+  const localBundleUrl = joinUrl(assetBase, "vision_bundle.cjs");
+  const localWasmUrl = joinUrl(assetBase, "wasm");
+
+  let tasks: ReturnType<typeof loadVisionTasks>;
+  try {
+    tasks = loadVisionTasks(localBundleUrl);
+  } catch (localError) {
+    if (!remoteFallback) throw localError;
+    tasks = loadVisionTasks(TASKS_VISION_BUNDLE_URL);
+  }
+  const { FilesetResolver, ImageSegmenter } = tasks;
+
+  let vision: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>>;
+  try {
+    vision = await FilesetResolver.forVisionTasks(localWasmUrl);
+  } catch (localError) {
+    if (!remoteFallback) throw localError;
+    vision = await FilesetResolver.forVisionTasks(TASKS_VISION_WASM_URL);
+  }
+
   const createSegmenter = (
     modelAssetPath: string,
     delegate: "GPU" | "CPU",
@@ -105,18 +180,34 @@ async function initialize(): Promise<void> {
       outputConfidenceMasks: true,
     });
 
-  try {
-    segmenter = await createSegmenter(HIGH_QUALITY_MODEL_URL, "GPU");
-  } catch {
+  const highModelUrl = joinUrl(modelBase, LOCAL_HIGH_QUALITY_MODEL_FILE);
+  const fastModelUrl = joinUrl(modelBase, LOCAL_FAST_MODEL_FILE);
+  const candidates: Array<{ url: string; delegate: "GPU" | "CPU" }> = [
+    { url: highModelUrl, delegate: "GPU" },
+    ...(remoteFallback ? [{ url: HIGH_QUALITY_MODEL_URL, delegate: "GPU" as const }] : []),
+    { url: fastModelUrl, delegate: "GPU" },
+    ...(remoteFallback ? [{ url: FAST_FALLBACK_MODEL_URL, delegate: "GPU" as const }] : []),
+    { url: fastModelUrl, delegate: "CPU" },
+    ...(remoteFallback ? [{ url: FAST_FALLBACK_MODEL_URL, delegate: "CPU" as const }] : []),
+  ];
+  let lastError: unknown = null;
+  for (const candidate of candidates) {
+    if (segmenter) break;
     try {
-      segmenter = await createSegmenter(FAST_FALLBACK_MODEL_URL, "GPU");
-    } catch {
-      segmenter = await createSegmenter(FAST_FALLBACK_MODEL_URL, "CPU");
+      segmenter = await createSegmenter(candidate.url, candidate.delegate);
+    } catch (error) {
+      lastError = error;
     }
+  }
+  if (!segmenter) {
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("MediaPipe ImageSegmenter failed to initialize");
   }
 
   canvas = new OffscreenCanvas(1, 1);
   context = canvas.getContext("2d", { willReadFrequently: true });
+  scheduleIdleRelease();
 }
 
 function getSegmentationSize(
@@ -359,8 +450,12 @@ async function segmentFrame(
   request: SegmentationWorkerFrameRequest,
 ): Promise<void> {
   if (!segmenter || !canvas || !context) {
+    await initialize();
+  }
+  if (!segmenter || !canvas || !context) {
     throw new Error("Person segmentation worker is not initialized");
   }
+  clearIdleReleaseTimer();
 
   const sourceWidth = request.bitmap.width;
   const sourceHeight = request.bitmap.height;
@@ -469,12 +564,13 @@ async function segmentFrame(
     },
     [alpha.buffer, sourceImage.data.buffer],
   );
+  scheduleIdleRelease();
 }
 
 workerScope.onmessage = (event): void => {
   const request = event.data;
   if (request.type === "init") {
-    void initialize()
+    void initialize(request)
       .then(() => post({ type: "ready" }))
       .catch((error: unknown) =>
         post({
@@ -486,9 +582,8 @@ workerScope.onmessage = (event): void => {
   }
 
   if (request.type === "dispose") {
-    segmenter?.close();
-    segmenter = null;
-    streamStates.clear();
+    lastInitRequest = undefined;
+    releaseIdleModel();
     return;
   }
 
