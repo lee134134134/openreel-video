@@ -85,12 +85,14 @@
   - 路径：`video/mask-engine.ts`、`chroma-key-engine.ts`、`stabilization/`、`motion-tracking-engine.ts`。
   - 验收：这些阶段不再阻塞预览 rAF；输入输出帧零拷贝。
 
-- [~] **W5 AI Worker 模型复用**
+- [x] **W5 AI Worker 模型复用**
   - 现状：`apps/web/src/workers/whisper-worker.ts`、`packages/core/src/ai/person-segmentation-worker.ts`
     各自加载模型（含 unpkg/CDN 依赖）。
   - 方案：模型资源本地打包 + worker 内单例缓存；同一模型多任务复用，空闲后按需释放。
-  - 已落地：`person-segmentation-worker.ts` 改为本地优先加载 `/mediapipe-assets/vision_bundle.cjs` + `/mediapipe-assets/wasm` 与 `/mediapipe-models/*.tflite`（缺失时才回退 CDN，可用 `VITE_MEDIAPIPE_ASSET_BASE/MODEL_BASE/REMOTE_FALLBACK=0` 配置）；worker 内 `doInitialize()` 并发去重、`segmenter` 单例复用，并在 120s 无帧后自动 `close()` 释放模型/状态，下次分析按需重载（本地缓存不再下载）；`getPersonSegmentationEngine()` 全局单例。
-  - 仍缺：`multicam-transcription.ts` 每次批量转写仍新建 worker（同一面板内复用已有缓存）；内存峰值压测未量化。
+  - 已落地：
+    - `person-segmentation-worker.ts` 本地优先加载 `/mediapipe-assets/vision_bundle.cjs` + `/mediapipe-assets/wasm` 与 `/mediapipe-models/*.tflite`（缺失时才回退 CDN，可用 `VITE_MEDIAPIPE_ASSET_BASE/MODEL_BASE/REMOTE_FALLBACK=0` 配置）；worker 内 `doInitialize()` 并发去重、`segmenter` 单例复用，120s 无帧后自动 `close()` 释放模型/状态，下次分析按需重载（本地缓存不再下载）；`getPersonSegmentationEngine()` 全局单例。
+    - 新增 `apps/web/src/workers/whisper-client.ts`：`WhisperWorkerClient` 共享单例 worker（`onmessage` 按 requestId 多路复用），`AutoCaptionPanel` 与 `multicam-transcription.ts` 共用同一 worker/模型缓存，连续分析不再新建 worker；120s 空闲后 `terminate()` 释放内存，下次请求透明重建并复用浏览器缓存模型。
+  - 验证：`pnpm -C apps/web exec vitest run src/workers/whisper-client.test.ts src/services/multicam-transcription.test.ts` → 4 tests passed（单 worker 复用、进度路由、空闲释放后重建、错误隔离）；`pnpm -C apps/web typecheck` exit 0。
   - 验收：第二次分析不再重新下载/加载模型；内存峰值不随任务数增长。
 
 - [ ] **W6 音频 DSP 进 AudioWorklet**

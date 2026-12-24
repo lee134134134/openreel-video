@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useMemo, useState } from "react";
 import {
   SUBTITLE_STYLE_PRESETS,
   splitCaptionIntoSingleLineCues,
@@ -31,6 +31,7 @@ import {
   isWhisperModelKey,
   type WhisperModelKey,
 } from "../../../workers/whisper-models";
+import { getWhisperWorkerClient } from "../../../workers/whisper-client";
 
 const CAPTION_STYLE_PRESETS = ["default", "modern", "bold", "cinematic", "minimal"] as const;
 const WHISPER_LANGUAGES = [
@@ -79,7 +80,6 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
   const getMediaItem = useProjectStore((state) => state.getMediaItem);
   const getAllTextClips = useProjectStore((state) => state.getAllTextClips);
   const addSubtitle = useProjectStore((state) => state.addSubtitle);
-  const workerRef = useRef<Worker | null>(null);
   const [workerState, setWorkerState] = useState<WorkerState>("idle");
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -110,96 +110,47 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
     clip && mediaItem && (mediaItem.type === "video" || mediaItem.type === "audio"),
   );
 
-  useEffect(() => {
-    const worker = new Worker(
-      new URL("../../../workers/whisper-worker.ts", import.meta.url),
-      { type: "module" },
-    );
-    workerRef.current = worker;
-    return () => {
-      worker.terminate();
-      workerRef.current = null;
-    };
-  }, []);
-
   const runWorker = useCallback(
-    (
+    async (
       type: "load" | "transcribe",
       audio?: Float32Array,
     ): Promise<{ text?: string; chunks?: WorkerChunk[] }> => {
-      const worker = workerRef.current;
-      if (!worker) return Promise.reject(new Error("字幕工作器尚未就绪。"));
-      const requestId = crypto.randomUUID();
-      return new Promise((resolve, reject) => {
-        const handleMessage = (event: MessageEvent<Record<string, unknown>>) => {
-          if (event.data.requestId !== requestId) return;
-          const messageType = event.data.type;
-          if (messageType === "model-progress") {
+      const response = await getWhisperWorkerClient().request({
+        type,
+        audio,
+        language: selectedLanguage,
+        model: selectedModel,
+        onProgress: (event) => {
+          if (event.type === "model-progress") {
             setWorkerState("loading");
-            const rawProgress = Number(event.data.progress ?? 0);
+            const rawProgress = Number(event.progress ?? 0);
             setProgress(rawProgress > 1 ? rawProgress / 100 : rawProgress);
-            const file = String(event.data.file ?? "字幕模型").split("/").pop();
+            const file = String(event.file ?? "字幕模型").split("/").pop();
             setProgressMessage(`正在下载 ${file || "字幕模型"}…`);
-          } else if (messageType === "transcription-progress") {
+          } else if (event.type === "transcription-progress") {
             setWorkerState("ready");
-            setProgress(Number(event.data.progress ?? 0));
+            setProgress(Number(event.progress ?? 0));
             setProgressMessage("Transcribing selected clip locally…");
-          } else if (messageType === "ready") {
-            worker.removeEventListener("message", handleMessage);
-            setWorkerState("ready");
-            setReadyModels((current) => new Set(current).add(selectedModel));
-            const backend = event.data.backend;
-            if (backend === "webgpu" || backend === "wasm") {
-              setModelBackends((current) => ({
-                ...current,
-                [selectedModel]: backend,
-              }));
-            }
-            setProgress(1);
-            setProgressMessage("离线字幕模型已就绪");
-            resolve({});
-          } else if (messageType === "result") {
-            worker.removeEventListener("message", handleMessage);
-            setWorkerState("ready");
-            setReadyModels((current) => new Set(current).add(selectedModel));
-            const backend = event.data.backend;
-            if (backend === "webgpu" || backend === "wasm") {
-              setModelBackends((current) => ({
-                ...current,
-                [selectedModel]: backend,
-              }));
-            }
-            setProgress(1);
-            resolve({
-              text: String(event.data.text ?? ""),
-              chunks: (event.data.chunks ?? []) as WorkerChunk[],
-            });
-          } else if (messageType === "error") {
-            worker.removeEventListener("message", handleMessage);
-            reject(new Error(String(event.data.message ?? "本地转写失败。")));
           }
-        };
-        worker.addEventListener("message", handleMessage);
-        if (audio) {
-          worker.postMessage(
-            {
-              requestId,
-              type,
-              audio,
-              language: selectedLanguage,
-              model: selectedModel,
-            },
-            [audio.buffer],
-          );
-        } else {
-          worker.postMessage({
-            requestId,
-            type,
-            language: selectedLanguage,
-            model: selectedModel,
-          });
-        }
+        },
       });
+      setWorkerState("ready");
+      setReadyModels((current) => new Set(current).add(selectedModel));
+      if (response.backend === "webgpu" || response.backend === "wasm") {
+        setModelBackends((current) => ({
+          ...current,
+          [selectedModel]: response.backend!,
+        }));
+      }
+      setProgress(1);
+      if (response.type === "ready") {
+        setProgressMessage("离线字幕模型已就绪");
+        return {};
+      }
+      return {
+        text: response.text ?? "",
+        chunks: (response.chunks ?? []) as WorkerChunk[],
+      };
     },
     [selectedLanguage, selectedModel],
   );

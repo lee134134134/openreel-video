@@ -1,14 +1,10 @@
 import type { MulticamTranscriptSegment } from "@openreel/core";
 import { audioBufferToWhisperSamples } from "../utils/whisper-audio";
 import type { WhisperModelKey } from "../workers/whisper-models";
-
-interface WorkerChunk {
-  text: string;
-  timestamp: [number | null, number | null];
-}
+import { getWhisperWorkerClient, type WhisperChunk } from "../workers/whisper-client";
 
 export function whisperChunksToMulticamTranscript(
-  chunks: readonly WorkerChunk[],
+  chunks: readonly WhisperChunk[],
 ): MulticamTranscriptSegment[] {
   return chunks.flatMap((chunk) => {
     const text = chunk.text.trim();
@@ -27,48 +23,30 @@ export async function transcribeMulticamChannels(
     onStatus?: (angleId: string, message: string) => void;
   } = {},
 ): Promise<Record<string, MulticamTranscriptSegment[]>> {
-  const worker = new Worker(
-    new URL("../workers/whisper-worker.ts", import.meta.url),
-    { type: "module" },
-  );
-  try {
-    const transcripts: Record<string, MulticamTranscriptSegment[]> = {};
-    for (const [angleId, buffer] of buffers) {
-      const requestId = crypto.randomUUID();
-      options.onStatus?.(angleId, "正在加载本地 Whisper 模型…");
-      const result = await new Promise<{ chunks: WorkerChunk[] }>((resolve, reject) => {
-        const handleMessage = (event: MessageEvent<Record<string, unknown>>) => {
-          if (event.data.requestId !== requestId) return;
-          const type = event.data.type;
-          if (type === "model-progress") {
-            const progress = Number(event.data.progress ?? 0);
-            options.onStatus?.(
-              angleId,
-              `正在加载本地 Whisper 模型 · ${Math.round((progress > 1 ? progress / 100 : progress) * 100)}%`,
-            );
-          } else if (type === "transcription-progress") {
-            options.onStatus?.(angleId, "正在本地转写…");
-          } else if (type === "result") {
-            worker.removeEventListener("message", handleMessage);
-            resolve({ chunks: (event.data.chunks as WorkerChunk[] | undefined) ?? [] });
-          } else if (type === "error") {
-            worker.removeEventListener("message", handleMessage);
-            reject(new Error(String(event.data.message ?? "本地转写失败。")));
-          }
-        };
-        worker.addEventListener("message", handleMessage);
-        worker.postMessage({
-          requestId,
-          type: "transcribe",
-          audio: audioBufferToWhisperSamples(buffer),
-          model: options.model ?? "fast",
-          language: options.language,
-        });
-      });
-      transcripts[angleId] = whisperChunksToMulticamTranscript(result.chunks);
-    }
-    return transcripts;
-  } finally {
-    worker.terminate();
+  // Share the single Whisper worker/model across multicam and caption
+  // analyses; the client keeps it warm and releases it after 120s idle.
+  const client = getWhisperWorkerClient();
+  const transcripts: Record<string, MulticamTranscriptSegment[]> = {};
+  for (const [angleId, buffer] of buffers) {
+    options.onStatus?.(angleId, "正在加载本地 Whisper 模型…");
+    const result = await client.request({
+      type: "transcribe",
+      audio: audioBufferToWhisperSamples(buffer),
+      model: options.model ?? "fast",
+      language: options.language,
+      onProgress: (event) => {
+        if (event.type === "model-progress") {
+          const progress = Number(event.progress ?? 0);
+          options.onStatus?.(
+            angleId,
+            `正在加载本地 Whisper 模型 · ${Math.round((progress > 1 ? progress / 100 : progress) * 100)}%`,
+          );
+        } else if (event.type === "transcription-progress") {
+          options.onStatus?.(angleId, "正在本地转写…");
+        }
+      },
+    });
+    transcripts[angleId] = whisperChunksToMulticamTranscript(result.chunks ?? []);
   }
+  return transcripts;
 }
