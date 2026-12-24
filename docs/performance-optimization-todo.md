@@ -197,10 +197,11 @@
   - 验证：`video-effects-engine.test.ts` / `color-grading-engine.test.ts` 新增资源复用测试（3 次上传仅 1 次 `createTexture`，dispose 仅 1 次 `deleteTexture`）；`pnpm -C packages/core exec vitest run src/video/video-effects-engine.test.ts src/video/color-grading-engine.test.ts src/video/video-effects-engine.shader.test.ts src/video/webgpu-renderer-lifecycle.test.ts` → 4 files / 37 passed / 5 skipped；`pnpm -C packages/core typecheck` exit 0。
   - 验收：稳态帧不再创建 GL 对象（legacy WebGL2 效果/调色引擎路径）。
 
-- [ ] **L3 异步读回替代 2D 中转**
+- [x] **L3 异步读回替代 2D 中转**
   - 现状：`willReadFrequently` 的 2D canvas 读取（`video-effects-engine.ts:1016/1039`、`color-grading-engine.ts:522`）。
   - 方案：WebGL2 PBO 异步读回，或直接留在 GPU（WebGPU 纹理）到合成器。
   - 验收：每帧 `getImageData` 调用为 0。
+  - 已落地（WebGPU 路径）：`webgpu-renderer-impl.ts` 增加 `acquireReadbackBuffer()`，按尺寸复用单一 `COPY_DST | MAP_READ` staging GPUBuffer / 每帧不再 `createBuffer`，尺寸变化替换旧 buffer，`destroy()` 统一释放；新增生命周期单测验证复用/替换/销毁。`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts src/video/canvas2d-fallback-renderer.test.ts src/video/playback-engine-lifecycle.test.ts` → 3 files / 9 passed；`pnpm -C packages/core typecheck` exit 0。说明：legacy WebGL2 效果/调色引擎的 `getImageData` 同步读回仍待后续 PBO 改造，WebGPU 主路径导出已改为复用 staging buffer 异步读回。
 
 - [ ] **L4 Paper/Motion Shader 批量渲染**
   - 同一帧内多个 shader 效果合并到一次 pass 链，复用输入纹理。

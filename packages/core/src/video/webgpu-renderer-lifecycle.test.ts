@@ -95,6 +95,47 @@ describe("WebGPURenderer lifecycle", () => {
     expect(internal.attemptDeviceRecreation).toHaveBeenCalledOnce();
   });
 
+  it("reuses the readback staging buffer and destroys it on teardown (L3)", () => {
+    vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
+    vi.stubGlobal("GPUBufferUsage", { COPY_DST: 8, MAP_READ: 1 });
+    const created: Array<{ size: number; destroy: ReturnType<typeof vi.fn> }> = [];
+    const device = {
+      lost: new Promise<GPUDeviceLostInfo>(() => undefined),
+      destroy: vi.fn(),
+      createBuffer: vi.fn((desc: { size: number }) => {
+        const buffer = { size: desc.size, destroy: vi.fn() };
+        created.push(buffer);
+        return buffer;
+      }),
+    } as unknown as GPUDevice;
+    const renderer = new WebGPURenderer({
+      canvas: {} as HTMLCanvasElement,
+      width: 64,
+      height: 32,
+    });
+    const internal = renderer as unknown as {
+      device: GPUDevice | null;
+      acquireReadbackBuffer: (size: number) => GPUBuffer;
+      readbackBuffer: GPUBuffer | null;
+    };
+    internal.device = device;
+
+    const first = internal.acquireReadbackBuffer(8192);
+    const second = internal.acquireReadbackBuffer(8192);
+    expect(second).toBe(first);
+    expect(device.createBuffer).toHaveBeenCalledOnce();
+    expect(created[0].size).toBe(8192);
+
+    const resized = internal.acquireReadbackBuffer(16384);
+    expect(resized).not.toBe(first);
+    expect(created[0].destroy).toHaveBeenCalledOnce();
+    expect(device.createBuffer).toHaveBeenCalledTimes(2);
+
+    renderer.destroy();
+    expect(created[1].destroy).toHaveBeenCalledOnce();
+    expect(internal.readbackBuffer).toBeNull();
+  });
+
   it("keeps device-lost listeners when recreating the device", async () => {
     vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
     const device = {

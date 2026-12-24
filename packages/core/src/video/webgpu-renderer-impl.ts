@@ -35,6 +35,10 @@ export class WebGPURenderer implements Renderer {
   private frameBuffers: GPUTexture[] = [];
   private currentFrameBuffer = 0;
 
+  // Reusable staging buffer for GPU -> CPU readback (avoids per-frame alloc)
+  private readbackBuffer: GPUBuffer | null = null;
+  private readbackBufferSize = 0;
+
   // Pipeline resources
   private compositePipeline: GPURenderPipeline | null = null;
   private transformPipeline: GPURenderPipeline | null = null;
@@ -543,6 +547,13 @@ export class WebGPURenderer implements Renderer {
       this.currentFrameTexture = null;
     }
 
+    // Destroy reusable readback staging buffer
+    if (this.readbackBuffer) {
+      this.readbackBuffer.destroy();
+      this.readbackBuffer = null;
+    }
+    this.readbackBufferSize = 0;
+
     // Destroy uniform buffers
     this.layerUniformBuffer?.destroy();
     this.transformUniformBuffer?.destroy();
@@ -636,13 +647,11 @@ export class WebGPURenderer implements Renderer {
     const commandBuffer = commandEncoder.finish();
     this.device.queue.submit([commandBuffer]);
 
-    // Use mapAsync to ensure GPU work is done
-    // Create a staging buffer to read back the frame from the frame buffer (not swap chain)
+    // Use mapAsync to ensure GPU work is done.
+    // Reuse one staging buffer across frames instead of allocating/destroying
+    // a fresh GPUBuffer on every readback (L3: removes per-frame GPU churn).
     const bytesPerRow = Math.ceil((this.width * 4) / 256) * 256;
-    const buffer = this.device.createBuffer({
-      size: bytesPerRow * this.height,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-    });
+    const buffer = this.acquireReadbackBuffer(bytesPerRow * this.height);
 
     const copyEncoder = this.device.createCommandEncoder();
     copyEncoder.copyTextureToBuffer(
@@ -670,8 +679,9 @@ export class WebGPURenderer implements Renderer {
       );
     }
 
+    // Keep the staging buffer alive (unmapped) for the next frame; it is
+    // destroyed in destroy() or re-created only when the required size changes.
     buffer.unmap();
-    buffer.destroy();
 
     const imageData = new ImageData(dstData, this.width, this.height);
     this.lastRenderTime = performance.now() - startTime;
@@ -679,6 +689,27 @@ export class WebGPURenderer implements Renderer {
     return createImageBitmap(imageData, {
       premultiplyAlpha: "premultiply",
     });
+  }
+
+  /** Return a staging buffer of `size` bytes, reusing the cached one when possible. */
+  private acquireReadbackBuffer(size: number): GPUBuffer {
+    if (!this.device) throw new Error("WebGPU device not available");
+    if (this.readbackBuffer && this.readbackBufferSize === size) {
+      return this.readbackBuffer;
+    }
+    if (this.readbackBuffer) {
+      this.readbackBuffer.destroy();
+      this.readbackBuffer = null;
+      this.readbackBufferSize = 0;
+    }
+    const buffer = this.device.createBuffer({
+      size,
+      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+      label: "Frame Readback Staging Buffer",
+    });
+    this.readbackBuffer = buffer;
+    this.readbackBufferSize = size;
+    return buffer;
   }
 
   private renderLayersToPass(renderPass: GPURenderPassEncoder): void {
