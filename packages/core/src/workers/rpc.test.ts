@@ -165,6 +165,128 @@ describe("WorkerRpcClient", () => {
     await expect(pending).rejects.toThrow("disposed");
     expect(FakeWorker.last().terminated).toBe(true);
   });
+
+  it("reports worker health, backlog and fallback counters", async () => {
+    const client = createClient();
+    const first = client.request(1);
+    const second = client.request(2);
+    expect(client.stats()).toMatchObject({
+      label: "worker-rpc",
+      workerAvailable: true,
+      usingWorker: true,
+      requests: 2,
+      workerStarts: 1,
+      pending: 2,
+      peakPending: 2,
+    });
+
+    const worker = FakeWorker.last();
+    worker.respond(worker.posted[0].id, 2);
+    worker.respond(worker.posted[1].id, 4);
+    await expect(Promise.all([first, second])).resolves.toEqual([2, 4]);
+    expect(client.stats()).toMatchObject({ pending: 0, inlineFallbacks: 0 });
+    client.dispose();
+  });
+
+  it("records why inline fallback happened when Worker is unavailable", async () => {
+    vi.unstubAllGlobals();
+    const events: unknown[] = [];
+    const client = new WorkerRpcClient<number, number>({
+      createWorker: () => new FakeWorker() as unknown as Worker,
+      execute: (n) => n * 2,
+      label: "test-rpc",
+      onEvent: (event) => events.push(event),
+    });
+    await expect(client.request(5)).resolves.toBe(10);
+    expect(client.stats()).toMatchObject({
+      label: "test-rpc",
+      workerAvailable: false,
+      usingWorker: false,
+      inlineFallbacks: 1,
+      lastFallbackReason: "Worker API unavailable in this environment",
+    });
+    expect(events).toContainEqual(expect.objectContaining({ label: "test-rpc", event: "worker-unavailable" }));
+  });
+
+  it("counts worker start failures and postMessage failures with fallback", async () => {
+    const started = new WorkerRpcClient<number, number>({
+      createWorker: () => {
+        throw new Error("blocked");
+      },
+      execute: (n) => n + 1,
+      onEvent: () => undefined,
+    });
+    await expect(started.request(3)).resolves.toBe(4);
+    expect(started.stats()).toMatchObject({
+      workerStarts: 1,
+      workerStartFailures: 1,
+      inlineFallbacks: 1,
+    });
+    expect(started.stats().lastFallbackReason).toContain("worker start failed: blocked");
+
+    class ThrowingWorker extends FakeWorker {
+      override postMessage(): void {
+        throw new Error("data clone error");
+      }
+    }
+    const postFailed = new WorkerRpcClient<number, number>({
+      createWorker: () => new ThrowingWorker() as unknown as Worker,
+      execute: (n) => n * 10,
+      onEvent: () => undefined,
+    });
+    await expect(postFailed.request(2)).resolves.toBe(20);
+    expect(postFailed.stats()).toMatchObject({
+      postMessageFailures: 1,
+      inlineFallbacks: 1,
+      peakPending: 1,
+    });
+  });
+
+  it("counts worker failures, handler errors and timeouts", async () => {
+    const events: Array<Record<string, unknown>> = [];
+    const client = new WorkerRpcClient<number, number>({
+      createWorker: () => new FakeWorker() as unknown as Worker,
+      execute: (n) => n + 1,
+      label: "stats-rpc",
+      onEvent: (event) => events.push(event as unknown as Record<string, unknown>),
+    });
+    const pending = client.request(4);
+    const worker = FakeWorker.last();
+    worker.onmessage?.({
+      data: { type: "rpc-response", id: worker.posted[0].id, ok: false, error: "boom" },
+    } as MessageEvent);
+    await expect(pending).rejects.toThrow("boom");
+    expect(client.stats()).toMatchObject({ handlerErrors: 1 });
+    const second = client.request(1);
+    worker.respond(worker.posted[1].id, 2);
+    await expect(second).resolves.toBe(2);
+    worker.fail("worker died");
+    await expect(client.request(5)).resolves.toBe(6);
+    expect(client.stats()).toMatchObject({
+      workerFailures: 1,
+      inlineFallbacks: 1,
+      peakPending: 1,
+    });
+    expect(events).toContainEqual(expect.objectContaining({ label: "stats-rpc", event: "worker-failed", reason: "worker died" }));
+    client.dispose();
+
+    vi.useFakeTimers();
+    try {
+      const timed = new WorkerRpcClient<number, number>({
+        createWorker: () => new FakeWorker() as unknown as Worker,
+        execute: (n) => n,
+        timeoutMs: 1000,
+        onEvent: () => undefined,
+      });
+      const stuck = timed.request(1);
+      vi.advanceTimersByTime(1001);
+      await expect(stuck).rejects.toThrow("timed out");
+      expect(timed.stats()).toMatchObject({ timeouts: 1, pending: 0 });
+      timed.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe("serveRpc", () => {

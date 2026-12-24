@@ -73,6 +73,41 @@ export function serveRpc<TRequest, TResponse>(
   };
 }
 
+export interface WorkerRpcLogEvent {
+  /** Stable log namespace; defaults to `worker-rpc`. */
+  label: string;
+  event:
+    | "worker-start-failed"
+    | "worker-unavailable"
+    | "worker-failed"
+    | "worker-timeout"
+    | "post-message-failed"
+    | "handler-error"
+    | "inline-fallback";
+  reason?: string;
+  requestId?: number;
+  inlineFallbacks: number;
+  timeouts: number;
+  peakPending: number;
+}
+
+export interface WorkerRpcStats {
+  label: string;
+  workerAvailable: boolean;
+  usingWorker: boolean;
+  requests: number;
+  workerStarts: number;
+  workerStartFailures: number;
+  workerFailures: number;
+  handlerErrors: number;
+  timeouts: number;
+  postMessageFailures: number;
+  inlineFallbacks: number;
+  pending: number;
+  peakPending: number;
+  lastFallbackReason?: string;
+}
+
 export interface WorkerRpcClientOptions<TRequest, TResponse> {
   /** Creates the worker. Called lazily on the first request. */
   createWorker: () => Worker;
@@ -85,6 +120,13 @@ export interface WorkerRpcClientOptions<TRequest, TResponse> {
    * Only valid for pure/replayable kernels. Defaults to true.
    */
   fallbackOnWorkerFailure?: boolean;
+  /** Log namespace for structured worker diagnostics. */
+  label?: string;
+  /**
+   * Structured diagnostics sink. Defaults to `console.warn` with a single
+   * JSON line prefixed by `[${label}]` so logs stay greppable.
+   */
+  onEvent?: (event: WorkerRpcLogEvent) => void;
 }
 
 interface PendingRequest<TRequest, TResponse> {
@@ -96,6 +138,7 @@ interface PendingRequest<TRequest, TResponse> {
 
 export class WorkerRpcClient<TRequest, TResponse> {
   private readonly options: WorkerRpcClientOptions<TRequest, TResponse>;
+  private readonly label: string;
   private worker: Worker | null = null;
   private workerFailed = false;
   private nextRequestId = 1;
@@ -103,9 +146,22 @@ export class WorkerRpcClient<TRequest, TResponse> {
     number,
     PendingRequest<TRequest, TResponse>
   >();
+  private readonly counters = {
+    requests: 0,
+    workerStarts: 0,
+    workerStartFailures: 0,
+    workerFailures: 0,
+    handlerErrors: 0,
+    timeouts: 0,
+    postMessageFailures: 0,
+    inlineFallbacks: 0,
+    peakPending: 0,
+  };
+  private lastFallbackReason: string | undefined;
 
   constructor(options: WorkerRpcClientOptions<TRequest, TResponse>) {
     this.options = options;
+    this.label = options.label?.trim() || "worker-rpc";
   }
 
   /** True while requests are actually handled off the main thread. */
@@ -113,11 +169,44 @@ export class WorkerRpcClient<TRequest, TResponse> {
     return this.worker !== null && !this.workerFailed;
   }
 
+  /** Snapshot of worker health/fallback counters for diagnostics and tests. */
+  stats(): WorkerRpcStats {
+    return {
+      label: this.label,
+      workerAvailable: typeof Worker !== "undefined",
+      usingWorker: this.usingWorker,
+      requests: this.counters.requests,
+      workerStarts: this.counters.workerStarts,
+      workerStartFailures: this.counters.workerStartFailures,
+      workerFailures: this.counters.workerFailures,
+      handlerErrors: this.counters.handlerErrors,
+      timeouts: this.counters.timeouts,
+      postMessageFailures: this.counters.postMessageFailures,
+      inlineFallbacks: this.counters.inlineFallbacks,
+      pending: this.pending.size,
+      peakPending: this.counters.peakPending,
+      ...(this.lastFallbackReason ? { lastFallbackReason: this.lastFallbackReason } : {}),
+    };
+  }
+
   async request(request: TRequest): Promise<TResponse> {
-    if (!this.canUseWorker()) return this.options.execute(request);
+    this.counters.requests += 1;
+    if (!this.canUseWorker()) {
+      const reason =
+        typeof Worker === "undefined"
+          ? "Worker API unavailable in this environment"
+          : this.lastFallbackReason ?? "worker already failed";
+      this.emitEvent("worker-unavailable", { reason });
+      return this.runInline(request, reason);
+    }
 
     const worker = this.ensureWorker();
-    if (!worker) return this.options.execute(request);
+    if (!worker) {
+      return this.runInline(
+        request,
+        this.lastFallbackReason ?? "worker creation failed",
+      );
+    }
 
     const id = this.nextRequestId++;
     return new Promise<TResponse>((resolve, reject) => {
@@ -126,13 +215,18 @@ export class WorkerRpcClient<TRequest, TResponse> {
         timeoutMs > 0
           ? setTimeout(() => {
               this.pending.delete(id);
-              reject(
-                new Error(`Worker request timed out after ${timeoutMs}ms`),
-              );
+              this.counters.timeouts += 1;
+              const reason = `Worker request timed out after ${timeoutMs}ms`;
+              this.emitEvent("worker-timeout", { reason, requestId: id });
+              reject(new Error(reason));
             }, timeoutMs)
           : null;
 
       this.pending.set(id, { request, resolve, reject, timer });
+      this.counters.peakPending = Math.max(
+        this.counters.peakPending,
+        this.pending.size,
+      );
 
       try {
         const message: RpcRequestMessage<TRequest> = {
@@ -141,11 +235,17 @@ export class WorkerRpcClient<TRequest, TResponse> {
           request,
         };
         worker.postMessage(message);
-      } catch {
+      } catch (error) {
         // Structured clone failed: keep the caller working on this thread.
         this.pending.delete(id);
         if (timer) clearTimeout(timer);
-        Promise.resolve(this.options.execute(request)).then(resolve, reject);
+        this.counters.postMessageFailures += 1;
+        const reason =
+          error instanceof Error ? error.message : "postMessage failed";
+        this.emitEvent("post-message-failed", { reason, requestId: id });
+        Promise.resolve()
+          .then(() => this.runInline(request, `postMessage failed: ${reason}`))
+          .then(resolve, reject);
       }
     });
   }
@@ -161,12 +261,42 @@ export class WorkerRpcClient<TRequest, TResponse> {
     this.pending.clear();
   }
 
+  private runInline(request: TRequest, reason: string): Promise<TResponse> {
+    this.counters.inlineFallbacks += 1;
+    this.lastFallbackReason = reason;
+    this.emitEvent("inline-fallback", { reason });
+    return Promise.resolve().then(() => this.options.execute(request));
+  }
+
+  private emitEvent(
+    event: WorkerRpcLogEvent["event"],
+    detail: { reason?: string; requestId?: number } = {},
+  ): void {
+    const payload: WorkerRpcLogEvent = {
+      label: this.label,
+      event,
+      ...(detail.reason ? { reason: detail.reason } : {}),
+      ...(detail.requestId !== undefined ? { requestId: detail.requestId } : {}),
+      inlineFallbacks: this.counters.inlineFallbacks,
+      timeouts: this.counters.timeouts,
+      peakPending: this.counters.peakPending,
+    };
+    if (this.options.onEvent) {
+      this.options.onEvent(payload);
+      return;
+    }
+    if (typeof console !== "undefined" && typeof console.warn === "function") {
+      console.warn(`[${this.label}] ${JSON.stringify(payload)}`);
+    }
+  }
+
   private canUseWorker(): boolean {
     return !this.workerFailed && typeof Worker !== "undefined";
   }
 
   private ensureWorker(): Worker | null {
     if (this.worker) return this.worker;
+    this.counters.workerStarts += 1;
     try {
       const worker = this.options.createWorker();
       worker.onmessage = (event: MessageEvent) => this.handleMessage(event);
@@ -178,8 +308,12 @@ export class WorkerRpcClient<TRequest, TResponse> {
       };
       this.worker = worker;
       return worker;
-    } catch {
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.counters.workerStartFailures += 1;
       this.workerFailed = true;
+      this.lastFallbackReason = `worker start failed: ${reason}`;
+      this.emitEvent("worker-start-failed", { reason });
       return null;
     }
   }
@@ -197,7 +331,10 @@ export class WorkerRpcClient<TRequest, TResponse> {
     if (message.ok) {
       pending.resolve(message.result as TResponse);
     } else {
-      pending.reject(new Error(message.error || "Worker request failed"));
+      this.counters.handlerErrors += 1;
+      const reason = message.error || "Worker request failed";
+      this.emitEvent("handler-error", { reason, requestId: message.id });
+      pending.reject(new Error(reason));
     }
   }
 
@@ -205,11 +342,16 @@ export class WorkerRpcClient<TRequest, TResponse> {
     this.workerFailed = true;
     this.worker?.terminate();
     this.worker = null;
+    this.counters.workerFailures += 1;
+    this.lastFallbackReason = `worker failed: ${reason}`;
+    this.emitEvent("worker-failed", { reason });
 
     const fallbackOnFailure = this.options.fallbackOnWorkerFailure ?? true;
     for (const pending of this.pending.values()) {
       if (pending.timer) clearTimeout(pending.timer);
       if (fallbackOnFailure) {
+        this.counters.inlineFallbacks += 1;
+        this.emitEvent("inline-fallback", { reason: this.lastFallbackReason });
         Promise.resolve()
           .then(() => this.options.execute(pending.request))
           .then(pending.resolve, pending.reject);

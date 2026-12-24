@@ -224,7 +224,7 @@
 
 - [x] **P2-01** 启动/停止/状态脚本统一（`start.sh` / `stop.sh` / 状态面板），避免手动 nohup 与端口冲突（本机另有 `ai-racing-postgres-1:55432` 注意隔离）
 - [x] **P2-02** GPU 资源锁观测：确认 ComfyUI / FastMetal / indexTTS2 串行排队可视化，任务日志记录持锁与等待时间
-- [ ] **P2-03** 性能 backlog（`docs/performance-optimization-todo.md`）：worker pool、特效/遮罩/AI worker、AudioWorklet、ffmpeg.wasm 本地化/多线程、SIMD DSP 分阶段推进（本轮增补 M6 基准；其余分阶段 backlog 待继续）
+- [ ] **P2-03** 性能 backlog（`docs/performance-optimization-todo.md`）：worker pool、特效/遮罩/AI worker、AudioWorklet、ffmpeg.wasm 本地化/多线程、SIMD DSP 分阶段推进（已增补 M6 基准 + `rpc.ts` W7 Worker 可观测性/失败回退 `stats()/onEvent` 16 tests；其余 W1/W3/W4/W5/W6、A*/G*/L*/M2-M4/V* 分阶段 backlog 待继续）
 - [ ] **P2-04** 入口收敛 Phase 3/4（`docs/功能去重与入口收敛改造计划.md`）：归档 `packages/chattts`、脚本收敛、`check-entry-inventory` CI（本轮已补 `verify:entries` 守卫 + CI + `verify:tts` 统一入口；删除/归档旧包与服务需用户确认后再做）
 - [x] **P2-05** Electron 原生 FFmpeg 验收扩展到 Apple Silicon（当前 H2 仅 Intel 验收）；剪映草稿导出（P3-2）按需排期（本轮完成 Apple Silicon 验收；草稿导出仍按需排期）
 - [x] **P2-06** 建立月度环境巡检：磁盘（`/Volumes/HD`）、模型缓存、服务版本、外部源可达性

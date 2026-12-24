@@ -96,9 +96,10 @@
   - 方案：把 WASM DSP 装入 `effects-worklet-processor`，用环形缓冲与主线程通信。
   - 验收：播放时无音频 underrun；主线程 CPU 下降可测。
 
-- [ ] **W7 Worker 可观测性与失败回退**
-  - 在 `rpc.ts` 统计 worker 启动失败、超时、消息积压；统一日志字段。
-  - 验收：受限环境（无 Worker / 无 SAB）全部可回退，且报告原因。
+- [x] **W7 Worker 可观测性与失败回退**
+  - 已落地：`packages/core/src/workers/rpc.ts` 的 `WorkerRpcClient` 新增 `stats()` 快照（requests / workerStarts / workerStartFailures / workerFailures / handlerErrors / timeouts / postMessageFailures / inlineFallbacks / pending / peakPending / lastFallbackReason）与结构化日志事件 `WorkerRpcLogEvent`（label / event / reason / requestId / inlineFallbacks / timeouts / peakPending；默认 `console.warn("[label] {json}")`，可用 `onEvent` 接管）。
+  - 回退覆盖：无 `Worker` API、`createWorker()` 抛错、worker error/messageerror、`postMessage` 结构化克隆失败 → 自动 `execute()` 内联并记录 `lastFallbackReason`；超时与 handler error 计入统计并记录事件。
+  - 验证：`pnpm -C packages/core exec vitest run src/workers/rpc.test.ts src/workers/pool-size.test.ts` → 16 tests passed；`pnpm -C packages/core typecheck` exit 0。
 
 ---
 
