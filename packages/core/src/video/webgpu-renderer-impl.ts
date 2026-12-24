@@ -215,6 +215,7 @@ export class WebGPURenderer implements Renderer {
     console.error(
       "[WebGPURenderer] Failed to recreate device after multiple attempts",
     );
+    this.isDeviceLost = true;
     this.deviceRecreationInProgress = false;
   }
 
@@ -955,9 +956,18 @@ export class WebGPURenderer implements Renderer {
   }
 
   async recreateDevice(): Promise<boolean> {
+    // Keep UI/consumer listeners registered across a device replacement:
+    // destroy() tears down GPU resources and clears callbacks, so restore them
+    // (and re-attach device-loss handling happens inside initialize()).
+    const callbacks = this.deviceLostCallbacks;
+    const effectCallbacks = this.effectsChangeCallbacks;
     this.isDeviceLost = false;
     this.destroy();
-    return this.initialize();
+    this.deviceLostCallbacks = callbacks;
+    this.effectsChangeCallbacks = effectCallbacks;
+    const ok = await this.initialize();
+    if (!ok) this.isDeviceLost = true;
+    return ok;
   }
 
   resize(width: number, height: number): void {

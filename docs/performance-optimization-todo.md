@@ -180,9 +180,10 @@
   - 预览与导出都在 worker 内用 `OffscreenCanvas` 渲染；主线程只接收显示帧。
   - 验收：主线程帧耗时只含显示与 UI。
 
-- [ ] **G5 设备丢失与降级演练**
+- [x] **G5 设备丢失与降级演练**
   - 现状：`renderer-factory.ts`、`webgpu-renderer-impl.ts:171` 有 device.lost 处理。
   - 验收：模拟丢失后自动重建或降级，不白屏、不丢工程数据。
+  - 已加固（2026-12-25）：`WebGPURenderer.recreateDevice()` 重建前保留 `deviceLostCallbacks`/`effectsChangeCallbacks`（此前 `destroy()` 会清空监听，重建后再丢失无通知）；重建失败时设置 `isDeviceLost=true` 防止继续使用已失效设备；`attemptDeviceRecreation` 多轮失败后同样标记 lost。`webgpu-renderer-lifecycle.test.ts` 新增 2 个用例：意外 `device.lost` → 回调触发 + 尝试重建 + `isLost()`，以及重建保留监听/失败标记；3 tests 通过，`pnpm -C packages/core typecheck` exit 0。
 
 - [ ] **L1 共享 WebGL 上下文**
   - 现状：`video-effects-engine.ts:492`、`color-grading-engine.ts:326`、`motion-shader-renderer.ts` 各自建上下文。
@@ -238,6 +239,7 @@
 - [ ] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
 - [ ] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
       全绿，并在 M4 上重跑 P0 基准。
+  - 进展（2026-12-25，M6 32GB）：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict` exit 0（通过 24 · 警告 0 · 失败 0 · 跳过 1，/tmp/doctor-m4.txt），说明 arm64 检查项全绿；M4 真机与 M4 上的 P0 基准重采需在 M4 设备上补跑。
 - [ ] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
       与优化前逐帧 PSNR 在阈值内。
 - [x] **V5 文档收尾**：更新 `docs/local-stack.md` 的性能段落与 `skills/video-pipeline/skill.md`。
