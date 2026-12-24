@@ -6,6 +6,7 @@ import {
   type RpcResponseMessage,
   type RpcWorkerScope,
 } from "./rpc";
+import { TaskPriorityScheduler } from "./task-priority";
 
 class FakeWorker {
   static instances: FakeWorker[] = [];
@@ -286,6 +287,61 @@ describe("WorkerRpcClient", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("WorkerRpcClient task priority (M4)", () => {
+  beforeEach(() => {
+    FakeWorker.instances = [];
+    vi.stubGlobal("Worker", FakeWorker);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("queues background requests until the preview lease is released", async () => {
+    const scheduler = new TaskPriorityScheduler();
+    const client = new WorkerRpcClient<number, number>({
+      createWorker: () => new FakeWorker() as unknown as Worker,
+      execute: (n) => n + 100,
+      scheduler,
+      onEvent: () => undefined,
+    });
+    const lease = scheduler.beginForeground("preview");
+    const pending = client.request(1, { priority: "background" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(client.stats()).toMatchObject({ requests: 1, workerStarts: 0, pending: 0 });
+    expect(scheduler.stats()).toMatchObject({ waitingBackground: 1, backgroundWaited: 1 });
+
+    scheduler.releaseLease(lease);
+    await vi.waitFor(() => {
+      expect(client.stats().workerStarts).toBe(1);
+    });
+    const worker = FakeWorker.last();
+    worker.respond(worker.posted[0].id, 2);
+    await expect(pending).resolves.toBe(2);
+    expect(scheduler.stats()).toMatchObject({ completed: 1, waitingBackground: 0 });
+    client.dispose();
+  });
+
+  it("aborts a queued background request when its signal fires", async () => {
+    const scheduler = new TaskPriorityScheduler();
+    const created = vi.fn(() => new FakeWorker() as unknown as Worker);
+    const client = new WorkerRpcClient<number, number>({
+      createWorker: created,
+      execute: (n) => n,
+      scheduler,
+      onEvent: () => undefined,
+    });
+    const lease = scheduler.beginForeground("preview");
+    const controller = new AbortController();
+    const pending = client.request(3, { priority: "background", signal: controller.signal });
+    controller.abort();
+    await expect(pending).rejects.toThrow("aborted");
+    expect(created).not.toHaveBeenCalled();
+    scheduler.releaseLease(lease);
+    client.dispose();
   });
 });
 

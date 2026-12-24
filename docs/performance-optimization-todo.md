@@ -228,9 +228,10 @@
   - 验收：峰值内存不超过档位预算。
   - 已落地（2026-12-25）：新增 `packages/core/src/export/export-gate.ts`（`ExportGate` 单活跃 lease，`tryAcquire/current/release/isActive`，旧 lease 不能释放新导出）；`export-engine.ts` 的视频导出、音频导出、图片序列导出统一经 `exportGate` 串行，并修复 `exportImageSequence` 原先不检查已在运行的导出（会覆盖 `currentExport/abortController`）的并发漏洞；所有 `finally` 只释放自身 lease，异常/取消后可重试。新增 `export-gate.test.ts` 2 tests 及 `export-engine.test.ts` “serialized heavy stages (M3)” 并发拒绝 test；`pnpm -C packages/core exec vitest run src/export/export-gate.test.ts src/export/export-engine.test.ts` → 2 files / 54 tests passed，`pnpm -C packages/core typecheck` exit 0。峰值内存实测受 M6 单机运行环境影响，后续纳入压测脚本。
 
-- [ ] **M4 任务优先级**
+- [x] **M4 任务优先级**
   - 预览 > 交互 > 后台分析（Whisper/分割/缩略图）；后台任务让出 worker 与 GPU。
   - 验收：后台分析时预览帧率下降 <10%。
+  - 已落地（2026-12-25）：新增 `packages/core/src/workers/task-priority.ts`（`TaskPriority = preview|interactive|background` + 等级表；`TaskPriorityScheduler` 支持 `beginForeground()/releaseLease()` 租约、`canRun()`、`waitUntilForegroundIdle(signal)`、`run(priority, task, {signal})`、`stats()`；后台任务在任意前台租约存在时等待，AbortSignal 可取消等待，旧租约释放幂等）。接入三处：(1) `WorkerRpcClient.request(request, {priority?, signal?})` 默认 `interactive`，`background` 任务在前台播放期间延迟 `postMessage`/inline 执行，支持注入 `scheduler`；(2) `WhisperWorkerClient.request()` 默认 `background` 优先级，共享同一调度器，预览播放时字幕/多机位分析与 worker 创建延后，空闲/暂停后自动继续；(3) `PlaybackEngine.setState()` 在 `playing` 获取 `preview` 前台租约，暂停/停止/`dispose()`/seek 等非播放状态释放，后台分析自动恢复。测试：新增 `task-priority.test.ts` 5 tests；`rpc.test.ts` 新增后台排队+中止 2 tests；`playback-engine-lifecycle.test.ts` 新增租约持有/释放 1 test；`whisper-client.test.ts` 新增延迟派发 1 test。验证：`pnpm -C packages/core exec vitest run src/workers/task-priority.test.ts src/workers/rpc.test.ts src/video/playback-engine-lifecycle.test.ts` → 3 files / 24 tests passed；`pnpm -C apps/web exec vitest run src/workers/whisper-client.test.ts src/services/multicam-transcription.test.ts` → 2 files / 5 tests passed；`pnpm -C packages/core typecheck`、`pnpm -C apps/web typecheck` 均 exit 0。后台分析时预览帧率 <10% 的自动化对比需浏览器/压测脚本进一步采样。
 
 ---
 

@@ -6,6 +6,11 @@
  * workers are unavailable (SSR, unit tests, restricted embeds) or the worker
  * fails, so callers never have to branch on the environment.
  */
+import {
+  getDefaultTaskPriorityScheduler,
+  type TaskPriority,
+  type TaskPriorityScheduler,
+} from "./task-priority";
 
 export interface RpcRequestMessage<TRequest> {
   type: "rpc-request";
@@ -127,6 +132,14 @@ export interface WorkerRpcClientOptions<TRequest, TResponse> {
    * JSON line prefixed by `[${label}]` so logs stay greppable.
    */
   onEvent?: (event: WorkerRpcLogEvent) => void;
+  /** Priority scheduler shared with playback/background analysis (M4). */
+  scheduler?: TaskPriorityScheduler;
+}
+
+export interface WorkerRpcRequestOptions {
+  /** Defaults to `interactive`; `background` yields while preview plays. */
+  priority?: TaskPriority;
+  signal?: AbortSignal;
 }
 
 interface PendingRequest<TRequest, TResponse> {
@@ -139,6 +152,7 @@ interface PendingRequest<TRequest, TResponse> {
 export class WorkerRpcClient<TRequest, TResponse> {
   private readonly options: WorkerRpcClientOptions<TRequest, TResponse>;
   private readonly label: string;
+  private readonly scheduler: TaskPriorityScheduler;
   private worker: Worker | null = null;
   private workerFailed = false;
   private nextRequestId = 1;
@@ -162,6 +176,7 @@ export class WorkerRpcClient<TRequest, TResponse> {
   constructor(options: WorkerRpcClientOptions<TRequest, TResponse>) {
     this.options = options;
     this.label = options.label?.trim() || "worker-rpc";
+    this.scheduler = options.scheduler ?? getDefaultTaskPriorityScheduler();
   }
 
   /** True while requests are actually handled off the main thread. */
@@ -189,8 +204,20 @@ export class WorkerRpcClient<TRequest, TResponse> {
     };
   }
 
-  async request(request: TRequest): Promise<TResponse> {
+  async request(
+    request: TRequest,
+    requestOptions: WorkerRpcRequestOptions = {},
+  ): Promise<TResponse> {
     this.counters.requests += 1;
+    const priority = requestOptions.priority ?? "interactive";
+    return this.scheduler.run(
+      priority,
+      () => this.dispatch(request),
+      { signal: requestOptions.signal },
+    );
+  }
+
+  private dispatch(request: TRequest): Promise<TResponse> {
     if (!this.canUseWorker()) {
       const reason =
         typeof Worker === "undefined"

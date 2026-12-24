@@ -1,6 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { PlaybackEngine, type PlaybackEngineConfig } from "./playback-engine";
 import { FrameRingBuffer } from "./frame-ring-buffer";
+import {
+  getDefaultTaskPriorityScheduler,
+  resetDefaultTaskPriorityScheduler,
+} from "../workers/task-priority";
+
+afterEach(() => {
+  resetDefaultTaskPriorityScheduler();
+});
 
 function fakeBitmap() {
   const bitmap = {
@@ -101,6 +109,30 @@ describe("PlaybackEngine frame lifecycle (M2)", () => {
     expect(frames[9].close).not.toHaveBeenCalled();
     priv.clearBuffer();
     expect(frames[9].close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PlaybackEngine foreground priority lease (M4)", () => {
+  it("holds a preview lease only while playing and releases on stop/dispose", () => {
+    const engine = new PlaybackEngine();
+    const priv = engine as unknown as {
+      setState: (state: "idle" | "buffering" | "playing" | "paused" | "seeking") => void;
+    };
+    const scheduler = getDefaultTaskPriorityScheduler();
+    expect(scheduler.isForegroundActive()).toBe(false);
+
+    priv.setState("playing");
+    expect(scheduler.stats()).toMatchObject({ foregroundActive: true, foregroundLeases: 1 });
+    priv.setState("paused");
+    expect(scheduler.isForegroundActive()).toBe(false);
+    priv.setState("playing");
+    priv.setState("buffering");
+    expect(scheduler.isForegroundActive()).toBe(false);
+
+    priv.setState("playing");
+    engine.dispose();
+    expect(scheduler.isForegroundActive()).toBe(false);
+    expect(scheduler.stats().foregroundLeases).toBe(0);
   });
 });
 

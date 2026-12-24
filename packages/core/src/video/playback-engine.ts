@@ -1,5 +1,9 @@
 import type { MediaItem } from "../types/project";
 import { findLastIndexAtOrBefore } from "./frame-buffer-search";
+import {
+  getDefaultTaskPriorityScheduler,
+  type TaskPriorityLease,
+} from "../workers/task-priority";
 
 export type PlaybackEngineState =
   | "idle"
@@ -62,6 +66,8 @@ export class PlaybackEngine {
   // Decoding worker
   private decodingActive = false;
   private decodingAbortController: AbortController | null = null;
+  // Foreground playback lease so background analysis yields (M4).
+  private foregroundLease: TaskPriorityLease | null = null;
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
@@ -553,6 +559,15 @@ export class PlaybackEngine {
 
   private setState(state: PlaybackEngineState): void {
     this.state = state;
+    const scheduler = getDefaultTaskPriorityScheduler();
+    if (state === "playing") {
+      if (!this.foregroundLease) {
+        this.foregroundLease = scheduler.beginForeground("preview");
+      }
+    } else if (this.foregroundLease) {
+      scheduler.releaseLease(this.foregroundLease);
+      this.foregroundLease = null;
+    }
     this.config?.onStateChange?.(state);
   }
 

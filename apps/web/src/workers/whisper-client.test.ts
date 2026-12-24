@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TaskPriorityScheduler } from "@openreel/core";
 import { WhisperWorkerClient } from "./whisper-client";
 
 class FakeWorker {
@@ -97,6 +98,33 @@ describe("WhisperWorkerClient", () => {
     const secondId = String(workers[1]?.posted[0]?.payload.requestId);
     workers[1]?.emit({ requestId: secondId, type: "ready", model: "fast", backend: "wasm" });
     await second;
+    client.terminate();
+  });
+
+  it("defers background analysis until preview playback releases its lease (M4)", async () => {
+    const scheduler = new TaskPriorityScheduler();
+    const workers: FakeWorker[] = [];
+    const client = new WhisperWorkerClient({
+      idleTimeoutMs: 5_000,
+      scheduler,
+      createWorker: () => {
+        const worker = new FakeWorker();
+        workers.push(worker);
+        return worker as unknown as Worker;
+      },
+    });
+    const lease = scheduler.beginForeground("preview");
+    const pending = client.request({ type: "load", model: "fast" });
+    await Promise.resolve();
+    expect(workers).toHaveLength(0);
+    expect(scheduler.stats()).toMatchObject({ waitingBackground: 1, backgroundWaited: 1 });
+
+    scheduler.releaseLease(lease);
+    await vi.waitFor(() => expect(workers).toHaveLength(1));
+    const requestId = String(workers[0]?.posted[0]?.payload.requestId);
+    workers[0]?.emit({ requestId, type: "ready", model: "fast", backend: "wasm" });
+    await expect(pending).resolves.toEqual({ type: "ready", model: "fast", backend: "wasm" });
+    expect(scheduler.stats().completed).toBe(1);
     client.terminate();
   });
 

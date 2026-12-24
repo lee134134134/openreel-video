@@ -1,3 +1,8 @@
+import {
+  getDefaultTaskPriorityScheduler,
+  type TaskPriority,
+  type TaskPriorityScheduler,
+} from "@openreel/core";
 import type { WhisperModelKey } from "./whisper-models";
 
 export interface WhisperChunk {
@@ -16,6 +21,8 @@ export interface WhisperRequestOptions {
   language?: string;
   model?: WhisperModelKey;
   onProgress?: (event: WhisperProgressEvent) => void;
+  /** Defaults to `background` so captions yield while preview is playing. */
+  priority?: TaskPriority;
 }
 
 export interface WhisperResponse {
@@ -46,9 +53,17 @@ export class WhisperWorkerClient {
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly idleTimeoutMs: number;
   private readonly createWorker: () => Worker;
+  private readonly scheduler: TaskPriorityScheduler;
 
-  constructor(options: { idleTimeoutMs?: number; createWorker?: () => Worker } = {}) {
+  constructor(
+    options: {
+      idleTimeoutMs?: number;
+      createWorker?: () => Worker;
+      scheduler?: TaskPriorityScheduler;
+    } = {},
+  ) {
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
+    this.scheduler = options.scheduler ?? getDefaultTaskPriorityScheduler();
     this.createWorker =
       options.createWorker ??
       (() => {
@@ -62,6 +77,11 @@ export class WhisperWorkerClient {
   }
 
   request(options: WhisperRequestOptions): Promise<WhisperResponse> {
+    const priority = options.priority ?? "background";
+    return this.scheduler.run(priority, () => this.dispatch(options));
+  }
+
+  private dispatch(options: WhisperRequestOptions): Promise<WhisperResponse> {
     return new Promise<WhisperResponse>((resolve, reject) => {
       let worker: Worker;
       try {
