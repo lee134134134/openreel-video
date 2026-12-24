@@ -451,6 +451,26 @@ describe("ExportEngine", () => {
     });
   });
 
+  describe("serialized heavy stages (M3)", () => {
+    it("rejects image sequence export while another export holds the gate", async () => {
+      await exportEngine.initialize();
+      const gate = (exportEngine as unknown as { exportGate: { tryAcquire(): unknown; release(lease: unknown): boolean } }).exportGate;
+      const lease = gate.tryAcquire();
+      try {
+        const project = createMockProject();
+        const generator = exportEngine.exportImageSequence(project, { startFrame: 0, endFrame: 0 });
+        const next = await generator.next();
+        expect(next.done).toBe(true);
+        expect(next.value).toMatchObject({
+          success: false,
+          error: { code: "INVALID_SETTINGS", message: expect.stringContaining("already running") },
+        });
+      } finally {
+        gate.release(lease);
+      }
+    });
+  });
+
   describe("video export", () => {
     const writableStream = {
       seek: vi.fn().mockResolvedValue(undefined),

@@ -223,9 +223,10 @@
   - 验收：10 次导出后 GPU 资源数回到基线。
   - 已落地（2026-12-25）：`playback-engine.ts` 修复展示帧所有权泄漏——新增 `displayedFrame`，`emitFrame()` 在新帧替换时关闭上一帧（含 seek 立即帧），`clearBuffer()`/`stop()` 同时关闭展示帧与缓冲帧；`FrameRingBuffer` 覆写/驱逐/reset/dispose 关闭旧位图、`FrameCache` 驱逐/清空关闭位图；`texture-cache.ts` 驱逐调用 `texture.destroy()`。新增 `playback-engine-lifecycle.test.ts`（PlaybackEngine 展示帧切换/清空 + 连续 10 帧 emit 仅最新存活 + FrameRingBuffer 覆写/reset 全关闭）；`pnpm -C packages/core exec vitest run src/video/playback-engine-lifecycle.test.ts src/video/frame-cache.test.ts` 4 files/36 tests 通过（含既有 effects/color-grading 资源复用测试）。
 
-- [ ] **M3 串行重型阶段**
+- [x] **M3 串行重型阶段**
   - 与 `skills/video-pipeline` 的串行队列一致：同一时刻只驻留一个重型模型/编码器。
   - 验收：峰值内存不超过档位预算。
+  - 已落地（2026-12-25）：新增 `packages/core/src/export/export-gate.ts`（`ExportGate` 单活跃 lease，`tryAcquire/current/release/isActive`，旧 lease 不能释放新导出）；`export-engine.ts` 的视频导出、音频导出、图片序列导出统一经 `exportGate` 串行，并修复 `exportImageSequence` 原先不检查已在运行的导出（会覆盖 `currentExport/abortController`）的并发漏洞；所有 `finally` 只释放自身 lease，异常/取消后可重试。新增 `export-gate.test.ts` 2 tests 及 `export-engine.test.ts` “serialized heavy stages (M3)” 并发拒绝 test；`pnpm -C packages/core exec vitest run src/export/export-gate.test.ts src/export/export-engine.test.ts` → 2 files / 54 tests passed，`pnpm -C packages/core typecheck` exit 0。峰值内存实测受 M6 单机运行环境影响，后续纳入压测脚本。
 
 - [ ] **M4 任务优先级**
   - 预览 > 交互 > 后台分析（Whisper/分割/缩略图）；后台任务让出 worker 与 GPU。

@@ -28,6 +28,7 @@ import type { EncoderBackend, EncoderBackendFactory } from "./encoder-backend";
 import { WebCodecsBackend } from "./webcodecs-backend";
 import { resolveWebCodecsExportLimits } from "./webcodecs-limits";
 import { checkBrowserExportCapability, getVideoExportValidationError, getMissingExportMedia } from "./browser-capabilities";
+import { ExportGate, type ExportLease } from "./export-gate";
 import {
   getMediaItemCapabilities,
   trackHasAudioItems,
@@ -41,11 +42,11 @@ export class ExportEngine {
   private audioEngine: AudioEngine | null = null;
   private upscalingEngine: UpscalingEngine | null = null;
   private abortController: AbortController | null = null;
-  private currentExport: {
-    startTime: number;
-    framesRendered: number;
-  } | null = null;
+  private readonly exportGate = new ExportGate();
   private exportWorker: Worker | null = null;
+  private get currentExport(): ExportLease | null {
+    return this.exportGate.current();
+  }
 
   async initialize(): Promise<void> {
     if (this.initialized) return;
@@ -206,12 +207,12 @@ export class ExportEngine {
     }
 
     const totalFrames = Math.max(1, Math.ceil(exportDuration * fullSettings.frameRate - 1e-7));
-    if (this.currentExport) {
+    const lease = this.exportGate.tryAcquire();
+    if (!lease) {
       return { success: false, error: this.createError("INVALID_SETTINGS", "An export is already running. Wait for it to finish or cancel it before retrying.", "preparing") };
     }
     const abortController = new AbortController();
     this.abortController = abortController;
-    this.currentExport = { startTime: Date.now(), framesRendered: 0 };
     const checkCancelled = () => {
       if (abortController.signal.aborted) throw this.createError("CANCELLED", "Export cancelled by user", "rendering");
     };
@@ -390,7 +391,7 @@ export class ExportEngine {
         try { await writableStream.abort(); } catch {}
       }
       this.abortController = null;
-      this.currentExport = null;
+      this.exportGate.release(lease);
       this.audioEngine?.clearCache();
       this.videoEngine?.clearVideoElementCache();
       this.videoEngine?.clearCache();
@@ -485,9 +486,9 @@ export class ExportEngine {
       };
     }
 
-    if (this.currentExport) return { success: false, error: this.createError("INVALID_SETTINGS", "An export is already running. Wait for it to finish or cancel it before retrying.", "preparing") };
+    const lease = this.exportGate.tryAcquire();
+    if (!lease) return { success: false, error: this.createError("INVALID_SETTINGS", "An export is already running. Wait for it to finish or cancel it before retrying.", "preparing") };
     this.abortController = new AbortController();
-    this.currentExport = { startTime: Date.now(), framesRendered: 0 };
 
     try {
       yield this.createProgress("preparing", 0, 1, 0, 0);
@@ -542,7 +543,7 @@ export class ExportEngine {
       };
     } finally {
       this.abortController = null;
-      this.currentExport = null;
+      this.exportGate.release(lease);
     }
   }
 
@@ -650,8 +651,18 @@ export class ExportEngine {
       ...settings,
     };
 
+    const lease = this.exportGate.tryAcquire();
+    if (!lease) {
+      return {
+        success: false,
+        error: this.createError(
+          "INVALID_SETTINGS",
+          "An export is already running. Wait for it to finish or cancel it before retrying.",
+          "preparing",
+        ),
+      };
+    }
     this.abortController = new AbortController();
-    this.currentExport = { startTime: Date.now(), framesRendered: 0 };
 
     const framesToExport = fullSettings.endFrame - fullSettings.startFrame + 1;
     const blobs: Blob[] = [];
@@ -716,7 +727,7 @@ export class ExportEngine {
       };
     } finally {
       this.abortController = null;
-      this.currentExport = null;
+      this.exportGate.release(lease);
     }
   }
 
