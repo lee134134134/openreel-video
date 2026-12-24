@@ -181,6 +181,98 @@ function voiceEmotion(voiceId: string | undefined): string | undefined {
   return undefined;
 }
 
+const VOICE_EXTS = [".wav", ".mp3", ".m4a", ".flac", ".ogg"];
+
+function repoServiceDir(name: string): string {
+  const candidates = [
+    path.resolve(process.cwd(), "../services/indextts2", name),
+    path.resolve(process.cwd(), "../../services/indextts2", name),
+    path.resolve(__dirname, "../../../services/indextts2", name),
+    path.resolve(__dirname, "../../../../services/indextts2", name),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[0];
+}
+
+/** Map container paths (/voices/..., /samples/...) to host paths for status checks. */
+function hostPathForReference(ref: string): string | undefined {
+  const raw = String(ref ?? "").trim();
+  if (!raw) return undefined;
+  if (/^(https?:|data:)/i.test(raw)) return undefined;
+  if (raw.startsWith("/voices/")) return path.join(repoServiceDir("voices"), raw.slice("/voices/".length));
+  if (raw.startsWith("/samples/")) return path.join(repoServiceDir("samples"), raw.slice("/samples/".length));
+  if (path.isAbsolute(raw) && fs.existsSync(raw)) return raw;
+  for (const base of [process.cwd(), repoServiceDir(""), repoServiceDir("samples")]) {
+    const candidate = path.resolve(base, raw);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.isAbsolute(raw) ? raw : undefined;
+}
+
+/** Reference-audio binding status for a voice id (shown as 已配置/未配置 in the UI). */
+export function voiceReferenceInfo(
+  voiceId: string,
+  env: Record<string, string | undefined> = process.env,
+): { configured: boolean; reference: string; referencePath?: string; emotion?: string } {
+  const pick = (csv: string | undefined): string | undefined => {
+    for (const entry of String(csv || "").split(",")) {
+      const eq = entry.indexOf("=");
+      if (eq <= 0) continue;
+      if (entry.slice(0, eq).trim() !== voiceId) continue;
+      const value = entry.slice(eq + 1).trim();
+      if (value) return value;
+    }
+    return undefined;
+  };
+  const emotion = pick(env.INDEXTTS2_VOICE_EMOTIONS);
+  const mapped = pick(env.INDEXTTS2_VOICE_MAP);
+  if (mapped) {
+    const remote = /^(https?:|data:)/i.test(mapped);
+    const local = remote ? undefined : hostPathForReference(mapped);
+    return {
+      configured: remote || Boolean(local && fs.existsSync(local)),
+      reference: "voice-map",
+      referencePath: local ?? mapped,
+      ...(emotion ? { emotion } : {}),
+    };
+  }
+  if (voiceId && voiceId !== "default") {
+    const voicesDirRaw = process.env.INDEXTTS2_VOICES_DIR;
+    const voicesDir = voicesDirRaw
+      ? (voicesDirRaw === "/voices" ? repoServiceDir("voices") : voicesDirRaw)
+      : repoServiceDir("voices");
+    for (const ext of VOICE_EXTS) {
+      const candidate = path.join(voicesDir, `${voiceId}${ext}`);
+      if (fs.existsSync(candidate)) {
+        return {
+          configured: true,
+          reference: "voices-dir",
+          referencePath: candidate,
+          ...(emotion ? { emotion } : {}),
+        };
+      }
+    }
+  }
+  const explicit = String(env.INDEXTTS2_REF_AUDIO ?? env.INDEXTTS2_PROMPT_WAV ?? "").trim();
+  if (explicit) {
+    const remote = /^(https?:|data:)/i.test(explicit);
+    const local = remote ? undefined : hostPathForReference(explicit);
+    return {
+      configured: remote || Boolean(local && fs.existsSync(local)),
+      reference: "env-reference",
+      referencePath: local ?? explicit,
+      ...(emotion ? { emotion } : {}),
+    };
+  }
+  const sample = path.join(repoServiceDir("samples"), "reference.wav");
+  const configured = fs.existsSync(sample);
+  return {
+    configured,
+    reference: configured ? "samples-reference" : "missing",
+    referencePath: sample,
+    ...(emotion ? { emotion } : {}),
+  };
+}
+
 const MP3_BITRATE = "192k";
 /** Bump when the encoded segment format or the service-side text/audio
  * processing changes so old cache entries miss. v3: prosody pass (enumeration
@@ -494,12 +586,26 @@ export class IndexTts2Adapter implements TtsAdapter {
   constructor(private readonly options: IndexTts2AdapterOptions = {}) {}
 
   async voices(_ctx: PluginContext): Promise<TtsVoice[]> {
+    const withMeta = (id: string, label = id): TtsVoice => {
+      const info = voiceReferenceInfo(id);
+      return {
+        id,
+        label,
+        meta: {
+          configured: info.configured,
+          reference: info.reference,
+          referencePath: info.referencePath,
+          emotion: info.emotion,
+          emotionPresets: ["warm", "calm", "gentle", "serious", "friendly"],
+        },
+      };
+    };
     const configured = (process.env.INDEXTTS2_VOICES || "")
       .split(",")
       .map((v) => v.trim())
       .filter(Boolean);
     if (configured.length > 0) {
-      return configured.map((id) => ({ id, label: id }));
+      return configured.map((id) => withMeta(id));
     }
     // No explicit list: the voice map keys are the available voices, so
     // configuring three reference wavs is enough to expose all three.
@@ -508,9 +614,9 @@ export class IndexTts2Adapter implements TtsAdapter {
       .map((entry) => entry.slice(0, Math.max(0, entry.indexOf("="))).trim())
       .filter(Boolean);
     if (mapped.length > 0) {
-      return mapped.map((id) => ({ id, label: id }));
+      return mapped.map((id) => withMeta(id));
     }
-    return [{ id: "default", label: "默认音色（口语化自然）" }];
+    return [withMeta("default", "默认音色（口语化自然）")];
   }
 
   async synthesize(

@@ -36,10 +36,10 @@
 ## 2. P1（TTS 工程化：按 M6 7.1/13.4 验收）
 
 - [x] P1-1 术语读音表：已在 `apps/server/src/tts/tts-pronunciation.ts` 实现确定性替换（默认覆盖 OPC/FDE/AI Agent/MCP/RAG/LLM/TTS/I2V/T2V/FLF2V/API 等），并接入 `normalizeSpeakText()`；支持 `TTS_PRONUNCIATION_MAP`（JSON 或 `k=v`）覆盖。后续可补项目级 data/ 落盘。
-- [ ] P1-2 音色资产管理：`INDEXTTS2_VOICE_MAP` 的本地样本目录约定（`services/indextts2/voices/`）+ 启动自检提示；Web 端可选择已配置音色并试听（已有 preview，补“已配置/未配置参考音频”标识）。
+- [x] P1-2 音色资产管理：`INDEXTTS2_VOICE_MAP` 的本地样本目录约定（`services/indextts2/voices/` + README + 容器 `/voices` 挂载）+ 启动自检/health `voices`；后端 `indextts2.adapter.voices()` 返回 `meta.configured/reference/emotion`，Web `VoiceBrowser` 显示“已配置/未配置声纹”，`TextToSpeechPanel` 未配置时给出具体路径提示；实测 `/api/tts/voices` 返回 `configured:true, reference:voice-map`。
 - [x] P1-3 多机回退可观测：`/api/tts/jobs/:id` 返回 `attempts`、配置 `endpoints`、实际 `lastEndpoint`/`endpointsHit`（持久化在 job JSON 记录中，前端任务卡片展示）；adapter 记录命中 endpoint 日志。
 - [x] P1-4 长文稳定性验收脚本：已提供 `scripts/tts-smoke.mjs`（health/synth/job 三档 smoke；支持 `--base/--tts/--mode`），可作为 M6 TTS 链路快速验收入口。
-- [ ] P1-5 文本完整性护栏：对输入/normalize 后的“疑似截断/悬空结尾/乱码比例”在 API 返回 warnings（复用 `spoken-text` integrity），Web 端显式提示。
+- [x] P1-5 文本完整性护栏：`POST /api/tts/integrity` 返回 raw/normalize 去重后的 `warnings/issues/chars`；`/tts/synthesize` 与 `/tts/jobs`（含完成后的 `jobView`）返回 `warnings`；`TextToSpeechPanel` 600ms 防抖实时请求并显示 `aria-label="文本完整性提示"` 告警卡。
 
 ## 3. P1（口播工程化：按 M6 7.2/13.6 验收）
 
@@ -51,15 +51,15 @@
 
 ## 4. P2（Web/产品体验）
 
-- [ ] P2-1 `TextToSpeechPanel` 增加“口播模式”切换：仅音频 / 音频+BGM / 数字人口播（调 lipsync 或 live plan）。
-- [~] P2-2 展示 TTS job 分段进度、命中缓存段数、实际 endpoint、失败段原因；支持“从失败段重试”（后端已支持 retry/cancel/segments）。已补：前端 TTS 任务卡片显示 attempts/配置 endpoints；仍缺缓存命中段数与失败段原因的 UI。
-- [ ] P2-3 音色管理 UI：展示 `voiceId`、参考音频绑定状态、试听、情绪预设（warm/calm/serious/gentle）。
-- [~] P2-4 口播稿编辑器体验：已在 `TextToSpeechPanel` 增加 M6“数字人口播”入口（faceImage 可选，一键调用 `/api/videogen/voiceover/run`，返回音频/视频产物）+ 口播稿长度预设（60s/3min/10min）；仍缺草稿版本历史。
+- [x] P2-1 `TextToSpeechPanel` 增加“口播模式”切换：仅音频 / 音频+BGM（calm/uplifting/cinematic）/ 数字人口播（调用 `POST /api/videogen/live` 创建 live plan 任务）；含情绪预设选择（warm/calm/gentle/serious/friendly）与单测。
+- [x] P2-2 展示 TTS job 分段进度、命中缓存段数、实际 endpoint、失败段原因；支持“从失败段重试”。已补：`TtsJobsCard` 拉取 `/tts/jobs/:id/segments` 显示 `分段 x/y · 缓存命中 N 段` 与失败段原因，失败时按钮变为“从失败分段重试”；后端 `POST /tts/jobs/:id/retry` 支持 `{fromPosition|segmentKey}`，清除该段及之后的 chunk cache 并 reset ledger 后从断点重跑（单测覆盖）。
+- [x] P2-3 音色管理 UI：`VoiceBrowser` 展示 voiceId/名称与“已配置声纹/未配置声纹”标识（含 reference 来源提示），保留 preview 试听按钮；`TextToSpeechPanel` 展示情绪预设选择与未配置声纹提示卡。
+- [x] P2-4 口播稿编辑器体验：保留口播稿长度预设（60s/3min/10min/2.5万字）；新增草稿版本历史（PostgreSQL `tts_script_draft_versions`，保存/口播稿生成时自动快照，`GET /api/tts/script/draft/versions`、`POST /api/tts/script/draft/versions/:id/restore`，编辑弹窗内可查看并恢复历史版本）；数字人口播入口改为 `POST /api/videogen/live` 口播模式。
 
 ## 5. P2（与 M6 总链路对齐）
 
 - [x] P2-1 `factory.mjs` 薄封装（仅调 API）：已新增 `scripts/factory.mjs`（`voice`/`avatar`/`lipsync`/`compose`/`voiceover`，支持 `--dry-run/--resume/--file/--out`，调用现有 `/api/tts/voiceover*` 与 `/api/videogen/voiceover|lipsync|voiceover/compose`）；根脚本新增 `pnpm tts:smoke`、`pnpm factory`。
-- [ ] P2-2 时间线/合成衔接：TTS 产物（wav/mp3 + 时长 + 分段时间戳）可直接写入 render `AssemblyRequest.audioTracks`；核心字幕由旁白分段时间戳生成（不再手工估算）。
+- [x] P2-2 时间线/合成衔接：TTS 产物（wav/mp3 + 时长 + 分段时间戳）可直接写入 render `AssemblyRequest.audioTracks`；核心字幕由旁白分段时间戳生成（不再手工估算）。已落地：`/tts/synthesize` 与 `/tts/jobs` 返回按句/时长对齐的 `cues`；`TextToSpeechPanel` 默认“生成后自动入配音轨并生成时间戳字幕”（`useTtsActions` 调 `refillVoiceoverTrack` + `refillSubtitleTrack`，单测覆盖，可手动关闭）。
 - [x] P2-3 文档对齐：已补 `docs/server-api.md`（voiceover 语义路由、run/compose、jobs endpoints 字段）、`docs/local-stack.md`（M6 口播三形态+验收命令）、env 示例与本清单。
 
 ## 验收（本专题）

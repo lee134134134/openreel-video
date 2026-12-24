@@ -91,8 +91,19 @@ interface TtsJobRecord {
   /** Last TTS endpoint that actually served a segment (M6 multi-host observability). */
   lastEndpoint?: string;
   endpointsHit?: string[];
+  /** Text-integrity warnings detected on input/normalized narration. */
+  warnings?: string[];
+  /** Sentence-aligned narration cues (timestamps in seconds) for subtitles. */
+  cues?: NarrationCue[];
   /** Normalized request kept until the job finishes. */
   input?: SpeakBody;
+}
+
+export interface NarrationCue {
+  text: string;
+  startTime: number;
+  endTime: number;
+  index: number;
 }
 
 interface ScriptBody {
@@ -194,6 +205,51 @@ function normalizeSpeakText(body: SpeakBody): string {
   return normalized;
 }
 
+/** Deduplicated integrity issues for both the raw input and normalized speech. */
+export function collectIntegrityIssues(body: SpeakBody): Array<{ code: string; message: string }> {
+  const raw = String(body?.markdown ?? body?.text ?? "").trim();
+  if (!raw) return [];
+  const normalized = normalizeSpeakText(body);
+  const issues = [
+    ...validateSpokenTextIntegrity(raw),
+    ...validateSpokenTextIntegrity(normalized),
+  ];
+  const unique = new Map<string, { code: string; message: string }>();
+  for (const issue of issues) unique.set(`${issue.code}:${issue.message}`, { code: issue.code, message: issue.message });
+  return [...unique.values()];
+}
+
+function collectIntegrityWarnings(body: SpeakBody): string[] {
+  return collectIntegrityIssues(body).map((issue) => issue.message);
+}
+
+/**
+ * Align narration sentences to the final audio duration by character weight.
+ * Deterministic and dependency-free; used for auto-generated subtitle cues.
+ */
+export function buildNarrationCues(text: string, durationSec?: number): NarrationCue[] {
+  const spoken = String(text ?? "").trim();
+  const total = Number(durationSec);
+  if (!spoken || !Number.isFinite(total) || total <= 0) return [];
+  const sentences = spoken
+    .split(/(?<=[。！？!?；;…])\s*|\n+/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const parts = sentences.length ? sentences : [spoken];
+  const weights = parts.map((part) => Math.max(1, [...part].length));
+  const weightSum = weights.reduce((sum, value) => sum + value, 0);
+  let cursor = 0;
+  const round = (value: number): number => Math.round(value * 100) / 100;
+  return parts.map((part, index) => {
+    const share = (weights[index] / weightSum) * total;
+    const startTime = round(cursor);
+    const isLast = index === parts.length - 1;
+    cursor += share;
+    const endTime = isLast ? round(total) : Math.max(startTime + 0.1, round(cursor));
+    return { index, text: part, startTime, endTime };
+  });
+}
+
 @Controller("tts")
 export class TtsController implements OnModuleInit {
   constructor(
@@ -224,6 +280,16 @@ export class TtsController implements OnModuleInit {
   @Get("adapters")
   adapters(): unknown {
     return this.registry.list().map((adapter) => ({ id: adapter.id, label: adapter.label }));
+  }
+
+  /** Deterministic text-integrity check for the editor (debounced by the UI). */
+  @Post("integrity")
+  integrity(@Body() body: SpeakBody): unknown {
+    const raw = String(body?.markdown ?? body?.text ?? "").trim();
+    if (!raw) return { warnings: [], issues: [], chars: 0 };
+    const normalized = normalizeSpeakText(body);
+    const issues = collectIntegrityIssues(body);
+    return { warnings: issues.map((issue) => issue.message), issues, chars: [...normalized].length };
   }
 
   @Get("voices")
@@ -345,6 +411,10 @@ export class TtsController implements OnModuleInit {
     const docName = body?.docName ?? null;
     const docSource = body?.docSource ?? null;
     const now = this.db.now();
+    const existing = await this.db.get<{ script?: string }>(
+      "SELECT script FROM tts_script_drafts WHERE project_id = ?",
+      [projectId],
+    );
     await this.db.run(
       `INSERT INTO tts_script_drafts (project_id, script, doc_name, doc_source, updated_at)
        VALUES (?, ?, ?, ?, ?)
@@ -355,7 +425,107 @@ export class TtsController implements OnModuleInit {
          updated_at = excluded.updated_at`,
       [projectId, script, docName, docSource, now],
     );
+    if (script.trim() && String(existing?.script ?? "") !== script) {
+      await this.snapshotDraftVersion(projectId, script, docName, docSource, now);
+    }
     return { script, docName, docSource, updatedAt: now };
+  }
+
+  /** Record a script snapshot for version history (deduplicated, max 20). */
+  private async snapshotDraftVersion(
+    projectId: string,
+    script: string,
+    docName: string | null,
+    docSource: string | null,
+    now: string,
+  ): Promise<void> {
+    if (!script.trim()) return;
+    try {
+      await this.db.run(
+        `INSERT INTO tts_script_draft_versions (id, project_id, script, doc_name, doc_source, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [crypto.randomUUID(), projectId, script, docName, docSource, now],
+      );
+      await this.db.run(
+        `DELETE FROM tts_script_draft_versions
+          WHERE project_id = ?
+            AND id NOT IN (
+              SELECT id FROM tts_script_draft_versions
+               WHERE project_id = ?
+               ORDER BY created_at DESC
+               LIMIT 20
+            )`,
+        [projectId, projectId],
+      );
+    } catch (err) {
+      console.warn(`[tts] 保存口播稿版本失败: ${String((err as Error)?.message ?? err)}`);
+    }
+  }
+
+  /** Saved 口播稿 versions (newest first, without full script bodies). */
+  @Get("script/draft/versions")
+  async scriptDraftVersions(@Query("projectId") projectId?: string): Promise<unknown> {
+    const key = scriptDraftKey(projectId);
+    const rows = await this.db.query<{
+      id?: string;
+      script?: string;
+      doc_name?: string | null;
+      doc_source?: string | null;
+      created_at?: string;
+    }>(
+      `SELECT id, script, doc_name, doc_source, created_at
+         FROM tts_script_draft_versions
+        WHERE project_id = ?
+        ORDER BY created_at DESC
+        LIMIT 20`,
+      [key],
+    );
+    return rows.map((row) => {
+      const script = String(row.script ?? "");
+      return {
+        id: String(row.id ?? ""),
+        chars: script.replace(/\s+/g, "").length,
+        preview: script.replace(/\s+/g, " ").slice(0, 120),
+        docName: row.doc_name ?? null,
+        createdAt: String(row.created_at ?? ""),
+      };
+    });
+  }
+
+  /** Restore a previous script version into the active draft. */
+  @Post("script/draft/versions/:id/restore")
+  async restoreScriptDraftVersion(
+    @Param("id") id: string,
+    @Body() body: { projectId?: string },
+  ): Promise<unknown> {
+    const key = scriptDraftKey(body?.projectId);
+    const row = await this.db.get<{
+      script?: string;
+      doc_name?: string | null;
+      doc_source?: string | null;
+    }>(
+      `SELECT script, doc_name, doc_source
+         FROM tts_script_draft_versions
+        WHERE id = ? AND project_id = ?`,
+      [id, key],
+    );
+    if (!row) throw new NotFoundException("口播稿版本不存在");
+    const script = String(row.script ?? "");
+    const docName = row.doc_name ?? null;
+    const docSource = row.doc_source ?? null;
+    const now = this.db.now();
+    await this.db.run(
+      `INSERT INTO tts_script_drafts (project_id, script, doc_name, doc_source, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET
+         script = excluded.script,
+         doc_name = excluded.doc_name,
+         doc_source = excluded.doc_source,
+         updated_at = excluded.updated_at`,
+      [key, script, docName, docSource, now],
+    );
+    await this.snapshotDraftVersion(key, script, docName, docSource, now);
+    return this.scriptDraft(body?.projectId);
   }
 
   /**
@@ -505,6 +675,8 @@ export class TtsController implements OnModuleInit {
       return;
     }
     const now = this.db.now();
+    const docName = (body as any)?.docName ?? row?.doc_name ?? null;
+    const docSource = String(body?.markdown ?? body?.text ?? "") || row?.doc_source || null;
     await this.db.run(
       `INSERT INTO tts_script_drafts (project_id, script, doc_name, doc_source, updated_at)
        VALUES (?, ?, ?, ?, ?)
@@ -513,14 +685,11 @@ export class TtsController implements OnModuleInit {
          doc_name = COALESCE(excluded.doc_name, tts_script_drafts.doc_name),
          doc_source = COALESCE(excluded.doc_source, tts_script_drafts.doc_source),
          updated_at = excluded.updated_at`,
-      [
-        key,
-        script,
-        (body as any)?.docName ?? row?.doc_name ?? null,
-        String(body?.markdown ?? body?.text ?? "") || row?.doc_source || null,
-        now,
-      ],
+      [key, script, docName, docSource, now],
     );
+    if (existingScript !== script) {
+      await this.snapshotDraftVersion(key, script, docName, docSource, now);
+    }
   }
 
   private async generateOralScript(body: ScriptBody): Promise<unknown> {
@@ -681,9 +850,10 @@ export class TtsController implements OnModuleInit {
    * navigates and is polled through GET /tts/jobs/:id.
    */
   @Post("jobs")
-  async createJob(@Body() body: SpeakBody): Promise<{ id: string; chars: number }> {
+  async createJob(@Body() body: SpeakBody): Promise<{ id: string; chars: number; warnings: string[] }> {
     const text = normalizeSpeakText(body);
     if (!text) throw new BadRequestException("text/markdown 不能为空");
+    const warnings = collectIntegrityWarnings(body);
     const id = crypto.randomUUID();
     this.jobs.set(id, {
       id,
@@ -691,13 +861,14 @@ export class TtsController implements OnModuleInit {
       chars: text.length,
       createdAt: Date.now(),
       projectId: String(body?.projectId ?? "").trim() || undefined,
+      warnings,
       input: { ...body, text, markdown: undefined },
     });
     this.pruneJobs();
     await this.persistJobs();
     // One job at a time: the local TTS service serializes generation anyway.
     this.enqueue(id);
-    return { id, chars: text.length };
+    return { id, chars: text.length, warnings };
   }
 
   /** All known jobs (newest first) so a restored page can see background work. */
@@ -724,9 +895,17 @@ export class TtsController implements OnModuleInit {
     return { summary: await ledger.summary(id), segments: await ledger.list(id) };
   }
 
-  /** Re-run a failed/cancelled job from its retained text; cached chunks are reused. */
+  /**
+   * Re-run a failed/cancelled job from its retained text; validated chunks are
+   * reused from the cache. Optional `{ fromPosition }` / `{ segmentKey }`
+   * invalidates those segments (and later ones for fromPosition) so the retry
+   * starts at the failed segment instead of only reusing everything.
+   */
   @Post("jobs/:id/retry")
-  async retryJob(@Param("id") id: string): Promise<unknown> {
+  async retryJob(
+    @Param("id") id: string,
+    @Body() body?: { fromPosition?: number; segmentKey?: string },
+  ): Promise<unknown> {
     const job = this.jobs.get(id);
     if (!job) throw new NotFoundException("配音任务不存在或已过期");
     if (job.status === "queued" || job.status === "running") return this.jobView(job);
@@ -734,6 +913,26 @@ export class TtsController implements OnModuleInit {
       throw new BadRequestException(
         "该任务没有保留原始文本，无法重试；请重新提交文本（已完成的分段会从缓存复用，不会从头生成）",
       );
+    }
+    const fromPosition = Number(body?.fromPosition);
+    const segmentKey = String(body?.segmentKey ?? "").trim();
+    if ((Number.isFinite(fromPosition) && fromPosition >= 0) || segmentKey) {
+      try {
+        const ledger = new TtsSegmentLedgerStore(this.db);
+        const segments = await ledger.list(id);
+        const targets = segments.filter((segment) =>
+          (Number.isFinite(fromPosition) && fromPosition >= 0 && segment.position >= fromPosition) ||
+          (segmentKey !== "" && segment.key === segmentKey),
+        );
+        for (const segment of targets) {
+          if (segment.cacheKey) {
+            await this.db.run("DELETE FROM tts_chunk_cache WHERE key = ?", [segment.cacheKey]);
+          }
+          await ledger.reset(id, segment.key, "从失败分段重试");
+        }
+      } catch (err) {
+        console.warn(`[tts] 重置失败分段缓存失败: ${String((err as Error)?.message ?? err)}`);
+      }
     }
     job.status = "queued";
     job.error = undefined;
@@ -793,6 +992,9 @@ export class TtsController implements OnModuleInit {
       url: job.url,
       uploadId: job.uploadId,
       error: job.error,
+      warnings: job.warnings ?? (job.input ? collectIntegrityWarnings(job.input) : []),
+      cues: job.cues ?? [],
+      voiceId: job.voiceId,
       attempts: job.attempts ?? 0,
       retryable: (job.status === "failed" || job.status === "cancelled") && Boolean(job.input),
       cancellable: job.status === "queued" || job.status === "running",
@@ -943,6 +1145,8 @@ export class TtsController implements OnModuleInit {
       job.durationSec = result.durationSec;
       job.voiceId = result.voiceId;
       job.uploadId = result.uploadId;
+      job.warnings = [...new Set([...(job.warnings ?? []), ...(result.warnings ?? [])])];
+      job.cues = result.cues;
       job.error = undefined;
       // Link the finished audio back into the project's document -> script ->
       // audio chain, so a refresh (or a closed tab) still finds it.
@@ -1025,9 +1229,12 @@ export class TtsController implements OnModuleInit {
     text: string;
     chars: number;
     uploadId: string;
+    warnings: string[];
+    cues: NarrationCue[];
   }> {
     const text = normalizeSpeakText(body);
     if (!text) throw new BadRequestException("text/markdown 不能为空");
+    const warnings = collectIntegrityWarnings(body);
     try {
       const adapter = resolveTts(this.registry, body.adapterId);
       const dir = this.storage.uploadDir();
@@ -1102,6 +1309,8 @@ export class TtsController implements OnModuleInit {
         text,
         chars: text.length,
         uploadId: upload.id,
+        warnings,
+        cues: buildNarrationCues(text, durationSec),
       };
     } catch (err) {
       if (err instanceof BadRequestException) throw err;

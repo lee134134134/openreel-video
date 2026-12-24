@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { apiRequest, resolveServerUrl, ServerApiError } from "../../../../services/server-ai/api";
 import { ttsWorkspaceId } from "../../../../services/server-ai/tts";
+import type { NarrationCue } from "../../../../services/server-ai/tts";
 import type { TtsAudioFile } from "../tts-types";
 
 export interface IndexTts2Voice {
@@ -10,23 +11,40 @@ export interface IndexTts2Voice {
   adapterId?: string;
   /** Optional audition URL served by the API server. */
   previewUrl?: string;
+  /** Whether a reference voice file is bound on the server. */
+  configured?: boolean;
+  reference?: string;
+  referencePath?: string;
+  emotion?: string;
 }
 
 interface TtsVoiceGroup {
   adapterId?: string;
   adapterLabel?: string;
-  voices?: Array<{ id?: string; label?: string; previewUrl?: string }>;
+  voices?: Array<{
+    id?: string;
+    label?: string;
+    previewUrl?: string;
+    meta?: {
+      configured?: boolean;
+      reference?: string;
+      referencePath?: string;
+      emotion?: string;
+    };
+  }>;
 }
 
 export interface TtsJobView {
   id: string;
-  status: "queued" | "running" | "done" | "failed";
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
   chars?: number;
   elapsedSec?: number;
   durationSec?: number;
   url?: string;
   uploadId?: string;
   error?: string;
+  warnings?: string[];
+  cues?: NarrationCue[];
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -60,7 +78,14 @@ export function useIndexTts2Api(): {
   isLoading: boolean;
   generate: (text: string, voiceId?: string, speed?: number) => Promise<TtsAudioFile>;
   /** Long-form path: background job + polling, then the finished audio. */
-  generateLong: (text: string, voiceId?: string, speed?: number, signal?: AbortSignal) => Promise<TtsAudioFile>;
+  generateLong: (
+    text: string,
+    voiceId?: string,
+    speed?: number,
+    signal?: AbortSignal,
+    bgmMood?: string | null,
+    emotion?: string,
+  ) => Promise<TtsAudioFile>;
 } {
   const [voices, setVoices] = useState<IndexTts2Voice[]>([]);
   const [available, setAvailable] = useState(false);
@@ -87,6 +112,10 @@ export function useIndexTts2Api(): {
             label: String(voice.label ?? id),
             adapterId: chosen?.adapterId,
             previewUrl: voice.previewUrl,
+            configured: voice.meta?.configured,
+            reference: voice.meta?.reference,
+            referencePath: voice.meta?.referencePath,
+            emotion: voice.meta?.emotion,
           });
         }
         setVoices(list);
@@ -119,12 +148,24 @@ export function useIndexTts2Api(): {
   );
 
   const generate = useCallback(async (text: string, voiceId?: string, speed?: number): Promise<TtsAudioFile> => {
-    const result = await apiRequest<{ url: string; uploadId?: string }>("/tts/synthesize", {
+    const result = await apiRequest<{
+      url: string;
+      uploadId?: string;
+      durationSec?: number;
+      warnings?: string[];
+      cues?: NarrationCue[];
+    }>("/tts/synthesize", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ text, voiceId, adapterId: adapterFor(voiceId), speed }),
     });
-    return { blob: await fetchAudio(result.url), uploadId: result.uploadId };
+    return {
+      blob: await fetchAudio(result.url),
+      uploadId: result.uploadId,
+      durationSec: result.durationSec,
+      warnings: result.warnings,
+      cues: result.cues,
+    };
   }, [adapterFor, fetchAudio]);
 
   const generateLong = useCallback(async (
@@ -132,6 +173,8 @@ export function useIndexTts2Api(): {
     voiceId?: string,
     speed?: number,
     signal?: AbortSignal,
+    bgmMood?: string | null,
+    emotion?: string,
   ): Promise<TtsAudioFile> => {
     // 25k characters can take hours on CPU: create a background job and poll
     // it instead of holding one fragile HTTP request open.
@@ -144,6 +187,8 @@ export function useIndexTts2Api(): {
         adapterId: adapterFor(voiceId),
         speed,
         format: "mp3",
+        ...(bgmMood ? { bgmMood } : {}),
+        ...(emotion ? { emotion } : {}),
         // Stable workspace key: lets the server link the finished audio to
         // this chain even when the page is refreshed or closed while it runs.
         projectId: ttsWorkspaceId(),
@@ -171,9 +216,17 @@ export function useIndexTts2Api(): {
       pollFailures = 0;
       if (job.status === "done") {
         if (!job.url) throw new Error("配音任务完成但没有返回音频");
-        return { blob: await fetchAudio(job.url), uploadId: job.uploadId };
+        return {
+          blob: await fetchAudio(job.url),
+          uploadId: job.uploadId,
+          durationSec: job.durationSec,
+          warnings: job.warnings,
+          cues: job.cues,
+        };
       }
-      if (job.status === "failed") throw new Error(job.error || "配音失败");
+      if (job.status === "failed" || job.status === "cancelled") {
+        throw new Error(job.error || (job.status === "cancelled" ? "配音任务已中断" : "配音失败"));
+      }
     }
   }, [adapterFor, fetchAudio]);
 

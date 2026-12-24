@@ -144,6 +144,7 @@ FFMPEG_PATH=ffmpeg
   `services/indextts2/voices/README.md`）、`INDEXTTS2_PROMPT_WAV`（参考音频）、
   `INDEXTTS2_SPEED`（默认 0.86，数值越小越慢）、`INDEXTTS2_EMOTION`（默认 warm）、
   `INDEXTTS2_EMO_GAIN`（情感强度，默认 1.35）。
+- 文字转语音面板（`TextToSpeechPanel`）：支持「口播模式」仅音频 / 音频+BGM / 数字人口播（`/api/videogen/live`）、情绪预设、声纹配置状态提示、文本完整性实时告警（`POST /api/tts/integrity`）、草稿版本历史（`/api/tts/script/draft/versions`）以及默认“生成后自动入配音轨并生成时间戳字幕”（后端返回按句对齐的 `cues`）；后台任务卡展示缓存命中段数/失败段原因并支持“从失败分段重试”。
 - 健康检查语义：`fallback` 为空表示真实 indexTTS2 引擎就绪；若出现 `macos-say` 说明模型未加载，
   doctor `--strict` 会判未就绪。M6 上 `device=cpu`，实测 RTF≈7.5（30s 旁白约 3–4 分钟），
   长文任务请预留时间或使用分段续跑。

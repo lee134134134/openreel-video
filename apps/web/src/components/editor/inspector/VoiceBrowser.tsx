@@ -226,6 +226,15 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
                               已克隆
                             </span>
                           )}
+                          {voice.configured === false ? (
+                            <span className="text-[8px] px-1 py-0.5 rounded bg-amber-500/20 text-amber-400" title={voice.reference ? `参考音频来源：${voice.reference}` : undefined}>
+                              未配置声纹
+                            </span>
+                          ) : voice.configured === true ? (
+                            <span className="text-[8px] px-1 py-0.5 rounded bg-green-500/20 text-green-400" title={voice.referencePath ?? voice.reference ?? "已绑定参考音频"}>
+                              已配置声纹
+                            </span>
+                          ) : null}
                         </div>
                         <div className="text-[8px] text-fg-3">
                           {[gender, accent, voice.category].filter(Boolean).join(" · ")}

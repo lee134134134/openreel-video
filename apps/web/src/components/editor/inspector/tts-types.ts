@@ -1,7 +1,12 @@
+import type { NarrationCue } from "../../../services/server-ai/tts";
+
 /** Audio plus the server uploads-table row that can be deleted if discarded. */
 export interface TtsAudioFile {
   blob: Blob;
   uploadId?: string;
+  durationSec?: number;
+  warnings?: string[];
+  cues?: NarrationCue[];
 }
 
 export interface ElevenLabsModel {
@@ -25,4 +30,10 @@ export interface ElevenLabsVoice {
   category: string;
   labels: Record<string, string>;
   preview_url?: string;
+  /** Local voice reference-audio status (configured / missing / voices-dir...). */
+  configured?: boolean;
+  reference?: string;
+  referencePath?: string;
+  emotion?: string;
+  adapterId?: string;
 }

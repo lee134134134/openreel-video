@@ -182,6 +182,16 @@ ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_duration_sec DOUBLE
 ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_chars INTEGER;
 ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_job_id TEXT;
 ALTER TABLE tts_script_drafts ADD COLUMN IF NOT EXISTS audio_updated_at TEXT;
+CREATE TABLE IF NOT EXISTS tts_script_draft_versions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  script TEXT NOT NULL DEFAULT '',
+  doc_name TEXT,
+  doc_source TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tts_script_draft_versions_project
+  ON tts_script_draft_versions(project_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS generation_jobs (
   id TEXT PRIMARY KEY,
   kind TEXT NOT NULL,

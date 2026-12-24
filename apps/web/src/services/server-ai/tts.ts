@@ -55,6 +55,89 @@ export async function listOralizeJobs(): Promise<OralizeJob[]> {
   return apiRequest<OralizeJob[]>("/tts/script/jobs");
 }
 
+export interface NarrationCue {
+  index: number;
+  text: string;
+  startTime: number;
+  endTime: number;
+}
+
+export interface TtsIntegrityResult {
+  warnings: string[];
+  issues: Array<{ code: string; message: string }>;
+  chars: number;
+}
+
+/** Server-side text-integrity check (truncation / dangling ending / brackets). */
+export async function checkTtsIntegrity(text: string): Promise<TtsIntegrityResult> {
+  return apiRequest<TtsIntegrityResult>("/tts/integrity", {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export interface TtsJobSegment {
+  key: string;
+  position: number;
+  textChars: number;
+  status: "pending" | "running" | "done" | "failed";
+  source?: "cache" | "synthesized" | string;
+  cacheKey?: string;
+  durationSec?: number;
+  error?: string;
+  attempts?: number;
+}
+
+export interface TtsJobSegments {
+  summary: { total: number; pending: number; running: number; done: number; failed: number };
+  segments: TtsJobSegment[];
+}
+
+/** Per-segment ledger for a background TTS job (cache hits + failed reasons). */
+export async function getTtsJobSegments(id: string): Promise<TtsJobSegments> {
+  return apiRequest<TtsJobSegments>(`/tts/jobs/${encodeURIComponent(id)}/segments`);
+}
+
+export interface ScriptDraftVersion {
+  id: string;
+  chars: number;
+  preview: string;
+  docName?: string | null;
+  createdAt: string;
+}
+
+export async function listScriptDraftVersions(projectId: string): Promise<ScriptDraftVersion[]> {
+  return apiRequest<ScriptDraftVersion[]>(
+    `/tts/script/draft/versions?projectId=${encodeURIComponent(projectId)}`,
+  );
+}
+
+export async function restoreScriptDraftVersion(
+  projectId: string,
+  versionId: string,
+): Promise<ScriptDraft> {
+  return apiRequest<ScriptDraft>(
+    `/tts/script/draft/versions/${encodeURIComponent(versionId)}/restore`,
+    {
+      method: "POST",
+      body: JSON.stringify({ projectId }),
+    },
+  );
+}
+
+/** Start a digital-human (live I2V/TTS) job from the current oral script. */
+export async function createDigitalHumanVideo(input: {
+  text: string;
+  voiceId?: string;
+  aspectRatio?: "16:9" | "9:16" | "1:1";
+  targetDurationSec?: number;
+}): Promise<{ id: string; state?: string }> {
+  return apiRequest<{ id: string; state?: string }>("/videogen/live", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 export interface ScriptDraft {
   script: string;
   docName?: string | null;

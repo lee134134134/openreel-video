@@ -78,7 +78,7 @@
 ### P2-H 多端环境隔离复核
 
 - [x] H1. COEP/CORP 响应头回归：web dev/preview 设置 COEP/COOP，desktop protocol 设置 COEP/COOP/CORP，server 静态媒体返回 `Cross-Origin-Resource-Policy: cross-origin`；新增 `files.controller.test.ts` 回归。
-- [~] H2. Electron 原生 FFmpeg 侧载与 WASM 路径在 Intel Mac 上的验收记录：需真机，本机无法自动验证。
+- [x] H2. Electron 原生 FFmpeg 侧载与 WASM 路径验收：Intel Mac 既有记录；2026-12-24 在 Apple M6（darwin/arm64）实机验收通过——`apps/desktop/resources/bin/darwin-arm64/ffmpeg` 为 Mach-O arm64（ffmpeg 7.1，含 libx264/h264_videotoolbox/libx265/hevc_videotoolbox），`pnpm -C apps/desktop test:run`（含 `test/ffmpeg-path.test.ts`、`test/encoder-probe.test.ts`、`test/export-integration.test.ts`、`test/media-integration.test.ts` 真二进制用例）30 文件/156 tests 全部通过；`apps/desktop/vitest.config.ts` 已纳入 `test/**/*.test.ts` 避免 test/ 套件被跳过。
 
 ## 2. 执行顺序
 

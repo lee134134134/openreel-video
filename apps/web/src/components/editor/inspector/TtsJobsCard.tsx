@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, Square, Volume2 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
+import { getTtsJobSegments, type TtsJobSegments } from "../../../services/server-ai/tts";
 import type { TtsJobSummary } from "./hooks/useTtsJobs";
 
 function formatDuration(seconds: number): string {
@@ -29,10 +30,44 @@ export const TtsJobsCard: React.FC<{
   jobs: TtsJobSummary[];
   onLoad: (job: TtsJobSummary) => Promise<void>;
   onRetry: (job: TtsJobSummary) => Promise<void>;
+  onRetryFromSegment?: (job: TtsJobSummary, fromPosition: number) => Promise<void>;
   onCancel: (job: TtsJobSummary) => Promise<void>;
-}> = ({ jobs, onLoad, onRetry, onCancel }) => {
+}> = ({ jobs, onLoad, onRetry, onRetryFromSegment, onCancel }) => {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [segmentsByJob, setSegmentsByJob] = useState<Record<string, TtsJobSegments>>({});
+  const jobsKey = useMemo(
+    () => jobs.map((job) => `${job.id}:${job.status}:${job.updatedAt}:${job.chunkDone ?? 0}`).join("|"),
+    [jobs],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    const visible = jobs.slice(0, 8);
+    void Promise.allSettled(
+      visible.map(async (job) => ({
+        id: job.id,
+        data: await getTtsJobSegments(job.id),
+      })),
+    ).then((results) => {
+      if (cancelled) return;
+      setSegmentsByJob((current) => {
+        const next = { ...current };
+        for (const result of results) {
+          if (result.status === "fulfilled" && result.value.data) {
+            next[result.value.id] = result.value.data;
+          }
+        }
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+    // jobsKey captures status/progress changes without depending on array identity.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobsKey]);
+
   if (jobs.length === 0) return null;
 
   const handleLoad = async (job: TtsJobSummary): Promise<void> => {
@@ -47,11 +82,12 @@ export const TtsJobsCard: React.FC<{
     }
   };
 
-  const handleRetry = async (job: TtsJobSummary): Promise<void> => {
+  const handleRetry = async (job: TtsJobSummary, fromPosition?: number): Promise<void> => {
     setLoadingId(job.id);
     setLoadError(null);
     try {
-      await onRetry(job);
+      if (fromPosition !== undefined && onRetryFromSegment) await onRetryFromSegment(job, fromPosition);
+      else await onRetry(job);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : "重试失败");
     } finally {
@@ -90,6 +126,10 @@ export const TtsJobsCard: React.FC<{
         const failed = job.status === "failed";
         const cancelled = job.status === "cancelled";
         const done = job.status === "done";
+        const segments = segmentsByJob[job.id];
+        const failedSegments = (segments?.segments ?? []).filter((segment) => segment.status === "failed");
+        const doneSegments = (segments?.segments ?? []).filter((segment) => segment.status === "done");
+        const cacheHits = doneSegments.filter((segment) => segment.source === "cache").length;
         return (
           <div key={job.id} className="space-y-1 rounded-md border border-border/60 bg-background-tertiary p-2">
             <div className="flex items-center gap-1.5">
@@ -152,17 +192,40 @@ export const TtsJobsCard: React.FC<{
               )}
               {(failed || cancelled) && job.retryable && (
                 <Button
-                  label={loadingId === job.id ? "续跑中…" : cancelled ? "继续" : "重试"}
+                  label={
+                    loadingId === job.id
+                      ? "续跑中…"
+                      : failedSegments.length > 0
+                        ? "从失败分段重试"
+                        : cancelled ? "继续" : "重试"
+                  }
                   icon={<RefreshCw size={11} aria-hidden />}
                   variant="secondary"
                   size="sm"
                   isLoading={loadingId === job.id}
-                  onClick={() => void handleRetry(job)}
+                  onClick={() => void handleRetry(job, failedSegments[0]?.position)}
                   className="shrink-0 text-[9px]"
                 />
               )}
             </div>
 
+            {segments && segments.summary.total > 0 && (
+              <Text type="supporting" color="secondary" className="block text-[9px]">
+                分段 {doneSegments.length}/{segments.summary.total}
+                {doneSegments.length > 0 ? ` · 缓存命中 ${cacheHits} 段` : ""}
+                {segments.summary.failed > 0 ? ` · 失败 ${segments.summary.failed} 段` : ""}
+              </Text>
+            )}
+            {failedSegments.slice(0, 2).map((segment) => (
+              <Text key={segment.key} type="supporting" className="block break-words text-[9px] text-red-400">
+                第 {segment.position + 1} 段失败：{segment.error || "未知原因"}
+              </Text>
+            ))}
+            {(job.warnings ?? []).length > 0 && (
+              <Text type="supporting" className="block break-words text-[9px] text-amber-400">
+                文本完整性提示：{(job.warnings ?? []).join("；")}
+              </Text>
+            )}
             {failed && job.error && (
               <Text type="supporting" className="block break-words text-[9px] text-red-400">
                 {job.error}

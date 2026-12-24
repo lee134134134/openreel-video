@@ -1,9 +1,11 @@
 import { useState, useCallback, useRef, useEffect } from "react";
 import { useProjectStore } from "../../../../stores/project-store";
 import { useTtsAudioStore } from "../../../../stores/tts-store";
-import { refillVoiceoverTrack } from "../../../../services/track-refill";
+import { useTimelineStore } from "../../../../stores/timeline-store";
+import { refillSubtitleTrack, refillVoiceoverTrack } from "../../../../services/track-refill";
 import { deleteUpload } from "../../../../services/server-ai/uploads";
 import { clearScriptAudio, saveScriptAudio, ttsWorkspaceId } from "../../../../services/server-ai/tts";
+import type { NarrationCue } from "../../../../services/server-ai/tts";
 import type { ElevenLabsVoice, TtsAudioFile } from "../tts-types";
 
 interface UseTtsActionsOptions {
@@ -24,6 +26,10 @@ interface UseTtsActionsOptions {
   clearTextOnSave?: boolean;
   /** Let a background job keep polling after the panel unmounts. */
   abortOnUnmount?: boolean;
+  /** Automatically insert generated audio on the voiceover track (+ timestamped subtitles). */
+  autoAddToTimeline?: boolean;
+  /** Metadata returned by synthesis (integrity warnings, narration cues, duration). */
+  onGenerationMeta?: (meta: { warnings?: string[]; cues?: NarrationCue[]; durationSec?: number }) => void;
 }
 
 /** Match the file extension to the audio the server actually returned. */
@@ -69,6 +75,8 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     setEnhancedPreview,
     clearTextOnSave = true,
     abortOnUnmount = true,
+    autoAddToTimeline = false,
+    onGenerationMeta,
   } = options;
 
   const importMedia = useProjectStore((state) => state.importMedia);
@@ -208,12 +216,45 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     try {
       const finalText = (enhanceText && enhancedPreview) ? enhancedPreview : text.trim();
       const result = await synthesize(finalText, selectedVoice, controller.signal);
-      const { blob, uploadId } = result instanceof Blob ? { blob: result, uploadId: undefined } : result;
+      const { blob, uploadId, durationSec, warnings, cues } = result instanceof Blob
+        ? { blob: result, uploadId: undefined, durationSec: undefined, warnings: undefined, cues: undefined }
+        : result;
+      onGenerationMeta?.({ warnings, cues, durationSec });
 
       storeSetAudio(blob, uploadId, project?.id ?? null);
       // The server also links finished long jobs by itself; this covers other
       // synthesis paths and jobs created before the project id was sent.
       persistAudioLink(uploadId);
+
+      if (autoAddToTimeline) {
+        const startAt = useTimelineStore.getState().playheadPosition ?? 0;
+        const refill = await refillVoiceoverTrack({
+          blob,
+          filename: `${getSelectedVoiceName()}_${Date.now()}.${audioFileMeta(blob).ext}`,
+          startTime: startAt,
+        });
+        if (!refill.success) throw new Error(refill.error || "添加到时间轴失败");
+        const cueList = cues ?? [];
+        if (cueList.length) {
+          await refillSubtitleTrack(
+            cueList.map((cue) => ({
+              text: cue.text,
+              startTime: startAt + cue.startTime,
+              endTime: startAt + cue.endTime,
+            })),
+          );
+        }
+        await forceSave();
+        storeClearAudio();
+        dropAudioLink();
+        if (clearTextOnSave) setText("");
+        setSuccessMsg(
+          cueList.length
+            ? `已自动入配音轨并生成 ${cueList.length} 条时间戳字幕`
+            : "已自动回填到配音轨",
+        );
+        return;
+      }
 
       if (audioRef.current) {
         const url = useTtsAudioStore.getState().audioUrl;
@@ -225,7 +266,25 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     } finally {
       setIsGenerating(false);
     }
-  }, [text, enhancedPreview, enhanceText, selectedVoice, generateWithElevenLabs, generateWithLocalTts, setError, storeSetAudio, project?.id, persistAudioLink]);
+  }, [
+    text,
+    enhancedPreview,
+    enhanceText,
+    selectedVoice,
+    generateWithElevenLabs,
+    generateWithLocalTts,
+    setError,
+    storeSetAudio,
+    project?.id,
+    persistAudioLink,
+    autoAddToTimeline,
+    onGenerationMeta,
+    getSelectedVoiceName,
+    forceSave,
+    storeClearAudio,
+    dropAudioLink,
+    setText,
+  ]);
 
   const togglePlayback = useCallback(() => {
     if (!audioRef.current || !audioUrl) return;

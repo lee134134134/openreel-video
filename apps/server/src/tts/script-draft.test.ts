@@ -119,6 +119,29 @@ describe("口播稿 draft persistence", () => {
     const draft = (await controller.scriptDraft("p1")) as { audio: { url: string } | null };
     expect(draft.audio?.url).toBe("/api/files/uploads/new.mp3");
   });
+
+  it("snapshots draft versions on changes and restores an older version", async () => {
+    await controller.saveScriptDraft({ projectId: "p1", script: "第一版口播稿", docName: "a.md", docSource: "docs" });
+    await controller.saveScriptDraft({ projectId: "p1", script: "第二版口播稿", docName: "b.md", docSource: "docs2" });
+    // Unchanged save must not create a duplicate version.
+    await controller.saveScriptDraft({ projectId: "p1", script: "第二版口播稿", docName: "b.md", docSource: "docs2" });
+
+    const versions = (await controller.scriptDraftVersions("p1")) as Array<{
+      id: string;
+      chars: number;
+      preview: string;
+    }>;
+    expect(versions).toHaveLength(2);
+    expect(versions[0].preview).toBe("第二版口播稿");
+    expect(versions[1].preview).toBe("第一版口播稿");
+
+    const restored = (await controller.restoreScriptDraftVersion(versions[1].id, { projectId: "p1" })) as {
+      script: string;
+      docName: string | null;
+    };
+    expect(restored.script).toBe("第一版口播稿");
+    expect(restored.docName).toBe("a.md");
+  });
 });
 
 describe("TTS job completion links its audio to the project draft", () => {

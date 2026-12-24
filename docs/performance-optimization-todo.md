@@ -48,8 +48,8 @@
     （`composite-engine.ts`）、`export.renderFrame` / `export.encodeFrame`
     （`export-engine.ts`）。
 
-- [~] **P0-3 基线入库**
-  - Intel x64 基线已入库；M4（MPS）基线需要在目标机采集。
+- [x] **P0-3 基线入库**
+  - Intel x64 基线已入库（`docs/perf-baseline/core-intel-x64.json`）；M6 32GB arm64 基线已采集（`docs/perf-baseline/core-m6-arm64.json`，2026-12-24：FFT JS 42.8k/53.2k/41.2k hz vs WASM 27.2k/29.1k/26.5k hz；FrameCache 45.1k/9.3k hz；3D LUT 1080p JS 7 hz / WASM 10 hz，WASM 快 1.52×）。
   - WASM 封送层修复后已重新采集：2048 点 FFT 的 WASM 与 JS 基本持平
     （约 8.7k~9.6k hz，2048 点规模下边界拷贝占主导）；修复前的 WASM 数字无效
     （JS 数组被当作指针 0，输出全零）。

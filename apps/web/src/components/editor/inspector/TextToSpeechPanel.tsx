@@ -31,15 +31,19 @@ import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
 import {
+  checkTtsIntegrity,
+  createDigitalHumanVideo,
   getScriptDraft,
   fetchScriptAudio,
   getOralizeJob,
   listOralizeJobs,
+  listScriptDraftVersions,
+  restoreScriptDraftVersion,
   saveScriptDraft,
   startOralizeMarkdown,
   ttsWorkspaceId,
 } from "../../../services/server-ai/tts";
-import type { OralizeResult } from "../../../services/server-ai/tts";
+import type { NarrationCue, OralizeResult, ScriptDraftVersion } from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 import { useUIStore } from "../../../stores/ui-store";
 import type { ElevenLabsVoice } from "./tts-types";
@@ -59,6 +63,20 @@ const ORAL_TARGET_PRESETS = [
 ] as const;
 
 type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
+
+type OralMode = "audio" | "audio-bgm" | "digital";
+
+const ORAL_MODES: ReadonlyArray<{ value: OralMode; label: string }> = [
+  { value: "audio", label: "仅音频" },
+  { value: "audio-bgm", label: "音频 + BGM" },
+  { value: "digital", label: "数字人口播" },
+];
+
+const BGM_MOODS: ReadonlyArray<{ value: "calm" | "uplifting" | "cinematic"; label: string }> = [
+  { value: "calm", label: "舒缓" },
+  { value: "uplifting", label: "轻快" },
+  { value: "cinematic", label: "电影感" },
+];
 
 /**
  * 文章转语音（统一创作入口 · 纯音频）：
@@ -94,6 +112,17 @@ export const TextToSpeechPanel: React.FC = () => {
   const [oralizeTarget, setOralizeTarget] = useState<number>(MIN_ORAL_CHARS);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
+  const [oralMode, setOralMode] = useState<OralMode>("audio");
+  const [bgmMood, setBgmMood] = useState<"calm" | "uplifting" | "cinematic">("calm");
+  const [emotion, setEmotion] = useState("warm");
+  const [autoInsert, setAutoInsert] = useState(true);
+  const [creatingDigital, setCreatingDigital] = useState(false);
+  const [digitalMsg, setDigitalMsg] = useState<string | null>(null);
+  const [textIntegrity, setTextIntegrity] = useState<string[]>([]);
+  const [generationWarnings, setGenerationWarnings] = useState<string[]>([]);
+  const [lastCues, setLastCues] = useState<NarrationCue[]>([]);
+  const [versions, setVersions] = useState<ScriptDraftVersion[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   // Set as soon as the user changes the script: a late draft fetch must not
   // overwrite what they typed.
@@ -209,6 +238,11 @@ export const TextToSpeechPanel: React.FC = () => {
         category: "local",
         labels: {},
         preview_url: voice.previewUrl,
+        configured: voice.configured,
+        reference: voice.reference,
+        referencePath: voice.referencePath,
+        emotion: voice.emotion,
+        adapterId: voice.adapterId,
       })),
     [localTts.voices],
   );
@@ -219,6 +253,41 @@ export const TextToSpeechPanel: React.FC = () => {
       setSelectedVoice(localVoices[0].voice_id);
     }
   }, [localVoices, selectedVoice]);
+
+  const selectedVoiceInfo = useMemo(
+    () => localTts.voices.find((voice) => voice.id === selectedVoice),
+    [localTts.voices, selectedVoice],
+  );
+
+  // Live text-integrity probe: warns about truncation / dangling endings while
+  // editing instead of only discovering it after a long synthesis.
+  useEffect(() => {
+    const value = text.trim();
+    if (!value) {
+      setTextIntegrity([]);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void checkTtsIntegrity(value)
+        .then((result) => {
+          if (!cancelled) setTextIntegrity(Array.isArray(result?.warnings) ? result.warnings : []);
+        })
+        .catch(() => undefined);
+    }, 600);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [text]);
+
+  const loadVersions = (): void => {
+    setVersionsLoading(true);
+    void listScriptDraftVersions(projectId)
+      .then((list) => setVersions(Array.isArray(list) ? list : []))
+      .catch(() => setVersions([]))
+      .finally(() => setVersionsLoading(false));
+  };
 
   const {
     isGenerating,
@@ -244,7 +313,15 @@ export const TextToSpeechPanel: React.FC = () => {
     // service can take minutes even for a short paragraph, and a synchronous
     // request would lose its progress on refresh or a panel unmount.
     generateWithLocalTts: hasLocalTts
-      ? (content, voiceId, signal) => localTts.generateLong(content, voiceId, undefined, signal)
+      ? (content, voiceId, signal) =>
+          localTts.generateLong(
+            content,
+            voiceId,
+            undefined,
+            signal,
+            oralMode === "audio-bgm" ? bgmMood : null,
+            emotion,
+          )
       : undefined,
     setText,
     setError,
@@ -252,6 +329,11 @@ export const TextToSpeechPanel: React.FC = () => {
     clearTextOnSave: false,
     // Long-form jobs run server-side; keep polling after the panel unmounts.
     abortOnUnmount: false,
+    autoAddToTimeline: autoInsert && oralMode !== "digital",
+    onGenerationMeta: (meta) => {
+      setGenerationWarnings(Array.isArray(meta.warnings) ? meta.warnings : []);
+      setLastCues(Array.isArray(meta.cues) ? meta.cues : []);
+    },
   });
 
   const spokenChars = useMemo(() => text.replace(/\s+/g, "").length, [text]);
@@ -260,6 +342,45 @@ export const TextToSpeechPanel: React.FC = () => {
   const openScript = (): void => {
     setScriptDraft(text);
     setScriptOpen(true);
+    loadVersions();
+  };
+
+  const handleRestoreVersion = async (version: ScriptDraftVersion): Promise<void> => {
+    try {
+      const restored = await restoreScriptDraftVersion(projectId, version.id);
+      editedRef.current = true;
+      setText(restored.script ?? "");
+      setDocName(restored.docName ?? docName);
+      setDocSource(restored.docSource ?? docSource);
+      setScriptDraft(restored.script ?? "");
+      setOralizeNote(`已恢复 ${new Date(version.createdAt).toLocaleString()} 的版本`);
+      loadVersions();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "恢复历史版本失败");
+    }
+  };
+
+  const handleDigitalVideo = async (): Promise<void> => {
+    if (!text.trim()) {
+      setError("请先准备口播稿");
+      return;
+    }
+    setCreatingDigital(true);
+    setError(null);
+    setDigitalMsg(null);
+    try {
+      const job = await createDigitalHumanVideo({
+        text: text.trim(),
+        voiceId: selectedVoice || undefined,
+        aspectRatio: "16:9",
+        targetDurationSec: Math.max(15, Math.round(spokenChars / 4.5)),
+      });
+      setDigitalMsg(`已创建数字人口播任务：${String(job.id).slice(0, 8)}…（可在「数字人视频」/「视频生成」查看进度）`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "创建数字人口播任务失败");
+    } finally {
+      setCreatingDigital(false);
+    }
   };
 
   const saveScript = (): void => {
@@ -426,9 +547,94 @@ export const TextToSpeechPanel: React.FC = () => {
         </Card>
       )}
 
+      {/* 口播模式：仅音频 / 音频+BGM / 数字人口播（live plan） */}
+      <Card variant="default" padding={2} className="space-y-2 border border-border/70">
+        <div className="flex items-center justify-between gap-2">
+          <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
+            口播模式
+          </Text>
+          <Text type="supporting" color="secondary" className="text-[9px]">
+            {oralMode === "audio" ? "仅产出口播音频" : oralMode === "audio-bgm" ? "人声 + 程序化 BGM 混音" : "调用 /videogen/live 生成数字人成片"}
+          </Text>
+        </div>
+        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="口播模式">
+          {ORAL_MODES.map((mode) => {
+            const selected = oralMode === mode.value;
+            return (
+              <Button
+                key={mode.value}
+                label={mode.label}
+                variant={selected ? "primary" : "secondary"}
+                size="sm"
+                onClick={() => setOralMode(mode.value)}
+                isDisabled={isGenerating || isOralizing || creatingDigital}
+                aria-pressed={selected}
+                className={`text-[9px] ${selected ? "ring-1 ring-primary/50" : ""}`}
+              />
+            );
+          })}
+        </div>
+        {oralMode === "audio-bgm" && (
+          <label className="flex items-center justify-between gap-2">
+            <Text type="supporting" color="secondary" className="text-[9px]">BGM 风格</Text>
+            <select
+              aria-label="BGM 风格"
+              value={bgmMood}
+              onChange={(event) => setBgmMood(event.target.value as "calm" | "uplifting" | "cinematic")}
+              disabled={isGenerating || isOralizing}
+              className="rounded border border-border bg-bg-2 px-2 py-1 text-[10px] text-fg"
+            >
+              {BGM_MOODS.map((mood) => (
+                <option key={mood.value} value={mood.value}>{mood.label}</option>
+              ))}
+            </select>
+          </label>
+        )}
+        {oralMode === "digital" && (
+          <Text type="supporting" className="block text-[9px] leading-relaxed text-amber-400">
+            数字人口播会以当前口播稿创建 /videogen/live 任务（参考人像 + 分镜 I2V/TTS）；真实口型同步 lipsync 仍未配置。
+          </Text>
+        )}
+        <label className="flex items-center justify-between gap-2">
+          <Text type="supporting" color="secondary" className="text-[9px]">情绪预设</Text>
+          <select
+            aria-label="情绪预设"
+            value={emotion}
+            onChange={(event) => setEmotion(event.target.value)}
+            disabled={isGenerating || isOralizing}
+            className="rounded border border-border bg-bg-2 px-2 py-1 text-[10px] text-fg"
+          >
+            {["warm", "calm", "gentle", "serious", "friendly"].map((preset) => (
+              <option key={preset} value={preset}>{preset}</option>
+            ))}
+          </select>
+        </label>
+        <label className="flex items-center gap-1.5 text-[9px] text-fg-2">
+          <input
+            type="checkbox"
+            aria-label="生成后自动入时间线并生成时间戳字幕"
+            checked={autoInsert}
+            disabled={oralMode === "digital"}
+            onChange={(event) => setAutoInsert(event.target.checked)}
+          />
+          生成后自动入配音轨并生成时间戳字幕
+        </label>
+        {lastCues.length > 0 && (
+          <Text type="supporting" color="secondary" className="block text-[9px]">
+            最近一次旁白时间戳字幕：{lastCues.length} 条（{lastCues[0]?.startTime.toFixed(1)}s – {lastCues[lastCues.length - 1]?.endTime.toFixed(1)}s）
+          </Text>
+        )}
+      </Card>
+
       {/* Server-owned jobs first: after a refresh this is where the running
           generation and its progress reappear. */}
-      <TtsJobsCard jobs={[...ttsJobs.activeJobs, ...ttsJobs.recentJobs]} onLoad={ttsJobs.loadResult} onRetry={ttsJobs.retry} onCancel={ttsJobs.cancel} />
+      <TtsJobsCard
+        jobs={[...ttsJobs.activeJobs, ...ttsJobs.recentJobs]}
+        onLoad={ttsJobs.loadResult}
+        onRetry={ttsJobs.retry}
+        onRetryFromSegment={ttsJobs.retryFromSegment}
+        onCancel={ttsJobs.cancel}
+      />
 
       {/* 第一步：MD 文档 -> 口播稿 */}
       <Card variant="default" padding={2} className="space-y-2 border border-border/70">
@@ -577,6 +783,34 @@ export const TextToSpeechPanel: React.FC = () => {
         </Card>
       )}
 
+      {(textIntegrity.length > 0 || generationWarnings.length > 0) && (
+        <Card
+          variant="yellow"
+          padding={2}
+          role="alert"
+          aria-label="文本完整性提示"
+          className="border border-amber-500/30"
+        >
+          <Text type="supporting" weight="medium" className="block text-[9px] text-amber-400">
+            文本完整性提示（仍可继续，但建议先检查）
+          </Text>
+          {[...new Set([...textIntegrity, ...generationWarnings])].map((warning) => (
+            <Text key={warning} type="supporting" className="block text-[9px] text-amber-400">
+              · {warning}
+            </Text>
+          ))}
+        </Card>
+      )}
+
+      {selectedVoiceInfo && selectedVoiceInfo.configured === false && (
+        <Card variant="yellow" padding={2} role="status" aria-label="声纹未配置" className="border border-amber-500/30">
+          <Text type="supporting" className="block text-[9px] leading-relaxed text-amber-400">
+            当前音色「{selectedVoiceInfo.label}」未绑定参考音频（将回退默认参考音色）。请把 3–10 秒干净人声放到
+            services/indextts2/voices/{selectedVoiceInfo.id}.wav，或配置 INDEXTTS2_VOICE_MAP / INDEXTTS2_REF_AUDIO。
+          </Text>
+        </Card>
+      )}
+
       <Text type="supporting" color="secondary" className="text-[9px] leading-relaxed">
         所有配音都在服务端后台按句分段合成并缓存重复片段；本机 CPU 约 1 分钟/短句，长文可能需要数小时。
         刷新页面或切换页签后任务仍会继续，进度显示在顶部「后台配音任务」卡片，完成后点「载入结果」。
@@ -609,30 +843,59 @@ export const TextToSpeechPanel: React.FC = () => {
         </Card>
       )}
 
-      <Button
-        label={
-          activeTtsJob
-            ? activeTtsJob.status === "queued"
-              ? "排队中…"
-              : "生成中…"
-            : isGenerating
-              ? "生成中…"
-              : "生成语音（后台分段合成）"
-        }
-        icon={
-          isGenerating || activeTtsJob ? (
-            <Loader2 size={14} className="animate-spin" aria-hidden />
-          ) : (
-            <Volume2 size={14} aria-hidden />
-          )
-        }
-        variant="primary"
-        size="md"
-        onClick={generateSpeech}
-        isDisabled={generateDisabled}
-        isLoading={isGenerating || Boolean(activeTtsJob)}
-        className="w-full"
-      />
+      {digitalMsg && (
+        <Card variant="green" padding={2} className="border border-green-500/30">
+          <Text type="supporting" className="text-[10px] text-green-400">
+            {digitalMsg}
+          </Text>
+        </Card>
+      )}
+
+      {oralMode === "digital" ? (
+        <Button
+          label={creatingDigital ? "创建数字人口播中…" : "生成数字人口播视频（live plan）"}
+          icon={
+            creatingDigital ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden />
+            ) : (
+              <Sparkles size={14} aria-hidden />
+            )
+          }
+          variant="primary"
+          size="md"
+          onClick={() => void handleDigitalVideo()}
+          isDisabled={creatingDigital || isGenerating || isOralizing || !text.trim()}
+          isLoading={creatingDigital}
+          className="w-full"
+        />
+      ) : (
+        <Button
+          label={
+            activeTtsJob
+              ? activeTtsJob.status === "queued"
+                ? "排队中…"
+                : "生成中…"
+              : isGenerating
+                ? "生成中…"
+                : autoInsert
+                  ? "生成语音并自动入时间线"
+                  : "生成语音（后台分段合成）"
+          }
+          icon={
+            isGenerating || activeTtsJob ? (
+              <Loader2 size={14} className="animate-spin" aria-hidden />
+            ) : (
+              <Volume2 size={14} aria-hidden />
+            )
+          }
+          variant="primary"
+          size="md"
+          onClick={generateSpeech}
+          isDisabled={generateDisabled}
+          isLoading={isGenerating || Boolean(activeTtsJob)}
+          className="w-full"
+        />
+      )}
 
       {hasUnsavedAudio && (
         <Card
@@ -719,6 +982,39 @@ export const TextToSpeechPanel: React.FC = () => {
                   fontWeight: 400,
                 }}
               />
+              <div className="mt-4 space-y-2" aria-label="口播稿历史版本">
+                <div className="flex items-center justify-between">
+                  <Text type="supporting" weight="medium" className="text-[10px] text-fg-2">历史版本</Text>
+                  <Button label="刷新版本" variant="ghost" size="sm" onClick={loadVersions} isLoading={versionsLoading} className="text-[10px]" />
+                </div>
+                {versions.length === 0 ? (
+                  <Text type="supporting" color="secondary" className="text-[10px]">
+                    {versionsLoading ? "正在加载历史版本…" : "暂无历史版本（保存口播稿后自动记录）"}
+                  </Text>
+                ) : (
+                  <div className="max-h-36 space-y-1 overflow-y-auto">
+                    {versions.map((version) => (
+                      <div key={version.id} className="flex items-center gap-2 rounded border border-border/60 bg-bg-2/50 px-2 py-1.5">
+                        <div className="min-w-0 flex-1">
+                          <Text type="supporting" className="block truncate text-[10px] text-fg">
+                            {version.chars.toLocaleString()} 字 · {new Date(version.createdAt).toLocaleString()}
+                          </Text>
+                          <Text type="supporting" color="secondary" className="block truncate text-[9px]">
+                            {version.preview || "（空）"}
+                          </Text>
+                        </div>
+                        <Button
+                          label="恢复此版本"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => void handleRestoreVersion(version)}
+                          className="shrink-0 text-[9px]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </LayoutContent>
           }
           footer={

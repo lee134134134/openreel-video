@@ -182,12 +182,12 @@
 
 ### P1-03 语音/口播产品化 TODO（来自 `docs/TODO-m6-tts-voiceover.md`）
 
-- [ ] 语音管理与未配置声纹提示 UI（P1-2 / P2-3）
-- [ ] TTS 面板“口播模式”开关（P2-1）
-- [ ] 任务卡展示缓存命中、失败原因、从失败分段重试（P2-2）
-- [ ] 草稿版本历史（P2-4）
-- [ ] TTS 音频自动入时间线、旁白时间戳转字幕（P2-2 关联项）
-- [ ] 文本完整性告警 UI（P1-5）
+- [x] 语音管理与未配置声纹提示 UI（P1-2 / P2-3）
+- [x] TTS 面板“口播模式”开关（P2-1）
+- [x] 任务卡展示缓存命中、失败原因、从失败分段重试（P2-2）
+- [x] 草稿版本历史（P2-4）
+- [x] TTS 音频自动入时间线、旁白时间戳转字幕（P2-2 关联项）
+- [x] 文本完整性告警 UI（P1-5）
 
 **验收**：各项在 Web 端可操作并有对应测试/截图记录。
 
@@ -224,9 +224,9 @@
 
 - [x] **P2-01** 启动/停止/状态脚本统一（`start.sh` / `stop.sh` / 状态面板），避免手动 nohup 与端口冲突（本机另有 `ai-racing-postgres-1:55432` 注意隔离）
 - [x] **P2-02** GPU 资源锁观测：确认 ComfyUI / FastMetal / indexTTS2 串行排队可视化，任务日志记录持锁与等待时间
-- [ ] **P2-03** 性能 backlog（`docs/performance-optimization-todo.md`）：worker pool、特效/遮罩/AI worker、AudioWorklet、ffmpeg.wasm 本地化/多线程、SIMD DSP 分阶段推进
-- [ ] **P2-04** 入口收敛 Phase 3/4（`docs/功能去重与入口收敛改造计划.md`）：归档 `packages/chattts`、脚本收敛、`check-entry-inventory` CI
-- [ ] **P2-05** Electron 原生 FFmpeg 验收扩展到 Apple Silicon（当前 H2 仅 Intel 验收）；剪映草稿导出（P3-2）按需排期
+- [ ] **P2-03** 性能 backlog（`docs/performance-optimization-todo.md`）：worker pool、特效/遮罩/AI worker、AudioWorklet、ffmpeg.wasm 本地化/多线程、SIMD DSP 分阶段推进（本轮增补 M6 基准；其余分阶段 backlog 待继续）
+- [ ] **P2-04** 入口收敛 Phase 3/4（`docs/功能去重与入口收敛改造计划.md`）：归档 `packages/chattts`、脚本收敛、`check-entry-inventory` CI（本轮已补 `verify:entries` 守卫 + CI + `verify:tts` 统一入口；删除/归档旧包与服务需用户确认后再做）
+- [x] **P2-05** Electron 原生 FFmpeg 验收扩展到 Apple Silicon（当前 H2 仅 Intel 验收）；剪映草稿导出（P3-2）按需排期（本轮完成 Apple Silicon 验收；草稿导出仍按需排期）
 - [x] **P2-06** 建立月度环境巡检：磁盘（`/Volumes/HD`）、模型缓存、服务版本、外部源可达性
 
 ---
@@ -296,3 +296,16 @@ ffprobe -v error -count_frames -select_streams v:0 \
 - **P2-01**：`start.sh`/`stop.sh`/`status.sh` 统一入口（含 PostgreSQL 自动拉起、ComfyUI MPS、FastMetal、API、indexTTS2、Web；`--check-only`/`--no-web`）；隔离 `ai-racing-postgres-1:55432` 未触碰。
 - **P2-02**：`GpuResourceLockService.acquire()` 记录 `GPU lock acquired kind=... waited=...ms lease=...ms priority=...`，FastMetal/ComfyUI/indexTTS2 经 Nest DI 共享同一把文件锁；`gpu-resource-lock.service.test.ts` 5 tests 通过并输出等待日志。
 - **P2-06**：新增只读巡检脚本 `skills/video-pipeline/scripts/monthly-check.mjs`，实测输出磁盘（repo/HD 857.5GB 可用）、模型缓存（ComfyUI checkpoints 14.7GB、FastMetal 22.6GB、Whisper 860MB、motion 159MB、indexTTS2 10.3GB）、服务版本/健康、外部源可达性（hf-mirror/opencode.ai 可达，media.openreel.video ECONNRESET），见 `/tmp/m6-monthly-check.log`。
+
+### 追加证据（P1-03 / P2-05 / 部分 P2-03、P2-04）
+- **P1-03（全部 6 项）**：
+  - 语音管理/声纹状态：`indextts2.adapter.voices()` 输出 `meta.configured/reference/referencePath/emotion`，`/api/tts/voices` 实测 `configured:true, reference:"voice-map"`；`VoiceBrowser` 显示“已配置/未配置声纹”，`TextToSpeechPanel` 未配置时显示 `aria-label="声纹未配置"` 提示卡；情绪预设选择（warm/calm/gentle/serious/friendly）。
+  - 口播模式：`TextToSpeechPanel` 新增“口播模式”组（仅音频 / 音频+BGM（calm/uplifting/cinematic）/ 数字人口播调用 `POST /api/videogen/live`）与自动入时间线/字幕开关（默认开）。
+  - 任务卡缓存/失败/重试：`TtsJobsCard` 读取 `/tts/jobs/:id/segments`，显示 `分段 x/y · 缓存命中 N 段` 与失败段原因，按钮“从失败分段重试”；后端 `POST /tts/jobs/:id/retry` 支持 `{fromPosition|segmentKey}` 删除对应缓存并 reset ledger（`tts-p103.test.ts` 验证只清 k2 保留 k1）。
+  - 草稿版本历史：新增表 `tts_script_draft_versions`，保存/口播稿生成时按变化快照（最多 20 版）；`GET /api/tts/script/draft/versions?projectId=p103-verify` 实测返回两版，`POST .../versions/:id/restore` 恢复第一版；编辑弹窗“历史版本”列表 + “恢复此版本”（真实 API 验证见 `/tmp/p103-versions.json`）。
+  - 自动入时间线 + 时间戳字幕：后端 `buildNarrationCues()` 返回 `cues`（真实 job `e8f1229e...` 返回 `durationSec 3.09675, cues [0..3.1]`）；`useTtsActions` 自动执行 `refillVoiceoverTrack`（playhead 起）+ `refillSubtitleTrack`（cues 偏移），单测通过。
+  - 文本完整性：`POST /api/tts/integrity` 实测返回 `dangling_ending` warning；`/tts/synthesize` / `/api/tts/jobs` 返回 `warnings`；`TextToSpeechPanel` 防抖实时告警（`aria-label="文本完整性提示"`）。
+  - 测试：server `tts-p103.test.ts` 5 + `script-draft.test.ts` 11 + `indextts2.adapter.test.ts` 18 通过；web `TextToSpeechPanel.test.tsx` + `TtsJobsCard.test.tsx` + `useTtsActions.test.tsx` 11 passed；server/web typecheck exit 0。
+- **P2-05**：Apple M6 实机：`apps/desktop/resources/bin/darwin-arm64/ffmpeg` 为 `Mach-O 64-bit executable arm64`（ffmpeg 7.1，含 libx264/h264_videotoolbox/libx265/hevc_videotoolbox）；`apps/desktop/vitest.config.ts` 纳入 `test/**/*.test.ts`；`pnpm -C apps/desktop test:run` 真二进制 `ffmpeg-path/encoder-probe/export-integration/media-integration` 22 tests 通过，全量 30 文件/156 tests 通过（`app-menu.test.ts` 品牌名断言已更新为 RunReel Video）。剪映草稿导出未排期。
+- **P2-03（部分推进）**：M6 上采集 `docs/perf-baseline/core-m6-arm64.json`（FFT JS 42.8k/53.2k/41.2k hz、WASM 27.2k/29.1k/26.5k hz；FrameCache 45.1k/9.3k hz；3D LUT 1080p JS 7 hz / WASM 10 hz，WASM 快 1.52×）；其余 worker/effect/WebGPU 分阶段 backlog 未完成。
+- **P2-04（部分推进）**：新增 `scripts/check-entry-inventory.mjs`（`pnpm verify:entries`）实测扫描 754 文件 0 处废弃路由、规范路由与兼容层存在；新增 `scripts/verify/tts.mjs` 统一 TTS 验证入口（`pnpm verify:tts -- --static|--smoke|--live|--all`）；`.github/workflows/ci.yml` 接入 `pnpm verify:entries`。归档/删除 `packages/creation-*`、`services/chattts`、旧脚本仍需按 AGENTS 先向用户确认后执行。

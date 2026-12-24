@@ -18,6 +18,11 @@ export interface TtsJobSummary {
   url?: string;
   uploadId?: string;
   error?: string;
+  /** Text-integrity warnings for the job's input text. */
+  warnings?: string[];
+  /** Narration cue timestamps for automatic subtitles. */
+  cues?: Array<{ index: number; text: string; startTime: number; endTime: number }>;
+  voiceId?: string;
   /** Failed/cancelled job whose source text was retained and can be re-queued. */
   retryable?: boolean;
   /** Queued/running job that can be stopped. */
@@ -47,6 +52,7 @@ export function useTtsJobs(): {
   error: string | null;
   loadResult: (job: TtsJobSummary) => Promise<void>;
   retry: (job: TtsJobSummary) => Promise<void>;
+  retryFromSegment: (job: TtsJobSummary, fromPosition: number) => Promise<void>;
   cancel: (job: TtsJobSummary) => Promise<void>;
 } {
   const [jobs, setJobs] = useState<TtsJobSummary[]>([]);
@@ -135,6 +141,14 @@ export function useTtsJobs(): {
     setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
 
+  const retryFromSegment = useCallback(async (job: TtsJobSummary, fromPosition: number): Promise<void> => {
+    const updated = await apiRequest<TtsJobSummary>(`/tts/jobs/${job.id}/retry`, {
+      method: "POST",
+      body: JSON.stringify({ fromPosition }),
+    });
+    setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
+  }, []);
+
   const cancel = useCallback(async (job: TtsJobSummary): Promise<void> => {
     const updated = await apiRequest<TtsJobSummary>(`/tts/jobs/${job.id}/cancel`, { method: "POST" });
     setJobs((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
@@ -148,5 +162,5 @@ export function useTtsJobs(): {
       now - Number(job.updatedAt ?? job.createdAt) < RECENT_MS,
   ).slice(0, 2);
 
-  return { jobs, activeJobs, recentJobs, loading, error, loadResult, retry, cancel };
+  return { jobs, activeJobs, recentJobs, loading, error, loadResult, retry, retryFromSegment, cancel };
 }
