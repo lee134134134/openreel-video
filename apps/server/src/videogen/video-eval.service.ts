@@ -48,7 +48,8 @@ export class VideoEvalService {
     const blackRatio = durationSec > 0 ? Math.min(1, motion.blackDuration / durationSec) : 1;
 
     // ---- Scoring (100 total) ----
-    const resolutionScore = height >= 1080 ? 20 : height >= 720 ? 16 : height >= 480 ? 10 : height > 0 ? 4 : 0;
+    // 480p is the normal review-cut canvas; 720p is produced later by upscale.
+    const resolutionScore = height >= 1080 ? 20 : height >= 720 ? 18 : height >= 480 ? 16 : height > 0 ? 6 : 0;
     const fpsScore = fps >= 24 ? 15 : fps >= 20 ? 11 : fps >= 15 ? 7 : fps > 0 ? 3 : 0;
     const integrityScore = durationSec > 0 && frameCount > 0 && motion.decodeOk ? 15 : durationSec > 0 ? 8 : 0;
     // Cinematic shots must move: camera motion is the product promise, so a
@@ -57,9 +58,9 @@ export class VideoEvalService {
     const clarityScore = blackRatio < 0.02 ? 10 : blackRatio < 0.1 ? 6 : 0;
     const score = Math.round(resolutionScore + fpsScore + integrityScore + motionScore + clarityScore);
 
-    if (height > 0 && height < 720) {
-      issues.push(`分辨率偏低（${width}x${height}）`);
-      suggestions.push("将分辨率提升到 1080p 以获得更清晰的画面");
+    if (height > 0 && height < 480) {
+      issues.push(`审片成片分辨率低于 480p（${width}x${height}）`);
+      suggestions.push("请检查渲染尺寸；审核通过的 480p 审片版可再转 720p 发布版");
     }
     if (fps > 0 && fps < 24) {
       issues.push(`帧率偏低（${fps.toFixed(1)} fps）`);

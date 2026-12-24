@@ -2,7 +2,7 @@ import type { McpTool } from "../mcp/server.ts";
 import { scanModels } from "../comfy/models.ts";
 import { validateWorkflow } from "../comfy/validate.ts";
 import { findNodePack, type NodePack } from "../comfy/node-registry.ts";
-import { findModelSource, loadModelSources, resolveWorkflowArgument, type ToolDeps } from "./common.ts";
+import { findModelSource, loadModelSources, loadTemplateAvailability, resolveWorkflowArgument, templateDirs, type ToolDeps } from "./common.ts";
 
 export function validateWorkflowTool(deps: ToolDeps): McpTool {
   const { config, client } = deps;
@@ -37,9 +37,11 @@ export function validateWorkflowTool(deps: ToolDeps): McpTool {
         const pack = findNodePack(missing.classType);
         if (pack && !nodePacks.some((item) => item.name === pack.name)) nodePacks.push(pack);
       }
+      const availability = loadTemplateAvailability(resolved.template, templateDirs(config));
       return {
         ...report,
         template: resolved.template,
+        ...(availability ? { availability } : {}),
         nodePacks: nodePacks.map((pack) => ({ name: pack.name, repo: pack.repo, description: pack.description })),
         modelDownloads: report.missingModels.map((missing) => {
           const source = findModelSource(sources, missing.value);

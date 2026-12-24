@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { parseWorkflow } from "../src/comfy/validate.ts";
 import { loadTemplate, loadTemplateDefaults } from "../src/comfy/templates.ts";
+import { loadTemplateAvailability } from "../src/tools/common.ts";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "../../..");
 const WORKFLOWS = path.join(REPO_ROOT, "skills", "comfyui-autonomous", "workflows");
@@ -64,6 +65,18 @@ test("every placeholder is defaulted or declared as a required parameter", () =>
       );
     }
   }
+});
+
+test("index.json marks unavailable templates with explicit reasons", () => {
+  const dirs = [WORKFLOWS];
+  const first = loadTemplateAvailability("storyboard-first-frame", dirs);
+  assert.equal(first?.status, "available");
+  const character = loadTemplateAvailability("storyboard-character-consistency", dirs);
+  assert.equal(character?.status, "unavailable");
+  assert.match(character?.reason ?? "", /ControlNet|OpenPose/);
+  const upscale = loadTemplateAvailability("storyboard-upscale-detail", dirs);
+  assert.equal(upscale?.status, "unavailable");
+  assert.match(upscale?.reason ?? "", /upscale_models/);
 });
 
 test("defaults never reference tokens the template does not use", () => {

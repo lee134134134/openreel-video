@@ -343,4 +343,25 @@ describe("ComfyUiService", () => {
       output: path.join(tmp, "out", "talking.mp4"),
     })).rejects.toThrow(/口型驱动工作流/);
   });
+
+  it("refuses the placeholder lip-sync template before uploading anything", async () => {
+    const workflow = path.join(tmp, "lipsync.json");
+    fs.writeFileSync(workflow, JSON.stringify({
+      "1": { class_type: "TODO_MuseTalk_Or_LipSync_Node", inputs: { image: "__IMAGE__", audio: "__AUDIO__" } },
+    }));
+    process.env.COMFYUI_LIPSYNC_WORKFLOW = workflow;
+    const service = new ComfyUiService();
+    expect(service.lipSyncStatus()).toMatchObject({ ready: false, placeholder: true });
+    expect(service.lipSyncStatus().reason).toContain("占位模板");
+    const image = path.join(tmp, "face.png");
+    const audio = path.join(tmp, "voice.wav");
+    fs.writeFileSync(image, PNG);
+    fs.writeFileSync(audio, Buffer.from("not-really-audio"));
+    await expect(service.generateLipSync({
+      image,
+      audio,
+      output: path.join(tmp, "out", "talking.mp4"),
+    })).rejects.toThrow(/占位模板/);
+    expect(state.uploads).toBe(0);
+  });
 });

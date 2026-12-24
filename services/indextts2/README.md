@@ -4,8 +4,9 @@
 视频配音（videogen 旁白）和文字转语音面板共用这一个服务。
 
 ## 接口
-- `GET /health` → `{ ok, engine, fallback, clone, device }`
+- `GET /health` → `{ ok, engine, fallback, clone, device, voices }`；真实 indexTTS2 引擎就绪时 `fallback` 为空字符串，`voices` 列出 `services/indextts2/voices/` 下发现的音色 id。
 - `POST /tts` `{ "text": "...", "voiceId?": "...", "speed?": 1.0, "emotion?": "...", "styleDegree?": 1.0, "promptWav?": "...", "style?": "..." }` → `audio/wav`
+- 声纹目录约定见 `services/indextts2/voices/README.md`（`<voiceId>.wav`，容器挂载 `/voices:ro`，`INDEXTTS2_VOICES_DIR=/voices`）。
 
 ## 快速启动（Intel Mac：Docker）
 

@@ -1,4 +1,4 @@
-import { Injectable, Logger, NotFoundException } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
@@ -69,6 +69,13 @@ export class VideoPostprocessService {
   }
 
   private async runUpscale(job: VideogenJobDTO): Promise<VideogenUpscaleRendition> {
+    if (job.reviewStatus !== "approved") {
+      const state = job.reviewStatus === "rejected" ? "已驳回" : "待审核";
+      throw new ConflictException(`480p 审片成片审核通过后才能生成 720p 发布版（当前：${state}）`);
+    }
+    if (Number(job.plan?.options?.resolution ?? 0) !== 480) {
+      throw new ConflictException("仅支持从 480p 审片成片高清化到 720p 发布版");
+    }
     const input = this.resolveJobVideo(job);
     const aspectRatio = job.plan?.options?.aspectRatio ?? "16:9";
     const { width, height } = dimsFor(aspectRatio, 720);
@@ -81,6 +88,8 @@ export class VideoPostprocessService {
       "-y",
       "-i", input,
       "-vf", filter,
+      "-map", "0:v:0",
+      "-map", "0:a?",
       "-c:v", "libx264",
       "-preset", "medium",
       "-crf", "20",
@@ -93,17 +102,21 @@ export class VideoPostprocessService {
     if (result.code !== 0 || !fs.existsSync(output) || fs.statSync(output).size === 0) {
       throw new Error(`720p 转码失败: ${result.stderr.slice(-400)}`);
     }
-    const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", output).catch(() => undefined);
+    const outputDuration = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", output).catch(() => undefined);
+    const sourceDuration = Number(job.durationSec) || undefined;
+    if (outputDuration && sourceDuration && Math.abs(outputDuration - sourceDuration) > 0.5) {
+      this.logger.warn(`upscale duration drift: source=${sourceDuration}s output=${outputDuration}s job=${job.id}`);
+    }
     this.logger.log(`upscaled ${path.basename(input)} → ${path.basename(output)} (${width}x${height}) in ${Date.now() - started}ms`);
     return {
       jobId: job.id,
       url: this.urlFor(output),
-      sourceUrl: job.videoUrl ?? this.urlFor(input),
+      sourceUrl: job.reviewCutUrl ?? job.videoUrl ?? this.urlFor(input),
       resolution: 720,
       width,
       height,
       aspectRatio,
-      durationSec,
+      durationSec: outputDuration ?? sourceDuration,
       codec: "h264",
     };
   }

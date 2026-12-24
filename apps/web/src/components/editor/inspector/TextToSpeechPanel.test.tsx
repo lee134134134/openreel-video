@@ -1,7 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { TextToSpeechPanel } from "./TextToSpeechPanel";
-import { fetchScriptAudio, getScriptDraft, oralizeMarkdown, saveScriptDraft } from "../../../services/server-ai/tts";
+import {
+  fetchScriptAudio,
+  getOralizeJob,
+  getScriptDraft,
+  listOralizeJobs,
+  saveScriptDraft,
+  startOralizeMarkdown,
+} from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 
 /** Mutable per-test state for the background TTS job list. */
@@ -76,13 +83,17 @@ vi.mock("./hooks/useTtsActions", () => ({
 vi.mock("../../../services/server-ai/tts", () => ({
   getScriptDraft: vi.fn(),
   fetchScriptAudio: vi.fn(),
-  oralizeMarkdown: vi.fn(),
+  startOralizeMarkdown: vi.fn(),
+  getOralizeJob: vi.fn(),
+  listOralizeJobs: vi.fn(),
   saveScriptDraft: vi.fn(),
   ttsWorkspaceId: () => "workspace-test",
 }));
 
 const getScriptDraftMock = vi.mocked(getScriptDraft);
-const oralizeMarkdownMock = vi.mocked(oralizeMarkdown);
+const startOralizeMarkdownMock = vi.mocked(startOralizeMarkdown);
+const getOralizeJobMock = vi.mocked(getOralizeJob);
+const listOralizeJobsMock = vi.mocked(listOralizeJobs);
 const saveScriptDraftMock = vi.mocked(saveScriptDraft);
 const fetchScriptAudioMock = vi.mocked(fetchScriptAudio);
 
@@ -108,6 +119,8 @@ describe("TextToSpeechPanel", () => {
       docSource: "# 测试文档\n这是一段用于生成口播稿的文本。",
     });
     saveScriptDraftMock.mockResolvedValue({ script: "" });
+    listOralizeJobsMock.mockResolvedValue([]);
+    getOralizeJobMock.mockResolvedValue({ id: "job-1", status: "running" });
   });
 
   afterEach(() => {
@@ -115,15 +128,26 @@ describe("TextToSpeechPanel", () => {
   });
 
   it("highlights the selected target length and disables action buttons while generating", async () => {
-    const pending = deferred<{
-      script: string;
-      chars: number;
-      minChars: number;
-      meetsMinimum: boolean;
-      sections: number;
-      expansionPasses: number;
-    }>();
-    oralizeMarkdownMock.mockReturnValue(pending.promise);
+    const pendingJob = deferred<{ id: string; status: "queued" | "running"; projectId: string }>();
+    startOralizeMarkdownMock.mockReturnValue(pendingJob.promise as any);
+    // Poll returns running until we flip it.
+    let jobDone = false;
+    getOralizeJobMock.mockImplementation(async () => {
+      if (!jobDone) return { id: "job-oralize-1", status: "running", projectId: "workspace-test" } as any;
+      return {
+        id: "job-oralize-1",
+        status: "done",
+        projectId: "workspace-test",
+        output: {
+          script: "生成好的口播稿内容。",
+          chars: 10,
+          minChars: 2_200,
+          meetsMinimum: false,
+          sections: 1,
+          expansionPasses: 0,
+        },
+      } as any;
+    });
 
     render(<TextToSpeechPanel />);
 
@@ -144,10 +168,17 @@ describe("TextToSpeechPanel", () => {
     fireEvent.click(generateTen);
 
     await waitFor(() =>
-      expect(oralizeMarkdownMock).toHaveBeenCalledWith(
-        expect.objectContaining({ minChars: 2_200, markdown: expect.stringContaining("测试文档") }),
+      expect(startOralizeMarkdownMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          minChars: 2_200,
+          markdown: expect.stringContaining("测试文档"),
+          projectId: "workspace-test",
+        }),
       ),
     );
+
+    // Start request resolved to a job -> polling begins.
+    pendingJob.resolve({ id: "job-oralize-1", status: "queued", projectId: "workspace-test" });
 
     // Loading state: the generate button turns into a disabled spinner and
     // every preset is locked, so a second click cannot start another job.
@@ -159,19 +190,43 @@ describe("TextToSpeechPanel", () => {
 
     // A duplicate click while the request is in flight must be ignored.
     fireEvent.click(generating);
-    expect(oralizeMarkdownMock).toHaveBeenCalledTimes(1);
+    expect(startOralizeMarkdownMock).toHaveBeenCalledTimes(1);
 
-    pending.resolve({
-      script: "生成好的口播稿内容。",
-      chars: 10,
-      minChars: 2_200,
-      meetsMinimum: false,
-      sections: 1,
-      expansionPasses: 0,
+    jobDone = true;
+    await waitFor(() => expect(screen.getByText("生成好的口播稿内容。")).toBeInTheDocument(), { timeout: 4000 });
+    expect(screen.getByRole("button", { name: "AI 生成口播稿（10 分钟）" })).not.toBeDisabled();
+  });
+
+  it("resumes an active oralize job after a remount (refresh)", async () => {
+    listOralizeJobsMock.mockResolvedValue([
+      { id: "job-oralize-running", status: "running", projectId: "workspace-test" } as any,
+    ]);
+    let polls = 0;
+    getOralizeJobMock.mockImplementation(async () => {
+      polls += 1;
+      if (polls < 2) {
+        return { id: "job-oralize-running", status: "running", projectId: "workspace-test" } as any;
+      }
+      return {
+        id: "job-oralize-running",
+        status: "done",
+        projectId: "workspace-test",
+        output: {
+          script: "刷新后恢复的口播稿",
+          chars: 9,
+          minChars: 25000,
+          meetsMinimum: false,
+          sections: 1,
+          expansionPasses: 0,
+        },
+      } as any;
     });
 
-    await waitFor(() => expect(screen.getByText("生成好的口播稿内容。")).toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "AI 生成口播稿（10 分钟）" })).not.toBeDisabled();
+    render(<TextToSpeechPanel />);
+
+    // Loading state is shown while the running job is polled.
+    expect(await screen.findByRole("button", { name: /AI 改写中/ })).toBeDisabled();
+    await waitFor(() => expect(screen.getByText("刷新后恢复的口播稿")).toBeInTheDocument(), { timeout: 4000 });
   });
 
   it("shows a running background job after a remount and locks duplicate generation", async () => {

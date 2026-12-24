@@ -12,6 +12,8 @@ export interface OralizeInput {
   concurrency?: number;
   /** Active creative skills for oral-script writing. */
   skills?: SkillInput[];
+  /** Owning project so the job survives refresh. */
+  projectId?: string;
 }
 
 export interface OralizeResult {
@@ -26,12 +28,31 @@ export interface OralizeResult {
   warning?: string;
 }
 
-/** Rewrite a document into a spoken script with the server-side LLM pool. */
-export async function oralizeMarkdown(input: OralizeInput): Promise<OralizeResult> {
-  return apiRequest<OralizeResult>("/tts/script", {
+export interface OralizeJob {
+  id: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  stage?: string;
+  progress?: number;
+  projectId?: string;
+  output?: OralizeResult;
+  error?: string;
+  updatedAt?: string;
+}
+
+/** Start a background oral-script job (survives page refresh). */
+export async function startOralizeMarkdown(input: OralizeInput): Promise<OralizeJob> {
+  return apiRequest<OralizeJob>("/tts/script", {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export async function getOralizeJob(id: string): Promise<OralizeJob> {
+  return apiRequest<OralizeJob>(`/tts/script/jobs/${encodeURIComponent(id)}`);
+}
+
+export async function listOralizeJobs(): Promise<OralizeJob[]> {
+  return apiRequest<OralizeJob[]>("/tts/script/jobs");
 }
 
 export interface ScriptDraft {

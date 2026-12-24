@@ -30,7 +30,16 @@ import { useTtsActions } from "./hooks/useTtsActions";
 import { VoiceBrowser } from "./VoiceBrowser";
 import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
-import { getScriptDraft, fetchScriptAudio, oralizeMarkdown, saveScriptDraft, ttsWorkspaceId } from "../../../services/server-ai/tts";
+import {
+  getScriptDraft,
+  fetchScriptAudio,
+  getOralizeJob,
+  listOralizeJobs,
+  saveScriptDraft,
+  startOralizeMarkdown,
+  ttsWorkspaceId,
+} from "../../../services/server-ai/tts";
+import type { OralizeResult } from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 import { useUIStore } from "../../../stores/ui-store";
 import type { ElevenLabsVoice } from "./tts-types";
@@ -92,6 +101,33 @@ export const TextToSpeechPanel: React.FC = () => {
   // Synchronous guard: state updates are async, so a fast double click could
   // otherwise start two oralize requests before `isOralizing` renders.
   const oralizeInFlightRef = useRef(false);
+  const oralizeJobIdRef = useRef<string | null>(null);
+  const oralizePollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Resume a running oralize job after refresh/remount.
+  useEffect(() => {
+    let cancelled = false;
+    void listOralizeJobs()
+      .then((jobs) => {
+        if (cancelled || oralizeJobIdRef.current) return;
+        const active = (Array.isArray(jobs) ? jobs : []).find(
+          (job) =>
+            job.projectId === projectId &&
+            (job.status === "queued" || job.status === "running"),
+        );
+        if (active) {
+          pollOralizeJob(active.id, MIN_ORAL_CHARS);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+      stopOralizePoll();
+      oralizeInFlightRef.current = false;
+      oralizeJobIdRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectId]);
 
   // Restore the saved 口播稿 draft for this project after a refresh/remount.
   // The chain is document -> script -> audio; the audio link is durable on the
@@ -234,6 +270,72 @@ export const TextToSpeechPanel: React.FC = () => {
     persistDraft({ script: scriptDraft, docName, docSource });
   };
 
+  useEffect(() => {
+    return () => {
+      if (oralizePollRef.current) {
+        clearTimeout(oralizePollRef.current);
+        oralizePollRef.current = null;
+      }
+    };
+  }, []);
+
+  const stopOralizePoll = (): void => {
+    if (oralizePollRef.current) {
+      clearTimeout(oralizePollRef.current);
+      oralizePollRef.current = null;
+    }
+  };
+
+  const applyOralizeResult = (result: OralizeResult, targetMinChars: number): void => {
+    editedRef.current = true;
+    setText(result.script);
+    // Server auto-saves the draft on completion (survives refresh).
+    if (result.warning) {
+      setOralizeNote(result.warning);
+    } else if (!result.meetsMinimum) {
+      setOralizeNote(`当前 ${result.chars} 字，未达到 ${targetMinChars} 字`);
+    }
+  };
+
+  const pollOralizeJob = (jobId: string, targetMinChars: number): void => {
+    stopOralizePoll();
+    oralizeJobIdRef.current = jobId;
+    oralizeInFlightRef.current = true;
+    setIsOralizing(true);
+    setError(null);
+
+    const tick = async (): Promise<void> => {
+      try {
+        const job = await getOralizeJob(jobId);
+        if (oralizeJobIdRef.current !== jobId) return;
+        if (job.status === "done" && job.output) {
+          stopOralizePoll();
+          oralizeInFlightRef.current = false;
+          oralizeJobIdRef.current = null;
+          setIsOralizing(false);
+          applyOralizeResult(job.output, job.output.minChars || targetMinChars);
+          return;
+        }
+        if (job.status === "failed" || job.status === "cancelled") {
+          stopOralizePoll();
+          oralizeInFlightRef.current = false;
+          oralizeJobIdRef.current = null;
+          setIsOralizing(false);
+          setError(job.error || "生成口播稿失败");
+          return;
+        }
+        // queued/running: keep polling
+      } catch {
+        // transient network error: keep polling
+      }
+      if (oralizeJobIdRef.current === jobId) {
+        oralizePollRef.current = setTimeout(() => void tick(), 2000);
+      }
+    };
+
+    void tick();
+  };
+
   const pickDocument = async (file: File | null): Promise<void> => {
     if (!file) return;
     setError(null);
@@ -267,24 +369,18 @@ export const TextToSpeechPanel: React.FC = () => {
     setError(null);
     setOralizeNote(null);
     try {
-      const result = await oralizeMarkdown({
+      const job = await startOralizeMarkdown({
         markdown: docSource,
         minChars: targetMinChars,
         skills: useSkillsStore.getState().activeSkillInputs("tts"),
+        projectId,
       });
-      editedRef.current = true;
-      setText(result.script);
-      persistDraft({ script: result.script, docName, docSource });
-      if (result.warning) {
-        setOralizeNote(result.warning);
-      } else if (!result.meetsMinimum) {
-        setOralizeNote(`当前 ${result.chars} 字，未达到 ${targetMinChars} 字`);
-      }
+      // Poll in background; survives remount because server owns the job.
+      pollOralizeJob(job.id, targetMinChars);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "生成口播稿失败");
-    } finally {
       oralizeInFlightRef.current = false;
       setIsOralizing(false);
+      setError(err instanceof Error ? err.message : "生成口播稿失败");
     }
   };
 

@@ -95,6 +95,7 @@ services:
       INDEXTTS2_DEVICE: ${INDEXTTS2_DEVICE:-cpu}
       INDEXTTS2_MODEL_DIR: /models
       INDEXTTS2_CFG_PATH: /models/config.yaml
+      INDEXTTS2_VOICES_DIR: /voices
       INDEXTTS2_LANG: ${INDEXTTS2_LANG:-ZH}
       INDEXTTS2_DEAI: ${INDEXTTS2_DEAI:-1}
       INDEXTTS2_REF_AUDIO: /samples/reference.wav
@@ -111,6 +112,7 @@ services:
     volumes:
       - ./services/indextts2/checkpoints:/models:ro
       - ./services/indextts2/samples:/samples:ro
+      - ./services/indextts2/voices:/voices:ro
     ports:
       - "${INDEXTTS2_PORT:-8787}:8787"
     restart: unless-stopped

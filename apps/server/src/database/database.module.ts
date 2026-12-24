@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS render_jobs (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS warnings TEXT;
 CREATE TABLE IF NOT EXISTS videogen_jobs (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -57,6 +58,12 @@ CREATE TABLE IF NOT EXISTS videogen_jobs (
   project_id TEXT,
   duration_sec DOUBLE PRECISION,
   video_path TEXT,
+  review_cut_path TEXT,
+  review_status TEXT NOT NULL DEFAULT 'pending',
+  review_notes TEXT,
+  reviewed_at TEXT,
+  publish_video_path TEXT,
+  publish_rendition_json TEXT,
   warnings TEXT,
   eval_json TEXT,
   scene_status_json TEXT,
@@ -64,6 +71,12 @@ CREATE TABLE IF NOT EXISTS videogen_jobs (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS review_cut_path TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'pending';
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS review_notes TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS publish_video_path TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS publish_rendition_json TEXT;
 CREATE TABLE IF NOT EXISTS publish_records (
   id TEXT PRIMARY KEY,
   platform TEXT NOT NULL,

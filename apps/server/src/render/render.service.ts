@@ -12,6 +12,8 @@ export interface RenderJobRow {
   error?: string | null;
   outputFormat: string;
   outputUrl?: string | null;
+  /** Non-fatal notices from ffmpeg execution (e.g. subtitles skipped). */
+  warnings?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -71,6 +73,15 @@ export class RenderService {
       error: row.error ? String(row.error) : undefined,
       outputFormat: String(row.output_format),
       outputUrl: row.output_url ? String(row.output_url) : undefined,
+      warnings: (() => {
+        if (!row.warnings) return undefined;
+        try {
+          const parsed = JSON.parse(String(row.warnings));
+          return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -153,7 +164,7 @@ export class RenderService {
 
   async update(
     id: string,
-    patch: Partial<{ state: string; progress: number; stage: string; error: string; outputUrl: string; logTail: string }>,
+    patch: Partial<{ state: string; progress: number; stage: string; error: string; outputUrl: string; logTail: string; warnings: string[] }>,
   ): Promise<void> {
     const sets: string[] = [];
     const values: Array<string | number> = [];
@@ -163,6 +174,7 @@ export class RenderService {
     if (patch.error !== undefined) { sets.push("error = ?"); values.push(patch.error); }
     if (patch.outputUrl !== undefined) { sets.push("output_url = ?"); values.push(patch.outputUrl); }
     if (patch.logTail !== undefined) { sets.push("log_tail = ?"); values.push(patch.logTail); }
+    if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
     if (!sets.length) return;
     sets.push("updated_at = ?");
     values.push(this.db.now(), id);

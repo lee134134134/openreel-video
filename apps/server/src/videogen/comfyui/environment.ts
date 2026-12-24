@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
-import { ComfyUiService } from "./service";
+import { ComfyUiService, inspectLipSyncWorkflow, resolveLipSyncWorkflowFile } from "./service";
 
 /**
  * Read-only probe of the local ComfyUI install before any plugin change:
@@ -24,6 +24,8 @@ export interface ComfyEnvironment {
   /** Lip-sync workflow that would drive a talking head, and whether it exists. */
   lipSyncWorkflow?: string;
   lipSyncReady: boolean;
+  /** Why lip-sync is not ready (placeholder template, missing file/node, ...). */
+  lipSyncReason?: string;
   error?: string;
 }
 
@@ -60,8 +62,8 @@ export class ComfyUiEnvironmentService {
     const config = this.comfy.config();
     const comfyDir = resolveComfyDir();
     const customNodesDir = String(process.env.COMFYUI_CUSTOM_NODES_DIR ?? "").trim() || (comfyDir ? path.join(comfyDir, "custom_nodes") : undefined);
-    const lipSyncWorkflow = String(process.env.COMFYUI_LIPSYNC_WORKFLOW ?? "").trim()
-      || (config?.workflowDir ? path.join(config.workflowDir, "lipsync.json") : undefined);
+    const lipSyncWorkflow = resolveLipSyncWorkflowFile(config) || undefined;
+    const initialLipSync = inspectLipSyncWorkflow(lipSyncWorkflow ?? "");
     const environment: ComfyEnvironment = {
       baseUrl: config?.baseUrl,
       configured: Boolean(config),
@@ -73,7 +75,8 @@ export class ComfyUiEnvironmentService {
       nodeCount: 0,
       nodeClasses: [],
       lipSyncWorkflow,
-      lipSyncReady: Boolean(lipSyncWorkflow && fs.existsSync(lipSyncWorkflow)),
+      lipSyncReady: initialLipSync.ready,
+      ...(initialLipSync.reason ? { lipSyncReason: initialLipSync.reason } : {}),
     };
     if (customNodesDir) {
       try {
@@ -92,6 +95,11 @@ export class ComfyUiEnvironmentService {
       const info = await this.comfy.objectInfo(0);
       environment.nodeClasses = Object.keys(info).sort();
       environment.nodeCount = environment.nodeClasses.length;
+      const nodeSet = new Set(environment.nodeClasses);
+      const lipSync = inspectLipSyncWorkflow(lipSyncWorkflow ?? "", nodeSet);
+      environment.lipSyncReady = lipSync.ready;
+      if (lipSync.reason) environment.lipSyncReason = lipSync.reason;
+      else delete environment.lipSyncReason;
       const stats = await this.systemStats(config.baseUrl);
       environment.pythonVersion = stats.pythonVersion;
       environment.comfyuiVersion = stats.comfyuiVersion;

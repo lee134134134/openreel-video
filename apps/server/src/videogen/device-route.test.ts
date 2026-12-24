@@ -51,7 +51,7 @@ describe("hardware auto-detection", () => {
       platform: "darwin",
       arch: "arm64",
       totalMemBytes: MIN_FASTMETAL_MEMORY_GB * GiB + 1,
-      chip: undefined,
+      chip: "Apple M5",
       env: {},
     });
     expect(profile.id).toBe("apple-silicon-32gb");

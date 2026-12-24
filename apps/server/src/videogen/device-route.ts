@@ -9,8 +9,8 @@ import * as os from "node:os";
  *   (ComfyUI CPU video is far too slow). Stills + 2.5D/frame-sequence + TTS +
  *   FFmpeg still work.
  * - Apple Silicon >= 30GB (M6 32GB target): "new" route, FastMetal-5B-QAD
- *   (MLX) does 720P T2V; ComfyUI stays available for keyframes, FLF2V and
- *   fallback real video.
+ *   (MLX) produces the 480p review-cut T2V source (720p only after reviewed
+ *   upscale); ComfyUI stays available for keyframes, FLF2V and fallback video.
  *
  * `VIDEOGEN_ROUTE` can override detection:
  *   auto (default) | legacy | comfyui | fastmetal
@@ -134,7 +134,7 @@ export function resolveDeviceProfile(options: DetectDeviceOptions = {}): DeviceP
       route: "fastmetal",
       realVideo: true,
       videoEngines: ["fastmetal", "comfyui"],
-      reason: `${chip ?? "Apple Silicon"} / ${memoryGb}GB：自动启用新方案，FastMetal 生成 720P 真视频，ComfyUI 负责关键帧/FLF2V/兜底`,
+      reason: `${chip ?? "Apple Silicon"} / ${memoryGb}GB：自动启用新方案，FastMetal 生成 480p 审片源真视频（审核后 upscale 720p），ComfyUI 负责关键帧/FLF2V/兜底`,
     };
   }
 

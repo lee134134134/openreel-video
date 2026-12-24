@@ -73,6 +73,15 @@ SERVICE_DIR = Path(__file__).resolve().parent
 ROOT = SERVICE_DIR.parent.parent
 SAMPLES = SERVICE_DIR / "samples"
 
+
+def _voices_dir() -> Path:
+    configured = os.environ.get("INDEXTTS2_VOICES_DIR", "").strip()
+    return Path(configured) if configured else SERVICE_DIR / "voices"
+
+
+VOICES = _voices_dir()
+VOICE_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".ogg")
+
 # Reuse the server .env so TTS tuning lives next to the rest of the config.
 try:
     from dotenv import load_dotenv
@@ -310,6 +319,37 @@ def master_wav(wav: str) -> None:
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+def list_voices() -> list[str]:
+    """Installed voice ids discovered in the voices directory (filename without extension)."""
+    if not VOICES.exists():
+        return []
+    names: list[str] = []
+    for candidate in sorted(VOICES.iterdir()):
+        if candidate.is_file() and candidate.suffix.lower() in VOICE_EXTS:
+            names.append(candidate.stem)
+    return names
+
+
+def resolve_voice_file(voice_id: str | None) -> str | None:
+    """Map a voiceId to `<voices>/<voiceId>.<ext>` when present (locked to the dir)."""
+    raw = (voice_id or "").strip()
+    if not raw or raw in ("default", "自动", "auto"):
+        return None
+    name = Path(raw).name
+    if Path(name).suffix.lower() in VOICE_EXTS:
+        candidates = [VOICES / name]
+    else:
+        candidates = [VOICES / f"{name}{ext}" for ext in VOICE_EXTS]
+    for candidate in candidates:
+        try:
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved.exists() and resolved.is_file() and str(resolved).startswith(str(VOICES.resolve())):
+            return str(resolved)
+    return None
 
 
 def resolve_reference(prompt_wav: str | None) -> str | None:
@@ -682,6 +722,12 @@ def _synthesize_engine(
     prompt_wav: str | None = None,
     emotion_prompt_wav: str | None = None,
 ) -> str:
+    # Voice asset convention: `services/indextts2/voices/<voiceId>.wav`
+    # (or INDEXTTS2_VOICE_MAP in the server adapter) resolves to a promptWav.
+    if voice_id and not prompt_wav:
+        voice_ref = resolve_voice_file(voice_id)
+        if voice_ref:
+            prompt_wav = voice_ref
     engine = (env("ENGINE", "auto") or "auto").strip().lower()
     if engine in ("index", "indextts2", "index-tts2", "real"):
         return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav, emotion_prompt_wav)
@@ -700,9 +746,12 @@ def health():
     return {
         "ok": True,
         "engine": f"indextts-{kind}" if kind else "macos-say",
-        "fallback": "macos-say" if kind else "none",
+        # Empty when the real indexTTS2 engine is active; only report the
+        # macOS `say` fallback when the model is actually unavailable.
+        "fallback": "" if kind else "macos-say",
         "clone": bool(reference),
         "device": resolve_device() if kind else None,
+        "voices": list_voices(),
     }
 
 
@@ -743,6 +792,18 @@ if __name__ == "__main__":
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=int(env("PORT", "8787") or "8787"))
     args = parser.parse_args()
+    voices = list_voices()
+    print(
+        f"[indextts2] voices dir: {VOICES} ({len(voices)} voice(s){': ' + ', '.join(voices) if voices else ''})",
+        flush=True,
+    )
+    if not voices:
+        print(
+            "[indextts2] voices/ 为空：可放入 3–10 秒参考人声 <voiceId>.wav，"
+            "并设置 INDEXTTS2_VOICES_DIR=/voices（容器）或 INDEXTTS2_VOICE_MAP=音色=/voices/音色.wav；"
+            "默认回退到 samples/reference.wav。",
+            flush=True,
+        )
     import uvicorn
 
     uvicorn.run(app, host=args.host, port=args.port)

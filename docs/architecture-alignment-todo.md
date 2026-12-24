@@ -20,7 +20,7 @@
 | 本地媒体执行层（ComfyUI :8188 / IndexTTS2 :8787 / motion / FFmpeg） | [x] | `services/indextts2`、`services/motion`、`services/chattts`、`docker-compose*.yml` |
 | 核心功能一：MD → 剧本 → 分镜 → 成片 | [x] | `apps/server/src/videogen/**`（plan/script/key-images/keyframe-animation/compose） |
 | 核心功能二：超长文章 → 口播稿 → 分片语音 | [x] | `apps/server/src/tts/**`（oralize、spoken-text、chunking、ledger、cache、quality） |
-| 核心功能三：口播视频 | [~] | `videogen/live.service.ts` + `apps/web/src/services/avatar-presenter/**`；口型驱动仍未接 ComfyUI 工作流 |
+| 核心功能三：口播视频 | [x]（轻量口播可用；重型口型驱动按“未配置”显式禁用） | `videogen/live.service.ts` + `apps/web/src/services/avatar-presenter/**`；`lipsync.json` 仍是占位模板，后端 409 拒绝派发、前端标注“口型驱动未配置” |
 | 自治基础设施：Agent 自主探查/补装 ComfyUI 插件 | [ ] | `videogen/comfyui/client.ts` 只有 `objectInfo()/health()/run()`，无安装/回滚能力 |
 | 非核心一：爆款复刻拆解落库（分镜节奏/运镜 → SQLite 爆款复刻库） | [ ] | 仅有发布指标 adapter scaffold（`docs/open-source-integration-todo.md` P2-2） |
 | 非核心二：爆款复刻（结构骨架 + 新主题 → 成片） | [ ] | 未发现对应服务 |
@@ -56,7 +56,7 @@
 - [x] D1. 工作流模板入口：`COMFYUI_LIPSYNC_WORKFLOW` 或工作流目录 `lipsync.json`，token 为 `__IMAGE__` / `__AUDIO__`（含别名）。
 - [x] D2. `ComfyUiService.generateLipSync`：上传人像 + 音频 → 运行工作流 → 转 MP4 → 把配音混回成片；`POST /api/videogen/lipsync` 暴露接口。
 - [x] D3. 音画对齐：配音为长度基准（`-t audioDuration`），口播画面不足时定格补齐；现有成片自检已含时长偏差与静帧/黑帧检测。
-- [~] D4. 前端 Live Studio 复用现有任务 SSE 进度；真正的口型节点包/模型需用户本地安装后才会激活（当前本地 ComfyUI 未安装口型节点）。
+- [x] D4. 口型驱动未安装时的显式禁用：`inspectLipSyncWorkflow()` 识别占位模板（`TODO_MuseTalk_Or_LipSync_Node`）与缺失节点，`GET /api/videogen/comfyui/environment` 返回 `lipSyncReady=false` + `lipSyncReason`；`POST /api/videogen/lipsync` 与兼容口播接口返回 409 拒绝派发占位工作流；前端 Live Studio 读取环境并显示“口型驱动（MuseTalk）：未配置”（`role=note aria-label="口型驱动未配置"`）。安装真实 MuseTalk 工作流并通过 `COMFYUI_LIPSYNC_WORKFLOW` 配置后自动激活（真实 30s 口型样片仍需安装模型后验收）。
 
 ### P1-E 长文 TTS 原子一致性加固
 

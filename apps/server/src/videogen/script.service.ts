@@ -479,7 +479,7 @@ export class ScriptService {
     keyImageMode?: AdaptArticleArgs["keyImageMode"],
   ): string {
     const format = isFirst
-      ? `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。fps 默认 24（只能 24/30/60）；resolution 只能 720/1080/2160；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`
+      ? `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。fps 默认 24（只能 24/30/60）；resolution 默认 480（审片档，可选 480/720/1080/2160）；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`
       : `只输出严格 JSON，不要 Markdown：{scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],characters:[{id,name,appearance,anchorPrompt,seed}]}。characters 只列本段新增人物，已有角色不要重复定义；本段 scene.index 从 0 开始，系统会统一重排。`;
     return [
       "你是短视频编剧兼导演。用户会给一篇文章（长文会按顺序分段给你），你要把它改写成可直接拍摄的口语化短片剧本与分镜计划。",

@@ -33,7 +33,8 @@
       "width": "__WIDTH__",
       "height": "__HEIGHT__",
       "length": "__FRAMES__",
-      "batch_size": 1
+      "batch_size": 1,
+      "strength": 1.0
     }
   },
   "10": {

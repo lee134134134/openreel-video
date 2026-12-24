@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Query, Res } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Get, Module, NotFoundException, OnModuleInit, Param, Post, Query, Res } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { execFile } from "node:child_process";
@@ -245,12 +245,40 @@ export class VideogenController {
     return await this.videogen.retry(id);
   }
 
-  /** 480p 审片 → 720p 发布版（ffmpeg lanczos 上采样 + H.264/AAC）。 */
+  /** 人工审核 480p 审片成片：通过后才解锁 720p 发布版。 */
+  @Post("jobs/:id/review")
+  async review(
+    @Param("id") id: string,
+    @Body() body: { status?: string; notes?: string },
+  ): Promise<unknown> {
+    const job = await this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    const status = String(body?.status ?? "").trim();
+    if (!["pending", "approved", "rejected"].includes(status)) {
+      throw new BadRequestException("审核状态必须是 pending / approved / rejected");
+    }
+    try {
+      return await this.videogen.review(id, {
+        status: status as "pending" | "approved" | "rejected",
+        notes: body?.notes,
+      });
+    } catch (error) {
+      throw new ConflictException(String((error as Error)?.message ?? error));
+    }
+  }
+
+  /** 480p 审片（审核通过）→ 720p 发布版（ffmpeg lanczos 上采样 + H.264/AAC）。 */
   @Post("jobs/:id/upscale")
   async upscale(@Param("id") id: string): Promise<unknown> {
     const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
-    return await this.postprocess.upscaleTo720(job);
+    const rendition = await this.postprocess.upscaleTo720(job);
+    await this.videogen.update(id, {
+      publishVideoPath: rendition.url.replace(/^\/api\/files\//, ""),
+      publishRendition: rendition,
+      stage: "审核通过 · 720p 发布版已生成",
+    });
+    return rendition;
   }
 
   /** 长成片 → 1–2 分钟短视频切片（默认 9:16 竖屏，供快手/抖音/小红书发布）。 */
@@ -408,6 +436,8 @@ export class VideogenController {
   /** Audio-driven talking head: presenter frame + narration audio -> lip-synced MP4. */
   @Post("lipsync")
   async lipSync(@Body() body: { image: string; audio: string; prompt?: string; fps?: number; outputName?: string }): Promise<unknown> {
+    const lipSync = this.comfy.lipSyncStatus();
+    if (!lipSync.ready) throw new ConflictException(lipSync.reason ?? "口型驱动未配置");
     const image = this.resolveMediaPath(String(body?.image ?? ""));
     const audio = this.resolveMediaPath(String(body?.audio ?? ""));
     const outDir = path.join(this.storage.uploadDir(), "lipsync");
@@ -523,6 +553,8 @@ export class VideogenController {
     fps?: number;
     outputName?: string;
   }): Promise<unknown> {
+    const lipSync = this.comfy.lipSyncStatus();
+    if (!lipSync.ready) throw new ConflictException(lipSync.reason ?? "口型驱动未配置");
     const image = this.resolveMediaPath(String(body?.faceImage ?? body?.image ?? ""));
     const audio = this.resolveMediaPath(String(body?.audio ?? ""));
     if (!image) throw new NotFoundException("faceImage/image 不能为空");
@@ -659,7 +691,7 @@ export class VideogenController {
       title: job.plan.options.title,
       description: scenes.map((s, i) => `${i + 1}. ${String(s.narration ?? "").trim()}`).join("\n"),
       tags: ["OpenReel", "AI视频", "电影级"],
-      videoUrl: job.videoUrl,
+      videoUrl: job.publishVideoUrl ?? job.videoUrl,
       durationSec: job.durationSec ?? job.plan.estimatedDurationSec,
       subtitles: { srt: srtLines.join("\n") },
       coverSuggestion: scenes[0]?.visualPrompt ?? "",

@@ -4,17 +4,46 @@
   "profiles": {
     "m6-32gb": {
       "label": "Apple Mac mini M6 · 32GB 统一内存（目标机；≥30GB arm64 自动匹配）",
-      "match": { "platform": "darwin", "arch": "arm64", "minMemoryGb": 30 },
-      "budget": { "memoryGb": 32, "reserveGb": 6, "maxHeavyModels": 1 },
+      "match": {
+        "platform": "darwin",
+        "arch": "arm64",
+        "minMemoryGb": 30
+      },
+      "budget": {
+        "memoryGb": 32,
+        "reserveGb": 6,
+        "maxHeavyModels": 1
+      },
       "comfyui": {
         "baseUrl": "http://127.0.0.1:8188",
         "dirEnv": "COMFYUI_DIR",
         "defaultDir": "~/ComfyUI",
-        "startupArgs": ["--force-fp16", "--lowvram", "--use-pytorch-cross-attention"],
-        "forbiddenArgs": ["--cpu", "--force-fp32"],
-        "forbiddenAccelerators": ["tensorrt", "tela"],
-        "image": { "maxWidth": 1280, "maxHeight": 720, "steps": 8, "sampler": "euler" },
-        "video": { "maxWidth": 832, "maxHeight": 480, "maxSeconds": 4, "fps": 24, "steps": 8 }
+        "startupArgs": [
+          "--force-fp16",
+          "--lowvram",
+          "--use-pytorch-cross-attention"
+        ],
+        "forbiddenArgs": [
+          "--cpu",
+          "--force-fp32"
+        ],
+        "forbiddenAccelerators": [
+          "tensorrt",
+          "tela"
+        ],
+        "image": {
+          "maxWidth": 854,
+          "maxHeight": 480,
+          "steps": 8,
+          "sampler": "euler"
+        },
+        "video": {
+          "maxWidth": 832,
+          "maxHeight": 480,
+          "maxSeconds": 4,
+          "fps": 24,
+          "steps": 8
+        }
       },
       "tts": {
         "provider": "indextts2",
@@ -22,37 +51,140 @@
         "speed": 0.86,
         "emotion": "warm",
         "format": "mp3",
-        "segmentBy": "sentence"
+        "segmentBy": "sentence",
+        "device": "cpu",
+        "cpuRtfApprox": 7.5,
+        "fallbackWarn": "macos-say",
+        "voicesDir": "services/indextts2/voices",
+        "note": "CPU RTF≈7.5（30s 旁白约 3–4 分钟）；fallback 非空即未就绪，必须使用真实 indexTTS2 引擎"
       },
       "render": {
-        "resolution": [1280, 720],
-        "maxResolution": [1920, 1080],
-        "zoom": [1.0, 1.06],
+        "resolution": [
+          854,
+          480
+        ],
+        "publishResolution": [
+          1280,
+          720
+        ],
+        "maxResolution": [
+          1920,
+          1080
+        ],
+        "reviewGate": {
+          "generateResolution": 480,
+          "requireReview": true,
+          "upscaleOnPublish": 720
+        },
+        "capabilities": {
+          "defaultVideo": "fastmetal-t2v (480p review cut)",
+          "fallbackVideo": "comfyui-ltx i2v/flf2v",
+          "comfyui": {
+            "available": [
+              "t2i-sdxl",
+              "t2i-img2img",
+              "t2i-ref-ipadapter",
+              "i2v-ltx",
+              "flf2v-ltx"
+            ],
+            "unavailable": {
+              "i2v-wan/flf2v-wan": "unet/ 为空，缺 Wan 权重；服务自动跳过并仅保留 LTX 兜底",
+              "t2i-flux": "缺 flux1-dev/ae 权重；不对外暴露",
+              "storyboard-upscale-detail": "upscale_models/ 为空（缺 4x-UltraSharp.pth），模板已下线",
+              "storyboard-character-consistency": "缺 controlnet/control_v11p_sd15_openpose.pth 与 OpenposePreprocessor 节点",
+              "lipsync": "lipsync.json 为占位模板（未安装 MuseTalk），后端返回 409 拒绝派发"
+            },
+            "videoSpec": "832x480 / 4s / 24fps / 8 steps（降级兜底；主视频由 FastMetal 480p 审片阶段承担，720p 仅由审核后的 upscale 产出）"
+          }
+        },
+        "zoom": [
+          1,
+          1.06
+        ],
         "panMax": 0.05,
-        "enterMs": [350, 500],
+        "enterMs": [
+          350,
+          500
+        ],
         "transitionMs": 250
       },
-      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
-      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
-      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "queue": {
+        "mode": "serial",
+        "stages": [
+          "text",
+          "tts",
+          "comfyui",
+          "ffmpeg"
+        ]
+      },
+      "retry": {
+        "attempts": 3,
+        "backoffMs": [
+          2000,
+          8000,
+          20000
+        ],
+        "jitter": true,
+        "jsonRepair": true
+      },
+      "state": {
+        "file": ".state/pipeline-state.json",
+        "versioned": true
+      },
       "recommendedModels": {
-        "image": ["Flux Schnell（量化）", "SDXL Lightning（4-step）", "SD 1.5（轻量兜底）"],
-        "video": ["Wan 2.1 I2V（量化）", "LTX-Video 2B（量化）"]
+        "image": [
+          "Flux Schnell（量化）",
+          "SDXL Lightning（4-step）",
+          "SD 1.5（轻量兜底）"
+        ],
+        "video": [
+          "Wan 2.1 I2V（量化）",
+          "LTX-Video 2B（量化）"
+        ]
       }
     },
     "m4-24gb": {
       "label": "Apple Mac mini M4 · 24GB 统一内存（目标机）",
-      "match": { "platform": "darwin", "arch": "arm64", "minMemoryGb": 16 },
-      "budget": { "memoryGb": 24, "reserveGb": 5, "maxHeavyModels": 1 },
+      "match": {
+        "platform": "darwin",
+        "arch": "arm64",
+        "minMemoryGb": 16
+      },
+      "budget": {
+        "memoryGb": 24,
+        "reserveGb": 5,
+        "maxHeavyModels": 1
+      },
       "comfyui": {
         "baseUrl": "http://127.0.0.1:8188",
         "dirEnv": "COMFYUI_DIR",
         "defaultDir": "~/ComfyUI",
-        "startupArgs": ["--force-fp16", "--lowvram", "--use-pytorch-cross-attention"],
-        "forbiddenArgs": ["--cpu", "--force-fp32"],
-        "forbiddenAccelerators": ["tensorrt", "tela"],
-        "image": { "maxWidth": 1280, "maxHeight": 720, "steps": 8, "sampler": "euler" },
-        "video": { "maxWidth": 832, "maxHeight": 480, "maxSeconds": 4, "fps": 24, "steps": 8 }
+        "startupArgs": [
+          "--force-fp16",
+          "--lowvram",
+          "--use-pytorch-cross-attention"
+        ],
+        "forbiddenArgs": [
+          "--cpu",
+          "--force-fp32"
+        ],
+        "forbiddenAccelerators": [
+          "tensorrt",
+          "tela"
+        ],
+        "image": {
+          "maxWidth": 1280,
+          "maxHeight": 720,
+          "steps": 8,
+          "sampler": "euler"
+        },
+        "video": {
+          "maxWidth": 832,
+          "maxHeight": 480,
+          "maxSeconds": 4,
+          "fps": 24,
+          "steps": 8
+        }
       },
       "tts": {
         "provider": "indextts2",
@@ -63,34 +195,94 @@
         "segmentBy": "sentence"
       },
       "render": {
-        "resolution": [1280, 720],
-        "maxResolution": [1920, 1080],
-        "zoom": [1.0, 1.06],
+        "resolution": [
+          1280,
+          720
+        ],
+        "maxResolution": [
+          1920,
+          1080
+        ],
+        "zoom": [
+          1,
+          1.06
+        ],
         "panMax": 0.05,
-        "enterMs": [350, 500],
+        "enterMs": [
+          350,
+          500
+        ],
         "transitionMs": 250
       },
-      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
-      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
-      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "queue": {
+        "mode": "serial",
+        "stages": [
+          "text",
+          "tts",
+          "comfyui",
+          "ffmpeg"
+        ]
+      },
+      "retry": {
+        "attempts": 3,
+        "backoffMs": [
+          2000,
+          8000,
+          20000
+        ],
+        "jitter": true,
+        "jsonRepair": true
+      },
+      "state": {
+        "file": ".state/pipeline-state.json",
+        "versioned": true
+      },
       "recommendedModels": {
-        "image": ["Flux Schnell（量化）", "SDXL Lightning（4-step）", "SD 1.5（轻量兜底）"],
-        "video": ["LTX-Video 2B（量化）", "Wan 2.1 1.3B（量化）"]
+        "image": [
+          "Flux Schnell（量化）",
+          "SDXL Lightning（4-step）",
+          "SD 1.5（轻量兜底）"
+        ],
+        "video": [
+          "LTX-Video 2B（量化）",
+          "Wan 2.1 1.3B（量化）"
+        ]
       }
     },
     "intel-32gb": {
       "label": "Intel Mac · 32GB · CPU（本机开发/兼容档）",
-      "match": { "platform": "darwin", "arch": "x64", "minMemoryGb": 16 },
-      "budget": { "memoryGb": 32, "reserveGb": 8, "maxHeavyModels": 1 },
+      "match": {
+        "platform": "darwin",
+        "arch": "x64",
+        "minMemoryGb": 16
+      },
+      "budget": {
+        "memoryGb": 32,
+        "reserveGb": 8,
+        "maxHeavyModels": 1
+      },
       "comfyui": {
         "baseUrl": "http://127.0.0.1:8188",
         "dirEnv": "COMFYUI_DIR",
         "defaultDir": "~/ComfyUI-openreel",
-        "startupArgs": ["--cpu"],
+        "startupArgs": [
+          "--cpu"
+        ],
         "forbiddenArgs": [],
         "forbiddenAccelerators": [],
-        "image": { "maxWidth": 768, "maxHeight": 768, "steps": 8, "sampler": "euler" },
-        "video": { "maxWidth": 512, "maxHeight": 512, "maxSeconds": 4, "fps": 24, "steps": 8 }
+        "image": {
+          "maxWidth": 768,
+          "maxHeight": 768,
+          "steps": 8,
+          "sampler": "euler"
+        },
+        "video": {
+          "maxWidth": 512,
+          "maxHeight": 512,
+          "maxSeconds": 4,
+          "fps": 24,
+          "steps": 8
+        }
       },
       "tts": {
         "provider": "indextts2",
@@ -101,19 +293,55 @@
         "segmentBy": "sentence"
       },
       "render": {
-        "resolution": [1280, 720],
-        "maxResolution": [1920, 1080],
-        "zoom": [1.0, 1.06],
+        "resolution": [
+          1280,
+          720
+        ],
+        "maxResolution": [
+          1920,
+          1080
+        ],
+        "zoom": [
+          1,
+          1.06
+        ],
         "panMax": 0.05,
-        "enterMs": [350, 500],
+        "enterMs": [
+          350,
+          500
+        ],
         "transitionMs": 250
       },
-      "queue": { "mode": "serial", "stages": ["text", "tts", "comfyui", "ffmpeg"] },
-      "retry": { "attempts": 3, "backoffMs": [2000, 8000, 20000], "jitter": true, "jsonRepair": true },
-      "state": { "file": ".state/pipeline-state.json", "versioned": true },
+      "queue": {
+        "mode": "serial",
+        "stages": [
+          "text",
+          "tts",
+          "comfyui",
+          "ffmpeg"
+        ]
+      },
+      "retry": {
+        "attempts": 3,
+        "backoffMs": [
+          2000,
+          8000,
+          20000
+        ],
+        "jitter": true,
+        "jsonRepair": true
+      },
+      "state": {
+        "file": ".state/pipeline-state.json",
+        "versioned": true
+      },
       "recommendedModels": {
-        "image": ["SD 1.5 / Realistic Vision（CPU 可用）"],
-        "video": ["LTX-Video 2B（CPU 慢，仅短片）"]
+        "image": [
+          "SD 1.5 / Realistic Vision（CPU 可用）"
+        ],
+        "video": [
+          "LTX-Video 2B（CPU 慢，仅短片）"
+        ]
       }
     }
   },
@@ -138,18 +366,48 @@
     }
   },
   "checks": {
-    "requiredNodes": ["CheckpointLoaderSimple", "CLIPTextEncode", "KSampler", "VAEDecode", "SaveImage"],
-    "optionalNodes": ["VHS_VideoCombine", "IPAdapterApply"],
+    "requiredNodes": [
+      "CheckpointLoaderSimple",
+      "CLIPTextEncode",
+      "KSampler",
+      "VAEDecode",
+      "SaveImage"
+    ],
+    "optionalNodes": [
+      "VHS_VideoCombine",
+      "IPAdapterUnifiedLoader",
+      "IPAdapterAdvanced"
+    ],
     "modelFamilies": {
-      "image": ["sdxl", "flux", "realistic", "v1-5", "sd15", "sd-1.5"],
-      "video": ["ltx", "wan"]
+      "image": [
+        "sdxl",
+        "flux",
+        "realistic",
+        "v1-5",
+        "sd15",
+        "sd-1.5"
+      ],
+      "video": [
+        "ltx",
+        "wan"
+      ]
     },
     "minFreeDiskGb": 20,
     "minNodeMajor": 20
   },
   "skills": [
-    { "id": "ppt-design", "path": "skills/ppt-design", "entry": "validator.mjs", "version": "1.0" },
-    { "id": "video-pipeline", "path": "skills/video-pipeline", "entry": "scripts/doctor.mjs", "version": "1.0" }
+    {
+      "id": "ppt-design",
+      "path": "skills/ppt-design",
+      "entry": "validator.mjs",
+      "version": "1.0"
+    },
+    {
+      "id": "video-pipeline",
+      "path": "skills/video-pipeline",
+      "entry": "scripts/doctor.mjs",
+      "version": "1.0"
+    }
   ],
   "components": [
     {
@@ -167,6 +425,32 @@
       "source": "https://github.com/Kosinkadink/ComfyUI-AnimateDiff-Evolved.git",
       "target": "${COMFYUI_DIR}/custom_nodes/ComfyUI-AnimateDiff-Evolved",
       "note": "轻量补帧实验（可选）"
+    },
+    {
+      "id": "comfy-ipadapter-plus",
+      "kind": "comfy-node",
+      "required": false,
+      "source": "https://github.com/cubiq/ComfyUI_IPAdapter_plus.git",
+      "target": "${COMFYUI_DIR}/custom_nodes/ComfyUI_IPAdapter_plus",
+      "note": "角色一致性参考图（IPAdapter，可选）"
+    },
+    {
+      "id": "model-ipadapter-face-sdxl",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/h94/IP-Adapter/resolve/main/sdxl_models/ip-adapter-plus-face_sdxl_vit-h.safetensors",
+      "target": "${COMFYUI_DIR}/models/ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors",
+      "sizeHintGb": 0.85,
+      "note": "IPAdapter SDXL 人脸/角色一致性权重"
+    },
+    {
+      "id": "model-clip-vision-h",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/h94/IP-Adapter/resolve/main/models/image_encoder/model.safetensors",
+      "target": "${COMFYUI_DIR}/models/clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+      "sizeHintGb": 2.5,
+      "note": "IPAdapter 图像编码器 CLIP-ViT-H"
     },
     {
       "id": "model-realistic-vision-v6",
@@ -194,6 +478,81 @@
       "target": "${COMFYUI_DIR}/models/animatediff_models/animatediff_lightning_4step_diffusers.safetensors",
       "sizeHintGb": 1.8,
       "note": "4-step 轻量运动模块（实验）"
+    },
+    {
+      "id": "model-sdxl-base",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors",
+      "target": "${COMFYUI_DIR}/models/checkpoints/sd_xl_base_1.0.safetensors",
+      "sizeHintGb": 6.9,
+      "note": "SDXL 写实出图（M6 默认 T2I）"
+    },
+    {
+      "id": "model-ltx-video-2b",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/Lightricks/LTX-Video/resolve/main/ltx-video-2b-v0.9.5.safetensors",
+      "target": "${COMFYUI_DIR}/models/checkpoints/ltx-video-2b-v0.9.5.safetensors",
+      "sizeHintGb": 6.3,
+      "note": "LTX-Video 2B 图生视频/首尾帧（ComfyUI 兜底）"
+    },
+    {
+      "id": "model-t5xxl-fp8",
+      "kind": "comfy-model",
+      "required": false,
+      "source": "https://hf-mirror.com/comfyanonymous/flux_text_encoders/resolve/main/t5xxl_fp8_e4m3fn_scaled.safetensors",
+      "target": "${COMFYUI_DIR}/models/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
+      "sizeHintGb": 5.2,
+      "note": "LTX/Flux 共用 T5 文本编码器（fp8 量化）"
+    },
+    {
+      "id": "whisper-fast",
+      "kind": "hf-bundle",
+      "required": false,
+      "source": "https://hf-mirror.com/onnx-community/whisper-tiny/resolve/main",
+      "target": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-tiny",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "added_tokens.json",
+        "merges.txt",
+        "normalizer.json",
+        "special_tokens_map.json",
+        "quantize_config.json",
+        "onnx/encoder_model_q4.onnx",
+        "onnx/decoder_model_merged_q4.onnx"
+      ],
+      "sizeHintGb": 0.1,
+      "note": "本地 AI 字幕 Whisper Tiny（q4 ONNX，约 100MB；离线可用）"
+    },
+    {
+      "id": "whisper-accurate",
+      "kind": "hf-bundle",
+      "required": false,
+      "source": "https://hf-mirror.com/onnx-community/whisper-large-v3-turbo_timestamped/resolve/main",
+      "target": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-large-v3-turbo_timestamped",
+      "files": [
+        "config.json",
+        "generation_config.json",
+        "preprocessor_config.json",
+        "tokenizer.json",
+        "tokenizer_config.json",
+        "vocab.json",
+        "added_tokens.json",
+        "merges.txt",
+        "normalizer.json",
+        "special_tokens_map.json",
+        "quantize_config.json",
+        "onnx/encoder_model_q4.onnx",
+        "onnx/decoder_model_merged_q4.onnx"
+      ],
+      "sizeHintGb": 0.73,
+      "note": "本地 AI 字幕 Whisper Large V3 Turbo Timestamped（q4 ONNX，约 730MB；离线可用）"
     }
   ]
 }

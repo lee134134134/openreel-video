@@ -1,4 +1,4 @@
-import { useRef, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { ImagePlus, Loader2, Radio, Upload, X } from "@/icons/lucide-compat";
 import { useProjectStore } from "../../../stores/project-store";
 import { apiRequest } from "../../../services/server-ai/api";
@@ -33,8 +33,21 @@ export function LiveStudioPanel(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [lipSync, setLipSync] = useState<{ ready: boolean; reason?: string } | null>(null);
   const faceRef = useRef<HTMLInputElement>(null);
   const mdRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest<{ lipSyncReady?: boolean; lipSyncReason?: string }>("/videogen/comfyui/environment")
+      .then((env) => {
+        if (!cancelled) setLipSync({ ready: Boolean(env.lipSyncReady), reason: env.lipSyncReason });
+      })
+      .catch(() => {
+        if (!cancelled) setLipSync({ ready: false, reason: "无法读取 ComfyUI 环境，口型驱动按未配置处理" });
+      });
+    return () => { cancelled = true; };
+  }, []);
 
   const pickFace = async (file: File | null) => {
     if (!file) return;
@@ -79,6 +92,17 @@ export function LiveStudioPanel(): JSX.Element {
       <div>
         <div className="font-medium text-fg">数字人成片</div>
         <p className="mt-1 leading-relaxed text-fg-muted">上传人脸照 + 选择服装风格，输入文案/MD后自动生成口播视频（分段生成，可预览）。本机CPU模式：720p短段优先。</p>
+        {lipSync && !lipSync.ready && (
+          <div role="note" aria-label="口型驱动未配置" className="mt-2 rounded border border-status-warning/30 bg-status-warning/10 px-2 py-1 text-[10px] leading-relaxed text-fg-muted">
+            口型驱动（MuseTalk）：未配置 — 已禁止派发占位口型工作流；当前使用参考人像 + 分镜 I2V/TTS 生成演示型口播。
+            {lipSync.reason ? `（${lipSync.reason}）` : ""}
+          </div>
+        )}
+        {lipSync?.ready && (
+          <div role="note" aria-label="口型驱动已配置" className="mt-2 rounded border border-accent/30 bg-accent-soft px-2 py-1 text-[10px] leading-relaxed text-accent">
+            口型驱动：已配置，可派发本地 lipsync 工作流。
+          </div>
+        )}
       </div>
 
       <div className="space-y-1">

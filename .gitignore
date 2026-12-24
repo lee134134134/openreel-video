@@ -124,10 +124,16 @@ xcuserdata/
 /services/indextts2/samples/*.txt
 /services/indextts2/samples/*.bak
 /services/indextts2/samples/recordings/
+# Voice reference assets stay local (only README.md/.gitkeep are tracked)
+/services/indextts2/voices/*
+!/services/indextts2/voices/README.md
+!/services/indextts2/voices/.gitkeep
 
 # 2.5D parallax motion service (venv, downloaded depth models)
 /services/motion/.venv/
 /services/motion/models/
+# Whisper ONNX caption models (downloaded via bootstrap --only=whisper-fast,whisper-accurate)
+/services/whisper/models/
 /services/indextts2/checkpoints/
 /services/indextts2/datasets/
 /services/indextts2/*.pt

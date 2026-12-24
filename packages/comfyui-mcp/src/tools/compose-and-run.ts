@@ -7,7 +7,7 @@ import { outputFiles } from "../comfy/client.ts";
 import { parseWorkflow, type WorkflowLike } from "../comfy/validate.ts";
 import { isRecord } from "../mcp/protocol.ts";
 import { bool, num, str } from "../util/json.ts";
-import { safeOutputName, templateDirs, templateValues, type ToolDeps } from "./common.ts";
+import { loadTemplateAvailability, safeOutputName, templateDirs, templateValues, type ToolDeps } from "./common.ts";
 
 function isLocalFile(value: string): boolean {
   try {
@@ -99,7 +99,16 @@ export function composeAndRunTool(deps: ToolDeps): McpTool {
       let workflow: WorkflowLike;
       let templateName: string | undefined;
       if (str(args.template)) {
-        const loaded = loadTemplate(str(args.template), templateDirs(config));
+        const dirs = templateDirs(config);
+        const loaded = loadTemplate(str(args.template), dirs);
+        const availability = loadTemplateAvailability(loaded.name, dirs);
+        if (availability?.status && availability.status !== "available") {
+          throw new Error(
+            `模板 ${loaded.name} 当前不可用：${availability.reason ?? availability.status}` +
+              `${availability.requires?.length ? `（需要：${availability.requires.join(", ")}）` : ""}。` +
+              "请先补齐依赖（comfy_validate_workflow）或改用可用模板 storyboard-first-frame。",
+          );
+        }
         workflow = fillTemplate(loaded.workflow, { ...loadTemplateDefaults(loaded.file), ...values }) as WorkflowLike;
         templateName = loaded.name;
       } else if (args.workflow !== undefined) {

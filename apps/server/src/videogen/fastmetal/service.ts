@@ -1,8 +1,12 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { execFile } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { promisify } from "node:util";
 import { GpuResourceLockService } from "../../common/gpu-resource-lock.service";
 import { isLocalOnly } from "../local-mode";
+
+const execFileAsync = promisify(execFile);
 
 /**
  * FastMetal-5B-QAD adapter (Apple Silicon / MLX).
@@ -23,8 +27,14 @@ export interface FastmetalConfig {
   fast: boolean;
   timeoutMs: number;
   pollIntervalMs: number;
-  /** Longest side of the generated video; 1280 matches the 1280x704 720P preset. */
+  /**
+   * Longest side of the generated video. The review cut is 480p (854x480 →
+   * 832x480 after the 32px snap); 720p is only produced later by the upscale
+   * step after human review.
+   */
   maxEdge: number;
+  /** Validate the downloaded file with ffprobe (disable only in unit tests). */
+  validateOutput: boolean;
 }
 
 export interface FastmetalVideoInput {
@@ -33,15 +43,93 @@ export interface FastmetalVideoInput {
   height: number;
   seed?: number;
   output: string;
+  /** Expected frame count for validation (121 frames @ 24fps ≈ 5.04s). */
+  numFrames?: number;
+}
+
+interface FastmetalValidation {
+  ok?: boolean;
+  width?: number | null;
+  height?: number | null;
+  frames?: number | null;
+  duration?: number | null;
+  error?: string | null;
 }
 
 interface FastmetalStatus {
   running?: boolean;
   video_ready?: boolean;
   done?: boolean;
+  failed?: boolean;
+  exit_code?: number | null;
+  validation?: FastmetalValidation | null;
+  error?: string | null;
   out_path?: string | null;
   model_ready?: boolean;
   log?: string;
+}
+
+export interface FastmetalOutputValidation {
+  ok: boolean;
+  width?: number;
+  height?: number;
+  frames?: number;
+  fps?: number;
+  duration?: number;
+  error?: string;
+}
+
+function ffprobePath(): string {
+  const explicit = String(process.env.FFPROBE_PATH ?? "").trim();
+  if (explicit) return explicit;
+  for (const candidate of ["/opt/homebrew/bin/ffprobe", "/usr/local/bin/ffprobe"]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return "ffprobe";
+}
+
+/** Inspect a generated FastMetal mp4; rejects truncated/short/mismatched clips. */
+export async function validateFastmetalOutput(
+  file: string,
+  expected: { width: number; height: number; numFrames?: number; fps?: number },
+): Promise<FastmetalOutputValidation> {
+  if (!fs.existsSync(file)) return { ok: false, error: "输出文件不存在" };
+  const size = fs.statSync(file).size;
+  if (size <= 1000) return { ok: false, error: `输出文件过小（${size} bytes）` };
+  try {
+    const { stdout } = await execFileAsync(ffprobePath(), [
+      "-v", "error", "-count_frames", "-select_streams", "v:0",
+      "-show_entries", "stream=width,height,nb_read_frames,r_frame_rate",
+      "-show_entries", "format=duration", "-of", "json", file,
+    ], { timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+    const parsed = JSON.parse(stdout) as {
+      streams?: Array<{ width?: number; height?: number; nb_read_frames?: string | number; r_frame_rate?: string }>;
+      format?: { duration?: string | number };
+    };
+    const stream = parsed.streams?.[0] ?? {};
+    const width = Number(stream.width) || 0;
+    const height = Number(stream.height) || 0;
+    const frames = Number(stream.nb_read_frames) || 0;
+    const [num, den] = String(stream.r_frame_rate ?? "0/1").split("/").map(Number);
+    const fps = den ? num / den : 0;
+    const duration = Number(parsed.format?.duration) || 0;
+    const targetFrames = Math.max(1, Number(expected.numFrames) || 121);
+    const targetFps = Number(expected.fps) || 24;
+    const minDuration = Math.max(0.5, targetFrames / targetFps - 0.25);
+    const problems: string[] = [];
+    if (!width || !height) problems.push("无可解码视频流");
+    if (width && height && (width !== expected.width || height !== expected.height)) {
+      problems.push(`分辨率不匹配（期望 ${expected.width}x${expected.height}，实际 ${width}x${height}）`);
+    }
+    if (frames < targetFrames - 4) problems.push(`帧数不足（期望约 ${targetFrames}，实际 ${frames}）`);
+    if (duration < minDuration) problems.push(`时长不足（期望 ≥ ${minDuration.toFixed(2)}s，实际 ${duration.toFixed(2)}s）`);
+    if (problems.length) {
+      return { ok: false, width, height, frames, fps, duration, error: problems.join("；") };
+    }
+    return { ok: true, width, height, frames, fps, duration };
+  } catch (error) {
+    return { ok: false, error: `ffprobe 校验失败: ${String((error as Error)?.message ?? error).slice(0, 300)}` };
+  }
 }
 
 interface FastmetalGenerateResponse {
@@ -74,19 +162,20 @@ export function readFastmetalConfig(
     fast,
     timeoutMs: clamp(Number(env.FASTMETAL_TIMEOUT_MS) || 900_000, 10_000, 3_600_000),
     pollIntervalMs: clamp(Number(env.FASTMETAL_POLL_INTERVAL_MS) || 1_500, 100, 30_000),
-    maxEdge: clamp(Number(env.FASTMETAL_MAX_EDGE) || 1280, 256, 1280),
+    maxEdge: clamp(Number(env.FASTMETAL_MAX_EDGE) || 854, 256, 1280),
+    validateOutput: !falsy(env.FASTMETAL_VALIDATE),
   };
 }
 
 /**
  * Snap to a multiple of 32 (the documented console presets are 448x832,
- * 832x448, 704x1280, 1280x704). Floors so 1280x720 becomes 1280x704 instead
- * of exceeding the 720P memory envelope.
+ * 832x448, 704x1280, 1280x704). Floors so 854x480 becomes 832x480 and
+ * 1280x720 becomes 1280x704 instead of exceeding the memory envelope.
  */
 export function normalizeFastmetalSize(
   width: number,
   height: number,
-  maxEdge = 1280,
+  maxEdge = 854,
 ): { width: number; height: number } {
   const w = Math.max(1, Number.isFinite(width) ? width : 832);
   const h = Math.max(1, Number.isFinite(height) ? height : 448);
@@ -176,7 +265,14 @@ export class FastmetalService {
     const createRes = await fetch(`${base}/api/generate`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, width: size.width, height: size.height, seed, fast: config.fast }),
+      body: JSON.stringify({
+        prompt,
+        width: size.width,
+        height: size.height,
+        seed,
+        fast: config.fast,
+        num_frames: input.numFrames ?? 121,
+      }),
       signal: AbortSignal.timeout(Math.min(30_000, config.timeoutMs)),
     });
     if (!createRes.ok) {
@@ -207,7 +303,17 @@ export class FastmetalService {
       }
       const statusOut = String(status.out_path ?? "").trim();
       const sameOutput = !expectedOut || !statusOut || statusOut === expectedOut;
+      const statusError = String(status.error ?? "").trim();
+      if (status.failed === true || (status.exit_code !== undefined && status.exit_code !== null && status.exit_code !== 0)) {
+        const logTail = String(status.log ?? "").trim().slice(-300);
+        throw new Error(
+          `FastMetal 生成失败（退出码 ${String(status.exit_code ?? "?")}）${statusError ? `: ${statusError}` : logTail ? `: ${logTail}` : ""}`,
+        );
+      }
       if (status.done === true && sameOutput) {
+        if (status.validation && status.validation.ok === false) {
+          throw new Error(`FastMetal 输出校验失败: ${String(status.validation.error ?? "未知原因")}`);
+        }
         outFile = statusOut || expectedOut;
         break;
       }
@@ -217,7 +323,7 @@ export class FastmetalService {
         notRunningPolls += 1;
         if (notRunningPolls >= 2) {
           const logTail = String(status.log ?? "").trim().slice(-300);
-          throw new Error(`FastMetal 生成进程结束但没有产出视频${logTail ? `: ${logTail}` : ""}`);
+          throw new Error(`FastMetal 生成进程结束但没有产出视频${statusError ? `: ${statusError}` : logTail ? `: ${logTail}` : ""}`);
         }
       }
     }
@@ -235,6 +341,18 @@ export class FastmetalService {
     fs.mkdirSync(path.dirname(target), { recursive: true });
     const temp = `${target}.fastmetal.part`;
     fs.writeFileSync(temp, bytes);
+    if (config.validateOutput) {
+      const validation = await validateFastmetalOutput(temp, {
+        width: size.width,
+        height: size.height,
+        numFrames: input.numFrames ?? 121,
+        fps: 24,
+      });
+      if (!validation.ok) {
+        try { fs.rmSync(temp, { force: true }); } catch { /* ignore */ }
+        throw new Error(`FastMetal 输出校验失败: ${validation.error ?? "帧数/时长不达标"}`);
+      }
+    }
     fs.renameSync(temp, target);
     this.logger.log(`FastMetal 生成完成: ${target} (${size.width}x${size.height}${config.fast ? ", fast" : ""})`);
     return { path: target, engine: "fastmetal-t2v" };

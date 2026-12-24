@@ -14,6 +14,7 @@ services:
       INDEXTTS2_DEVICE: cpu
       INDEXTTS2_MODEL_DIR: /models
       INDEXTTS2_CFG_PATH: /models/config.yaml
+      INDEXTTS2_VOICES_DIR: /voices
       INDEXTTS2_LANG: ZH
       INDEXTTS2_DEAI: "1"
       INDEXTTS2_REF_AUDIO: /samples/reference.wav
@@ -38,4 +39,5 @@ services:
     volumes:
       - ./checkpoints:/models
       - ./samples:/samples:ro
+      - ./voices:/voices:ro
     restart: unless-stopped

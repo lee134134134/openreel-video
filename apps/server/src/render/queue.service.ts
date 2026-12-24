@@ -92,7 +92,14 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
         },
       });
       if (controller.signal.aborted || (await this.render.get(row.id))?.state === "cancelled") return;
-      await this.render.update(row.id, { state: "done", progress: 1, stage: "完成", outputUrl: result.outputUrl, error: "" });
+      await this.render.update(row.id, {
+        state: "done",
+        progress: 1,
+        stage: result.warnings?.length ? `完成 · ${result.warnings.length} 项提示` : "完成",
+        outputUrl: result.outputUrl,
+        warnings: result.warnings ?? [],
+        error: "",
+      });
     } catch (err) {
       const message = String((err as Error)?.message ?? err);
       if (controller.signal.aborted || (await this.render.get(row.id))?.state === "cancelled") {

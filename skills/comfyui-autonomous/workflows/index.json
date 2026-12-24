@@ -6,6 +6,11 @@
     "file": "workflows/storyboard-first-frame.json",
     "requiredParams": ["PROMPT"],
     "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "PREFIX"],
+    "availability": {
+      "status": "available",
+      "requires": ["checkpoints/sd_xl_base_1.0.safetensors"],
+      "note": "M6 默认支持：SDXL 分镜首帧/文生图（1280x720 以内）"
+    },
     "createdAt": "2026-01-01T00:00:00.000Z",
     "updatedAt": "2026-01-01T00:00:00.000Z"
   },
@@ -16,6 +21,14 @@
     "file": "workflows/storyboard-character-consistency.json",
     "requiredParams": ["PROMPT", "REF_IMAGE_1"],
     "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "IPADAPTER_PRESET", "IPADAPTER_WEIGHT", "PREPROCESSOR_RESOLUTION", "CONTROLNET", "CONTROLNET_STRENGTH", "PREFIX"],
+    "availability": {
+      "status": "unavailable",
+      "requires": [
+        "controlnet/control_v11p_sd15_openpose.pth",
+        "custom_nodes/ComfyUI-ControlNet-Aux（OpenposePreprocessor）"
+      ],
+      "reason": "缺 OpenPose ControlNet 模型（models/controlnet/ 为空）与 OpenposePreprocessor 节点；当前仅 IPAdapter 可独立工作，请先运行 comfy_validate_workflow 校验并按提示安装依赖"
+    },
     "createdAt": "2026-01-01T00:00:00.000Z",
     "updatedAt": "2026-01-01T00:00:00.000Z"
   },
@@ -26,6 +39,11 @@
     "file": "workflows/storyboard-upscale-detail.json",
     "requiredParams": ["INPUT_IMAGE"],
     "optionalParams": ["CHECKPOINT", "PROMPT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "DENOISE", "UPSCALE_MODEL", "PREFIX"],
+    "availability": {
+      "status": "unavailable",
+      "requires": ["upscale_models/4x-UltraSharp.pth"],
+      "reason": "upscale_models/ 为空（缺 4x-UltraSharp.pth）；已下线 2x/4x 超分入口，接入放大模型并通过 comfy_validate_workflow 后再启用（成片 720p 发布由审核后的 ffmpeg upscale 阶段负责）"
+    },
     "createdAt": "2026-01-01T00:00:00.000Z",
     "updatedAt": "2026-01-01T00:00:00.000Z"
   }

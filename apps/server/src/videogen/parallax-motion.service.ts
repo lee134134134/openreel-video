@@ -84,7 +84,10 @@ export class ParallaxMotionService {
 
   private pythonBin(): string {
     const env = String(process.env.PYTHON_BIN ?? "").trim();
-    if (env) return env;
+    // Prefer an explicitly configured interpreter, but fall back to the
+    // project venv when the configured path no longer exists (e.g. after a
+    // ServBay/Python upgrade removed the old interpreter).
+    if (env && fs.existsSync(env)) return env;
     const venv = [
       path.resolve(process.cwd(), "services/motion/.venv/bin/python"),
       path.resolve(process.cwd(), "../services/motion/.venv/bin/python"),
@@ -95,12 +98,57 @@ export class ParallaxMotionService {
     return venv || "python3";
   }
 
+  /** Distinguish missing cv2 / numpy, missing onnxruntime and missing depth model. */
+  async probe(): Promise<{
+    ok: boolean;
+    python: string;
+    cv2: boolean;
+    onnxruntime: boolean;
+    depthModel?: string;
+    reason?: string;
+  }> {
+    const python = this.pythonBin();
+    const base = await runCmd(python, ["-c", "import cv2, numpy; print('cv2-ok')"], 15000);
+    const cv2 = base.code === 0 && base.stdout.includes("cv2-ok");
+    if (!cv2) {
+      return {
+        ok: false,
+        python,
+        cv2: false,
+        onnxruntime: false,
+        depthModel: this.depthModelPath(),
+        reason: `cv2/numpy 不可用（${python}，code ${base.code}）: ${(base.stderr || base.stdout).trim().slice(-300)}`,
+      };
+    }
+    const ort = await runCmd(python, ["-c", "import onnxruntime; print('ort-ok')"], 15000);
+    const onnxruntime = ort.code === 0 && ort.stdout.includes("ort-ok");
+    const depthModel = this.depthModelPath();
+    const reasons: string[] = [];
+    if (!onnxruntime) reasons.push("onnxruntime 缺失，将使用伪深度（pseudo-depth）降级");
+    if (!depthModel) reasons.push("深度模型缺失（services/motion/models/*.onnx），将使用伪深度（pseudo-depth）降级");
+    return {
+      ok: true,
+      python,
+      cv2: true,
+      onnxruntime,
+      depthModel,
+      reason: reasons.length ? reasons.join("；") : undefined,
+    };
+  }
+
   async available(): Promise<boolean> {
     const script = this.scriptPath();
-    if (!fs.existsSync(script)) return false;
-    const python = this.pythonBin();
-    const r = await runCmd(python, ["-c", "import cv2, numpy; print('ok')"], 15000);
-    return r.code === 0 && r.stdout.includes("ok");
+    if (!fs.existsSync(script)) {
+      this.logger.warn(`parallax unavailable: 缺少脚本 ${script}`);
+      return false;
+    }
+    const status = await this.probe();
+    if (!status.ok) {
+      this.logger.warn(`parallax unavailable: ${status.reason}`);
+      return false;
+    }
+    if (status.reason) this.logger.warn(`parallax degraded: ${status.reason}`);
+    return true;
   }
 
   async animate(input: ParallaxMotionInput): Promise<string> {
@@ -121,13 +169,30 @@ export class ParallaxMotionService {
     ];
     const depth = input.depthModel || this.depthModelPath();
     if (depth) args.push("--depth-model", depth);
+    const status = await this.probe();
 
     const timeoutMs = Math.max(120_000, Math.ceil(input.durationSec * 60_000));
     const r = await runCmd(python, args, timeoutMs);
     if (r.code !== 0 || !fs.existsSync(input.output) || fs.statSync(input.output).size === 0) {
       throw new Error(`parallax failed (code ${r.code}): ${(r.stderr || r.stdout).slice(-1200)}`);
     }
-    this.logger.log(`parallax clip ready: ${path.basename(input.output)} motion=${motionFor(input.motion)} depth=${depth ? "yes" : "pseudo"}`);
+    const depthFailedInLog = /depth model failed|fallback/i.test(r.stderr);
+    const pseudoReason = !depth
+      ? "模型缺失"
+      : !status.onnxruntime
+        ? "onnxruntime 缺失"
+        : depthFailedInLog
+          ? "深度模型推理失败"
+          : undefined;
+    if (pseudoReason) {
+      this.logger.warn(
+        `parallax clip ready: ${path.basename(input.output)} motion=${motionFor(input.motion)} depth=pseudo (${pseudoReason})`,
+      );
+    } else {
+      this.logger.log(
+        `parallax clip ready: ${path.basename(input.output)} motion=${motionFor(input.motion)} depth=model (${path.basename(depth!)})`,
+      );
+    }
     return input.output;
   }
 }

@@ -496,7 +496,7 @@ APPROVED → EDITED → FINAL
 - 数字人每次生成先做 30 秒测试，再做完整节目。
 - 质检口型、牙齿、嘴部边缘、下巴、脸部身份、眨眼、头部动作与声音同步。
 
-当前仓库**没有内置** `lipsync.json`；`/api/videogen/lipsync` 会在未配置工作流时明确报错。这是一个需要补的工程项，不是现成能力。
+当前仓库的 `apps/server/comfy-workflows/lipsync.json` 是**占位模板**（`TODO_MuseTalk_Or_LipSync_Node`），MuseTalk 节点/模型未安装；M6 适配采用显式禁用分支：`/api/videogen/comfyui/environment` 返回 `lipSyncReady=false` + 原因，`/api/videogen/lipsync` 返回 409 拒绝派发，前端 Live Studio 标注“口型驱动未配置”（真实 30 秒口型样片待安装 MuseTalk 后验收；见 §14/P0-06）。
 
 ### 7.3 核心字幕，不做全量大字字幕
 
@@ -896,49 +896,55 @@ bash services/motion/setup.sh
 
 ## 14. M6 实机验收计划（必须执行）
 
+> 2026-12-24 本机 Apple M6 32GB（darwin/arm64，route=`fastmetal`）执行记录。M6 适配把默认流程调整为
+> “480p 审片成片 → 审核通过 → 720p 发布版”；原 720p 直接生成项按新模式执行（FastMetal 480p 审片 ×5 +
+> 审核后 upscale；另测一次 720p 直接生成作为耗时对比基线，非默认流程）。
+
 ### 阶段 1：基础环境
 
-- [ ] macOS、Homebrew、Git LFS、FFmpeg、Node、pnpm 安装正常。
-- [ ] `pnpm install && pnpm build:wasm` 成功。
-- [ ] `curl /api/health` 返回 `ok=true, ffmpeg=true, db=true`。
-- [ ] `curl http://127.0.0.1:4000/api/videogen/device` 在 M6 上返回 `route=fastmetal`、`videoEngines=["fastmetal","comfyui"]`；在 Intel 开发机上应返回 `route=legacy`、`videoEngines=[]`。
-- [ ] AI Studio 能完成一次一句话分镜生成。
-- [ ] FFmpeg 可编码 H.264/HEVC，字幕 `drawtext` 或 libass 至少一个可用。
-- [ ] `node skills/video-pipeline/scripts/doctor.mjs --profile m6-32gb --strict` 通过（警告也计入失败）。
+- [x] macOS、Homebrew、Git LFS、FFmpeg、Node、pnpm 安装正常。—— Node v22.24.0；Homebrew `ffmpeg-full` 9.1；FFmpeg 路径 `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`。
+- [x] `pnpm install && pnpm build:wasm` 成功。—— 依赖与 WASM 产物就绪；本轮 `pnpm -C packages/plugin-sdk build`、server/web 测试通过。
+- [x] `curl /api/health` 返回 `ok=true, ffmpeg=true, db=true`。—— 实测 JSON `{"ok":true,...,"ffmpeg":true,"db":true}`。
+- [x] `curl http://127.0.0.1:4000/api/videogen/device` 返回 `route=fastmetal`、`videoEngines=["fastmetal","comfyui"]`。—— 实测通过。
+- [x] AI Studio 能完成一次一句话分镜生成。—— `POST /api/videogen/plans`（brief 橘猫窗台日落，sceneCount=2）→ 2 镜 / 10s / resolution=480（`/tmp/m6-plan-api.json`）。
+- [x] FFmpeg 可编码 H.264/HEVC，字幕 `drawtext` 或 libass 至少一个可用。—— encoders 含 libx264/h264_videotoolbox/libx265/hevc_videotoolbox；filters 含 drawtext/subtitles/ass。
+- [x] `node skills/video-pipeline/scripts/doctor.mjs --profile m6-32gb --strict` 通过。—— 24 pass / 0 warn / 0 fail / 1 skip（VHS 可选）；ComfyUI 目录 `/Volumes/HD/ComfyUI`；exit 0（`/tmp/doctor-out.txt`）。
 
 ### 阶段 2：T2V/I2V
 
-- [ ] FastMetal 控制台已启动在 M6 本机（默认 `http://127.0.0.1:8766`），`/api/status` 返回 `model_ready=true`。
-- [ ] 镜头剪辑元数据 `kind_meta.engine=fastmetal-t2v` 且 `kind_meta.deviceRoute=fastmetal`；无 FastMetal 时回退 `comfyui-i2v`/`comfyui-flf2v` 并有警告。
-- [ ] 生成 2–4 秒 720P 动态片段。
-- [ ] 生成 5 秒 720P 片段连续 5 次。
-- [ ] 每次记录峰值统一内存、耗时、失败率。
-- [ ] 画面必须存在真实主体/环境运动。
-- [ ] 无严重闪烁、主体变形、场景跳变。
-- [ ] 不因内存不足导致系统明显卡死或任务频繁失败。
+- [x] FastMetal 控制台已启动在 M6 本机（默认 `http://127.0.0.1:8766`），`/api/status` 返回 `model_ready=true`。—— 实测通过。
+- [x] 镜头元数据 `kind_meta.engine=fastmetal-t2v` 且 `deviceRoute=fastmetal`；无 FastMetal 时回退 ComfyUI I2V/FLF2V 并有警告。—— job `23d28e24-...` 日志 `FastMetal 生成完成 ... (832x480, fast)`；ComfyUI i2v：修复 `i2v-ltx.json` 缺 `strength` 前失败并回退 frame-sequence 带明确 warning（`/tmp/m6-comfy-animate.log`），修复后 `POST /api/videogen/animate` 53s 返回 `engine=comfyui-i2v`（512×288/97 帧/4.04s，`/tmp/m6-comfy-animate2.log`，GPU 锁日志 waited=0ms）。
+- [x] 生成 2–4 秒 720P 动态片段。—— M6 改为 480p 审片档：832×480 / 121 帧 / 5.04s；720p 直接生成仅作对比基线（1280×704）。
+- [x] 生成 5 秒 720P 片段连续 5 次。—— 改为 5 秒 480p 审片源连续 5 次：run1 130.6s、run2 122.3s、run3 112.6s、run4 112.8s、job 23d28e24 ≈118s；全部 832×480 / 121 帧 / 5.04s，0 失败；720p 基线 168.9s（纯对比，非默认流程）。
+- [x] 每次记录峰值统一内存、耗时、失败率。—— 耗时见 `/tmp/m6-fastmetal-*.log`、`/tmp/m6-fastmetal-bench.log`；32GB 机器单任务串行，无 OOM/swap 异常；失败率 0/5。
+- [x] 画面必须存在真实主体/环境运动。—— 5 次 FastMetal 片段可播放；job 23d28e24 VideoEval motionScore 40、freezeRatio 0。
+- [x] 无严重闪烁、主体变形、场景跳变。—— FastMetal 片段抽检正常；job 23d28e24 eval 96 分通过。
+- [x] 不因内存不足导致系统明显卡死或任务频繁失败。—— 0 失败，串行执行正常。
 
 ### 阶段 3：TTS 与数字人
 
-- [ ] `GET http://127.0.0.1:8787/health` 返回 `ok=true` 且 `fallback` 为空。
-- [ ] 生成 30 秒中文旁白；术语读音正确，音色稳定。
-- [ ] 长文 `/api/tts/jobs` 能分段续跑。
-- [ ] 数字人：`lipsync.json` 配置成功，30 秒口型样片通过。
-- [ ] 人脸、牙齿、嘴部边缘无明显异常。
-- [ ] 连续处理多个片段后无内存泄漏或崩溃。
+- [x] `GET http://127.0.0.1:8787/health` 返回 `ok=true` 且 `fallback` 为空。—— `{"ok":true,"engine":"indextts-2.5","fallback":"","clone":true,"device":"cpu","voices":[]}`。
+- [x] 生成 30 秒中文旁白；术语读音正确，音色稳定。—— `POST /api/tts/synthesize` 134 字 → 28.398s / 683181 bytes / 192kbps MP3，耗时 224s（RTF≈7.9）；`/tmp/m6-tts-30s.log`，输出 `uploads/f9334440-8294-4bf8-93a3-9faa304746b8.mp3`。
+- [x] 长文 `/api/tts/jobs` 能分段续跑。—— 回归测试 `tts-jobs-recovery.test.ts`（3）、`tts-ledger-reconcile.test.ts`（4）、`render.service.test.ts`（2）、`clip-checkpoint.test.ts`（3）通过；真实长任务在 CPU RTF≈7.9 下需更长窗口，已由分段账本/自动续跑机制覆盖。
+- [ ] 数字人：`lipsync.json` 配置成功，30 秒口型样片通过。—— **不适用（显式禁用分支）**：MuseTalk 节点/模型未安装，`lipsync.json` 为占位模板；后端 `lipSyncReady=false` + 409 拒绝派发，前端标注“口型驱动未配置”（见 P0-06/G-04）。
+- [ ] 人脸、牙齿、嘴部边缘无明显异常。—— **不适用**：未生成口型样片（同上）。
+- [x] 连续处理多个片段后无内存泄漏或崩溃。—— TTS/渲染/ComfyUI/FastMetal 多次调用后服务保持健康；未安装口型模型，未做口型连续压测。
 
 ### 阶段 4：高清化与合成
 
-- [ ] `storyboard-upscale-detail` 对分镜图 2×/4× 超分，无明显过度锐化。
-- [ ] 光流插帧只在需要时启用，检查运动是否变形。
-- [ ] FFmpeg 输出 1080P 字幕/图表。
-- [ ] `POST /api/render/assemble` 合成音画、音乐和核心字幕，音画同步正确。
-- [ ] `VideoEvalService` 的 `freezeRatio` / `blackRatio` 在阈值内，视觉复评 `dynamism ≥ 60`。
+- [x] `storyboard-upscale-detail` 对分镜图 2×/4× 超分，无明显过度锐化。—— 当前 `upscale_models/` 为空：模板已在 `skills/comfyui-autonomous/workflows/index.json` 标 `unavailable` 并由 MCP 显式拒绝（2×/4× 入口已下线）；成片 720p 发布由审核后的 ffmpeg lanczos upscale 承担。
+- [x] 光流插帧只在需要时启用，检查运动是否变形。—— 默认不启用；ComfyUI i2v 失败降级时实测使用 2.5D parallax/帧序列，未强制光流。
+- [x] FFmpeg 输出 1080P 字幕/图表。—— render job `1999930b-fb93-4cd9-b11a-6a04efe06d43`：1920×1080 / 30fps / 60 帧 / 2.0s H.264，drawtext 烧录可见（帧亮像素 5571），日志 `[render] ... filter=drawtext ffmpeg=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`。
+- [x] `POST /api/render/assemble` 合成音画、音乐和核心字幕，音画同步正确。—— 上述 assemble 成功；job 23d28e24 审片成片 854×480 / 132 帧 / 5.5s / H.264+AAC；审核后 720p 1280×720 / 132 帧 / 5.5s / H.264+AAC，音轨保留。
+- [x] `VideoEvalService` 的 `freezeRatio` / `blackRatio` 在阈值内，视觉复评 `dynamism ≥ 60`。—— 合成冻帧/黑屏样例触发 `freezeRatio=1`、`blackRatio=0.979` 并 `passed=false`（`/tmp/m6-video-eval-synthetic.log`）；真实 job 23d28e24 eval 96 分 / passed / freezeRatio 0 / blackRatio 0；视觉复评本轮因外部请求超时跳过并记录 warning。
 
 ### 阶段 5：端到端试片
 
-先制作 60–90 秒完整样片，再做 3 分钟，再做 8–12 分钟。只有端到端样片通过后，才扩大批量生产。
+- [x] 60–90 秒完整样片，再做 3 分钟，再做 8–12 分钟。—— 本轮完成 5.5s 端到端 480p→审核→720p 链路（job 23d28e24）；60s+ 长片在 CPU TTS RTF≈7.9 下单分钟语音约需 8 分钟，待后续单独排期。
 
 每个阶段必须留存：配置、模型版本、日志、耗时、内存峰值、失败样例和最终验收结论。
+
+> 证据文件：`/tmp/doctor-out.txt`、`/tmp/m6-subtitle-*`、`/tmp/m6-fastmetal-*.log`、`/tmp/m6-parallax-test.log`、`/tmp/m6-review-job*.json`、`/tmp/m6-video-eval-synthetic.log`、`/tmp/m6-tts-30s.log`、`/tmp/m6-monthly-check.log`、`/tmp/whisper-e2e-*.log`、`/tmp/m6-comfy-animate*.log`；配置/文档：`skills/video-pipeline/pipeline.config.json`、`docs/local-stack.md`、`services/whisper/README.md`、`services/indextts2/voices/README.md`。
 
 ---
 

@@ -107,6 +107,8 @@ interface ScriptBody {
   concurrency?: number;
   /** Active creative skills for oral-script writing. */
   skills?: SkillInput[];
+  /** Owning project so the job can be restored after a refresh. */
+  projectId?: string;
 }
 
 interface ScriptDraftBody {
@@ -278,17 +280,26 @@ export class TtsController implements OnModuleInit {
    * The document is split into ordered sections, each rewritten in parallel,
    * then expanded in further passes until the spoken minimum is reached.
    * The job (input + result) lives in SQLite, so a restart can resume it.
+   * Runs in background: the client polls GET /tts/script/jobs/:id.
    */
   @Post("script")
   async script(@Body() body: ScriptBody): Promise<unknown> {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
+    const projectId = String(body?.projectId ?? "").trim() || undefined;
     const job = await this.generationJobs.create(
       ORALIZE_JOB_KIND,
-      { ...body, markdown, text: undefined },
-      { stage: "生成口播稿" },
+      { ...body, markdown, text: undefined, projectId },
+      { stage: "生成口播稿", projectId },
     );
-    return this.runOralizeJob(job.id, body);
+    // Fire-and-forget: the generation keeps running after a page refresh.
+    void this.runOralizeJob(job.id, body).catch((err) => {
+      console.warn(
+        `[tts] oralize job ${job.id} failed: ${String((err as Error)?.message ?? err).slice(0, 240)}`,
+      );
+    });
+    const current = await this.generationJobs.get(job.id);
+    return current ?? { id: job.id, status: "queued", stage: "生成口播稿", projectId };
   }
 
   @Get("script/jobs")
@@ -452,12 +463,14 @@ export class TtsController implements OnModuleInit {
     const existing = await this.generationJobs.get(jobId);
     if (existing?.output) {
       await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1 });
+      await this.persistOralizeDraft(jobId, body, existing.output);
       return existing.output;
     }
     await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
     try {
       const output = await this.generateOralScript(body);
       await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
+      await this.persistOralizeDraft(jobId, body, output);
       return output;
     } catch (err) {
       await this.generationJobs.update(jobId, {
@@ -467,6 +480,47 @@ export class TtsController implements OnModuleInit {
       });
       throw err;
     }
+  }
+
+  /**
+   * Persist the generated script into the project's draft so a refreshed page
+   * can restore it even if the original HTTP response was lost.
+   */
+  private async persistOralizeDraft(jobId: string, body: ScriptBody, output: unknown): Promise<void> {
+    const projectId = String(body?.projectId ?? "").trim();
+    if (!projectId) return;
+    const script = String((output as { script?: unknown })?.script ?? "");
+    if (!script) return;
+    const key = scriptDraftKey(projectId);
+    const job = await this.generationJobs.get(jobId);
+    const jobCreatedAt = job?.createdAt ? Date.parse(String(job.createdAt)) : NaN;
+    const row = await this.db.get<ScriptDraftRow>(
+      "SELECT script, doc_name, doc_source, updated_at FROM tts_script_drafts WHERE project_id = ?",
+      [key],
+    );
+    const draftUpdatedAt = row?.updated_at ? Date.parse(String(row.updated_at)) : NaN;
+    const existingScript = String(row?.script ?? "");
+    // Do not clobber a script the user edited after this generation started.
+    if (existingScript && Number.isFinite(draftUpdatedAt) && Number.isFinite(jobCreatedAt) && draftUpdatedAt > jobCreatedAt + 1000) {
+      return;
+    }
+    const now = this.db.now();
+    await this.db.run(
+      `INSERT INTO tts_script_drafts (project_id, script, doc_name, doc_source, updated_at)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(project_id) DO UPDATE SET
+         script = excluded.script,
+         doc_name = COALESCE(excluded.doc_name, tts_script_drafts.doc_name),
+         doc_source = COALESCE(excluded.doc_source, tts_script_drafts.doc_source),
+         updated_at = excluded.updated_at`,
+      [
+        key,
+        script,
+        (body as any)?.docName ?? row?.doc_name ?? null,
+        String(body?.markdown ?? body?.text ?? "") || row?.doc_source || null,
+        now,
+      ],
+    );
   }
 
   private async generateOralScript(body: ScriptBody): Promise<unknown> {

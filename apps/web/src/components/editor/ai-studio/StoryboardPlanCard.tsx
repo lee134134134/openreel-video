@@ -143,7 +143,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
         {confirming && !submitted ? (
           <div className="rounded-md border border-status-warning/30 bg-status-warning/10 p-2.5">
             <div className="text-[11px] font-medium text-fg">确认生成摘要</div>
-            <p className="mt-1 text-[10px] leading-relaxed text-fg-muted">将按 {draft.scenes.length} 个镜头生成约 {Math.round(draft.estimatedDurationSec)} 秒、{draft.options.resolution}p 成片，并自动配上解说旁白{draft.options.bgmRef ? "和背景音乐（自动闪避）" : ""}。已配置图像/视频模型时使用 AI 电影画面；未配置时自动降级为本地可用的图文成片，确保一句话也能出片。</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-fg-muted">将按 {draft.scenes.length} 个镜头生成约 {Math.round(draft.estimatedDurationSec)} 秒、{draft.options.resolution}p 审片成片（审核通过后可转 720p 发布版），并自动配上解说旁白{draft.options.bgmRef ? "和背景音乐（自动闪避）" : ""}。已配置图像/视频模型时使用 AI 电影画面；未配置时自动降级为本地可用的图文成片，确保一句话也能出片。</p>
             {preflight && (
               <div className="mt-2 space-y-1 text-[10px] text-fg-muted">
                 <div>LLM：{preflight.llmModel || "未知"} · TTS：{preflight.tts?.join(", ") || "未检测"}</div>

@@ -287,7 +287,7 @@ export function buildPptPlan(deck: PptDeck, input: GeneratePptInput): VideogenPl
       title: deck.title,
       aspectRatio: deck.aspectRatio,
       fps: 24,
-      resolution: 720,
+      resolution: 480,
       language: input.language?.trim() || "zh",
       ttsVoiceId: input.voiceId,
       ...(presenter ? { presenter } : {}),

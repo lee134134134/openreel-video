@@ -17,6 +17,8 @@ export interface RenderExecutionOptions {
 export interface RenderExecutionResult {
   outputPath: string;
   outputUrl: string;
+  /** Non-fatal notices, e.g. captions skipped because ffmpeg lacks drawtext/libass. */
+  warnings: string[];
 }
 
 export function generateOutputPath(jobsDir: string, id: string, format: string): string {
@@ -113,6 +115,7 @@ export async function executeRenderJob(
   fs.rmSync(encodeTarget, { force: true });
   let args: string[];
   let totalDuration: number | undefined;
+  const warnings: string[] = [];
   if (job.kind === "transcode") {
     const inputFiles = Array.isArray(payload.inputFiles) ? payload.inputFiles as Array<Record<string, unknown>> : [];
     const input = String(payload.input ?? inputFiles[0]?.path ?? "");
@@ -179,25 +182,36 @@ export async function executeRenderJob(
       fps: numberValue(payload.fps) ?? 30,
     };
     // Choose the subtitle filter the local FFmpeg actually supports: drawtext
-    // needs libfreetype, many builds only ship libass. "none" simply skips
-    // burning captions instead of failing the whole render.
+    // needs libfreetype, many builds only ship libass. When neither exists we
+    // still render the video, but surface an explicit warning (persisted on the
+    // render job and copied into the videogen job) instead of silently dropping
+    // captions.
     const support = await detectSubtitleSupport(options.ffmpegPath);
+    const subtitleSpans = collectSubtitleSpans(assembleInput).spans;
+    let subtitleFilter: "drawtext" | "ass" | "none" = "none";
     if (support === "drawtext") {
-      args = buildAssembleArgs({ ...assembleInput, subtitleMode: "drawtext" });
-    } else if (support === "ass" && collectSubtitleSpans(assembleInput).spans.length) {
+      subtitleFilter = subtitleSpans.length ? "drawtext" : "none";
+      args = buildAssembleArgs({ ...assembleInput, subtitleMode: subtitleFilter });
+    } else if (support === "ass" && subtitleSpans.length) {
       const assFile = path.join(options.jobsDir, `${job.id}-subs.ass`);
       fs.writeFileSync(
         assFile,
-        buildSubtitleAss(
-          collectSubtitleSpans(assembleInput).spans,
-          assembleInput.width,
-          assembleInput.height,
-          defaultDrawtextFont(),
-        ),
+        buildSubtitleAss(subtitleSpans, assembleInput.width, assembleInput.height, defaultDrawtextFont()),
       );
+      subtitleFilter = "ass";
       args = buildAssembleArgs({ ...assembleInput, subtitleMode: "ass", subtitleFile: assFile });
+    } else if (subtitleSpans.length) {
+      warnings.push(
+        `当前 FFmpeg 不支持 drawtext/subtitles 字幕滤镜（${options.ffmpegPath}），已跳过 ${subtitleSpans.length} 条字幕烧录；请安装带 libfreetype/libass 的 FFmpeg 并设置 FFMPEG_PATH`,
+      );
+      args = buildAssembleArgs({ ...assembleInput, subtitleMode: "none" });
     } else {
       args = buildAssembleArgs({ ...assembleInput, subtitleMode: "none" });
+    }
+    if (subtitleSpans.length) {
+      console.info(
+        `[render] job=${job.id} subtitles=${subtitleSpans.length} filter=${subtitleFilter} ffmpeg=${options.ffmpegPath}`,
+      );
     }
   } else {
     throw new Error(`未知渲染任务类型: ${job.kind}`);
@@ -220,5 +234,5 @@ export async function executeRenderJob(
     throw error;
   }
   report(0.99);
-  return { outputPath: output, outputUrl: `/api/files/jobs/${path.basename(output)}` };
+  return { outputPath: output, outputUrl: `/api/files/jobs/${path.basename(output)}`, warnings };
 }

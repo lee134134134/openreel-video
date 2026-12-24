@@ -64,6 +64,12 @@ interface WorkerChunk {
 
 type WorkerState = "idle" | "loading" | "ready";
 
+function whisperLoadHint(message: string): string | null {
+  const networkOrMissing = /fetch|network|failed to fetch|could not locate|unable to load|404|timed out|timeout|load model|offline/i.test(message);
+  if (!networkOrMissing) return null;
+  return "本地字幕模型不可用：请运行 node skills/video-pipeline/scripts/bootstrap.mjs --only=whisper-fast,whisper-accurate --yes 下载到 services/whisper/models，或切换为约 100MB 的 Whisper Tiny 重试（离线环境也可用）。";
+}
+
 export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
   clipId,
   maxWordsPerLine = 5,
@@ -489,7 +495,7 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
           />
         )}
         <Text type="supporting" color="secondary" className="block text-[11px] leading-relaxed">
-          首次下载后存储在此浏览器中。媒体不会离开您的设备。
+          优先从本机 services/whisper/models 加载（离线可用）；缺失时才尝试配置的远端模型源。加载后缓存于此浏览器，媒体不会离开您的设备。
         </Text>
       </Card>
 
@@ -534,7 +540,25 @@ export const AutoCaptionPanel: React.FC<AutoCaptionPanelProps> = ({
       {error && (
         <Card variant="muted" padding={2} className="flex items-start gap-2 border border-red-500/30 bg-red-500/10">
           <AlertCircle size={14} className="mt-0.5 shrink-0 text-red-400" aria-hidden />
-          <Text type="supporting" className="text-[11px] text-red-400">{error}</Text>
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <Text type="supporting" className="block text-[11px] text-red-400">{error}</Text>
+            {whisperLoadHint(error) && (
+              <Text type="supporting" color="secondary" className="block text-[11px] leading-relaxed">
+                {whisperLoadHint(error)}
+              </Text>
+            )}
+            {selectedModel !== "fast" && (
+              <Button
+                label="切换为 Whisper Tiny（约 100MB）"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  handleModelChange("fast");
+                  setError(null);
+                }}
+              />
+            )}
+          </div>
         </Card>
       )}
 

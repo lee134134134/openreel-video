@@ -74,7 +74,7 @@ export interface RemixInput {
 const PACING = new Set<ReferencePacing>(["fast", "medium", "slow"]);
 const ASPECTS = new Set(["16:9", "9:16", "1:1", "4:5"]);
 const FPS = new Set([24, 30, 60]);
-const RESOLUTIONS = new Set([720, 1080, 2160]);
+const RESOLUTIONS = new Set([480, 720, 1080, 2160]);
 
 function asString(value: unknown, fallback = "", max = 2000): string {
   if (typeof value !== "string") return fallback;
@@ -245,7 +245,7 @@ export function normalizeRemixPlan(raw: unknown, input: { topic: string; title?:
       title: asString(options.title, input.title ?? input.topic, 160) || input.topic,
       aspectRatio: (ASPECTS.has(aspectRatio) ? aspectRatio : "16:9") as VideogenPlan["options"]["aspectRatio"],
       fps: (FPS.has(fps) ? fps : 24) as VideogenPlan["options"]["fps"],
-      resolution: (RESOLUTIONS.has(resolution) ? resolution : 1080) as VideogenPlan["options"]["resolution"],
+      resolution: (RESOLUTIONS.has(resolution) ? resolution : 480) as VideogenPlan["options"]["resolution"],
       language: asString(options.language, "zh", 20),
     },
     scenes,
@@ -273,7 +273,7 @@ export function buildDeterministicRemixPlan(analysis: ReferenceAnalysisPayload, 
       title: input.title ?? `${input.topic} · 复刻`,
       aspectRatio: input.aspectRatio ?? "16:9",
       fps: 24,
-      resolution: 1080,
+      resolution: 480,
       language: "zh",
     },
     scenes,

@@ -64,6 +64,8 @@ export interface VideogenUpscaleRendition {
   codec: "h264";
 }
 
+export type VideogenReviewStatus = "pending" | "approved" | "rejected";
+
 export interface VideogenAvatar {
   /** Human-readable persona, e.g. "女主播-甜美". */
   id: string;
@@ -176,11 +178,14 @@ export interface VideogenScenePlan {
   referenceImage?: string;
 }
 
+export type VideogenResolution = 480 | 720 | 1080 | 2160;
+
 export interface VideogenPlanOptions {
   title: string;
   aspectRatio: VideogenAspectRatio;
   fps: 24 | 30 | 60;
-  resolution: 720 | 1080 | 2160;
+  /** 480 = 审片档（默认）；720 只由审核通过后的 upscale 阶段产出。 */
+  resolution: VideogenResolution;
   /** Output language for subtitles/voice style hints. */
   language?: string;
   avatar?: VideogenAvatar;
@@ -326,8 +331,17 @@ export interface VideogenJobDTO {
   progress: number; // 0..1
   stage?: string;
   error?: string;
-  /** Final rendered file, absolute URL (/api/files/...) when done. */
+  /** Final rendered file, absolute URL (/api/files/...) when done (480p review cut). */
   videoUrl?: string;
+  /** 480p 审片成片 URL（审核对象；通过后才允许生成 720p 发布版）。 */
+  reviewCutUrl?: string;
+  /** 人工审核状态；默认 pending。 */
+  reviewStatus?: VideogenReviewStatus;
+  reviewNotes?: string;
+  reviewedAt?: string;
+  /** 审核通过后生成的 720p 发布版 URL。 */
+  publishVideoUrl?: string;
+  publishRendition?: VideogenUpscaleRendition;
   durationSec?: number;
   plan: VideogenPlan;
   adapterId?: string;

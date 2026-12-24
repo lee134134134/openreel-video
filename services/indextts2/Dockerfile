@@ -12,9 +12,15 @@ ENV DEBIAN_FRONTEND=noninteractive \
     MKL_NUM_THREADS=4 \
     TOKENIZERS_PARALLELISM=false
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      ffmpeg libsndfile1 build-essential \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    for i in 1 2 3; do \
+      apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg libsndfile1 build-essential \
+      && rm -rf /var/lib/apt/lists/* && exit 0; \
+      echo "apt attempt $i failed, retrying in 5s..."; \
+      sleep 5; \
+    done; \
+    exit 1
 
 WORKDIR /app
 
@@ -25,8 +31,14 @@ RUN pip install --upgrade pip && \
 
 # index-tts is gitignored, so a clean checkout has no local copy. Use the local
 # one when present; otherwise fetch the pinned upstream commit (CI / fresh clone).
-RUN apt-get update && apt-get install -y --no-install-recommends git \
-    && rm -rf /var/lib/apt/lists/*
+RUN set -eux; \
+    for i in 1 2 3; do \
+      apt-get update && apt-get install -y --no-install-recommends git \
+      && rm -rf /var/lib/apt/lists/* && exit 0; \
+      echo "apt attempt $i failed, retrying in 5s..."; \
+      sleep 5; \
+    done; \
+    exit 1
 COPY . /src
 ARG INDEXTTS2_REPO=https://github.com/index-tts/index-tts.git
 ARG INDEXTTS2_REF=d9e41aa
@@ -38,6 +50,15 @@ RUN if [ -d /src/index-tts ]; then \
       git fetch --depth 1 origin "$INDEXTTS2_REF" && \
       git checkout FETCH_HEAD; \
     fi
+# pynini (used by index-tts text normalization) needs OpenFST headers.
+RUN set -eux; \
+    for i in 1 2 3; do \
+      apt-get update && apt-get install -y --no-install-recommends libfst-dev \
+      && rm -rf /var/lib/apt/lists/* && exit 0; \
+      echo "apt attempt $i failed, retrying in 5s..."; \
+      sleep 5; \
+    done; \
+    exit 1
 RUN cd /app/index-tts && pip install -e . --extra-index-url https://download.pytorch.org/whl/cpu
 
 # HTTP wrapper used by serve.py (the official webui uses gradio instead).

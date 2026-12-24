@@ -19,6 +19,41 @@ export function templateDirs(config: ComfyMcpConfig): string[] {
   return [...new Set([config.workflowDir, path.join(config.skillDir, "workflows")])];
 }
 
+export interface TemplateAvailability {
+  status?: string;
+  reason?: string;
+  requires?: string[];
+}
+
+/** Read the availability metadata for a template from `workflows/index.json`. */
+export function loadTemplateAvailability(templateName: string | undefined, dirs: string[]): TemplateAvailability | undefined {
+  if (!templateName) return undefined;
+  for (const dir of dirs) {
+    const file = path.join(dir, "index.json");
+    if (!fs.existsSync(file)) continue;
+    try {
+      const raw = JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
+      const entries = Array.isArray(raw) ? raw : [];
+      const found = entries.find(
+        (entry) => isRecord(entry) && entry.name === templateName,
+      ) as Record<string, unknown> | undefined;
+      if (found && isRecord(found.availability)) {
+        const availability = found.availability;
+        return {
+          status: typeof availability.status === "string" ? availability.status : undefined,
+          reason: typeof availability.reason === "string" ? availability.reason : undefined,
+          requires: Array.isArray(availability.requires)
+            ? availability.requires.filter((item): item is string => typeof item === "string")
+            : undefined,
+        };
+      }
+    } catch {
+      /* index.json is optional metadata */
+    }
+  }
+  return undefined;
+}
+
 export function templateValues(raw: unknown): TemplateValues {
   const values: TemplateValues = {};
   for (const [key, value] of Object.entries(obj(raw))) {

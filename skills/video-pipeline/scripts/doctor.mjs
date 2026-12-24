@@ -16,10 +16,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRepoEnv } from "./env.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(SKILL_ROOT, "../..");
+loadRepoEnv(REPO_ROOT);
 const CONFIG = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, "pipeline.config.json"), "utf8"));
 
 const ICONS = { pass: "✓", warn: "!", fail: "✗", skip: "-" };
@@ -225,7 +227,9 @@ async function main() {
     for (const node of CONFIG.checks.optionalNodes) {
       const info = await getJson(`${comfy.baseUrl}/object_info/${node}`);
       const present = Boolean(info.json?.[node]);
-      record(`comfy.node.${node}`, `节点 ${node}`, present ? "pass" : "warn", present ? "已安装" : "未安装（可选）");
+      // Optional nodes never block M6 acceptance; report missing ones as
+      // skipped (informational) so `--strict` stays green on minimal installs.
+      record(`comfy.node.${node}`, `节点 ${node}`, present ? "pass" : "skip", present ? "已安装" : "未安装（可选，不影响 M6 默认链路）");
     }
   } else {
     for (const node of [...CONFIG.checks.requiredNodes, ...CONFIG.checks.optionalNodes]) {
@@ -240,12 +244,16 @@ async function main() {
   const health = await getJson(`${tts.baseUrl}/health`);
   if (health.ok && health.json) {
     const fallback = Boolean(health.json.fallback);
+    const device = String(health.json.device ?? "?");
+    const voices = Array.isArray(health.json.voices) ? health.json.voices.length : undefined;
     record(
       "tts.reachable",
       "indexTTS2",
       fallback ? "warn" : "pass",
-      `${tts.baseUrl} · engine=${health.json.engine ?? "?"} · device=${health.json.device ?? "?"}${
-        fallback ? `（回退引擎 ${health.json.fallback}）` : ""
+      `${tts.baseUrl} · engine=${health.json.engine ?? "?"} · device=${device}${
+        device === "cpu" ? "（CPU 模式：RTF≈7.5，30s 旁白约 3–4 分钟）" : ""
+      }${fallback ? `（回退引擎 ${health.json.fallback} → 阻塞：不依赖 macos-say 才算就绪）` : ""}${
+        voices === undefined ? "" : ` · voices=${voices}（services/indextts2/voices/）`
       }`,
     );
   } else {
@@ -257,19 +265,106 @@ async function main() {
     );
   }
 
-  // 5. FFmpeg
+  // 5. FFmpeg（含字幕滤镜能力：drawtext 或 subtitles/libass 至少一种）
+  const ffmpegBin = String(process.env.FFMPEG_PATH ?? "").trim() || "ffmpeg";
   let ffmpegDetail = "";
   let ffmpegOk = true;
+  let subtitleCapability = "none";
   try {
-    ffmpegDetail = execFileSync("ffmpeg", ["-version"], {
+    ffmpegDetail = execFileSync(ffmpegBin, ["-version"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).split("\n")[0];
+    try {
+      const filters = execFileSync(ffmpegBin, ["-hide_banner", "-filters"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        maxBuffer: 8 * 1024 * 1024,
+      });
+      if (/\bdrawtext\b/.test(filters)) subtitleCapability = "drawtext";
+      else if (/\bsubtitles\b/.test(filters)) subtitleCapability = "ass";
+    } catch {
+      subtitleCapability = "none";
+    }
   } catch {
     ffmpegOk = false;
     ffmpegDetail = "未找到 ffmpeg";
   }
-  record("render.ffmpeg", "FFmpeg", ffmpegOk ? "pass" : "fail", ffmpegDetail);
+  record(
+    "render.ffmpeg",
+    "FFmpeg",
+    ffmpegOk ? "pass" : "fail",
+    `${ffmpegBin} · ${ffmpegDetail}${ffmpegOk ? ` · 字幕滤镜=${subtitleCapability}` : ""}`,
+  );
+  record(
+    "render.subtitles",
+    "FFmpeg 字幕滤镜",
+    !ffmpegOk ? "fail" : subtitleCapability === "none" ? "fail" : "pass",
+    ffmpegOk
+      ? subtitleCapability === "none"
+        ? "缺少 drawtext/subtitles/libass；可安装 ffmpeg-full 并设置 FFMPEG_PATH"
+        : `可用: ${subtitleCapability}`
+      : "FFmpeg 不可用",
+  );
+
+  // 5b. FastMetal 本地视频引擎
+  const fastmetalBase = String(process.env.FASTMETAL_BASE_URL ?? "").trim() || "http://127.0.0.1:8766";
+  const fastmetal = await getJson(`${fastmetalBase}/api/status`);
+  if (fastmetal.ok && fastmetal.json) {
+    const ready = fastmetal.json.model_ready !== false;
+    record(
+      "fastmetal.reachable",
+      "FastMetal 引擎",
+      ready ? "pass" : "fail",
+      `${fastmetalBase} · model_ready=${fastmetal.json.model_ready === true ? "true" : "false"}${
+        fastmetal.json.running ? " · 生成中" : ""
+      }${ready ? "" : "（模型权重不完整）"}`,
+    );
+  } else {
+    record(
+      "fastmetal.reachable",
+      "FastMetal 引擎",
+      "fail",
+      `${fastmetalBase} 不可达: ${fastmetal.error ?? `HTTP ${fastmetal.status}`}；运行 start.sh 或 $FASTMETAL_HOME/.venv/bin/python gen_server.py`,
+    );
+  }
+
+  // 5c. 2.5D Parallax 运行环境
+  const motionPython = String(process.env.PYTHON_BIN ?? "").trim() || path.join(REPO_ROOT, "services/motion/.venv/bin/python");
+  const motionModel = path.join(REPO_ROOT, "services/motion/models/depth_anything_v2_small.onnx");
+  try {
+    const motionOut = execFileSync(
+      motionPython,
+      ["-c", "import cv2, numpy; print('motion-core-ok')"],
+      { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 15_000 },
+    );
+    let onnxOk = false;
+    try {
+      execFileSync(motionPython, ["-c", "import onnxruntime"], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 15_000,
+      });
+      onnxOk = true;
+    } catch {
+      onnxOk = false;
+    }
+    record(
+      "motion.env",
+      "Parallax 环境",
+      onnxOk && fs.existsSync(motionModel) ? "pass" : "warn",
+      `${motionPython} · cv2/numpy=${motionOut.includes("motion-core-ok") ? "ok" : "missing"} · onnxruntime=${
+        onnxOk ? "ok" : "missing（将使用伪深度降级）"
+      } · depth_model=${fs.existsSync(motionModel) ? "ok" : "missing"}`,
+    );
+  } catch {
+    record(
+      "motion.env",
+      "Parallax 环境",
+      "fail",
+      `${motionPython} 不可导入 cv2/numpy；运行 bash services/motion/setup.sh 重建 .venv`,
+    );
+  }
 
   // 6. 磁盘
   try {
@@ -303,8 +398,8 @@ async function main() {
   record(
     "comfy.dir",
     "ComfyUI 目录",
-    fs.existsSync(comfyDir) ? "pass" : "warn",
-    `${comfyDir}${fs.existsSync(comfyDir) ? "" : "（不存在；bootstrap 前需先安装 ComfyUI）"}`,
+    fs.existsSync(comfyDir) ? "pass" : "fail",
+    `${comfyDir}${fs.existsSync(comfyDir) ? "" : "（不存在；bootstrap 前需先安装 ComfyUI 或设置 COMFYUI_DIR）"}`,
   );
 
   // 汇总

@@ -11,12 +11,25 @@ const job: VideogenJobDTO = {
   createdAt: "2026-11-20T00:00:00.000Z",
   durationSec: 3,
   videoUrl: "/api/files/jobs/abc.mp4",
+  reviewCutUrl: "/api/files/jobs/abc.mp4",
+  reviewStatus: "pending",
+  eval: {
+    score: 86,
+    passed: true,
+    grade: "excellent",
+    metrics: { width: 854, height: 480, fps: 30, durationSec: 3, frameCount: 90, bitrateKbps: 1500, freezeRatio: 0.01, blackRatio: 0, motionScore: 38 },
+    issues: [],
+    suggestions: [],
+    createdAt: "2026-11-20T00:00:00.000Z",
+  },
   plan: {
-    options: { title: "验证画面", aspectRatio: "16:9", fps: 30, resolution: 720, language: "zh-CN", ttsVoiceId: "v", accentColorHex: "#000000" },
+    options: { title: "验证画面", aspectRatio: "16:9", fps: 30, resolution: 480, language: "zh-CN", ttsVoiceId: "v", accentColorHex: "#000000" },
     scenes: [],
     estimatedDurationSec: 3,
   },
 } as unknown as VideogenJobDTO;
+
+const approvedJob = { ...job, reviewStatus: "approved" } as unknown as VideogenJobDTO;
 
 const resolvedUrl = "http://localhost:4000/api/files/jobs/abc.mp4";
 
@@ -26,9 +39,9 @@ function mockFetch(extra?: (url: string, init?: RequestInit) => Response | undef
     const custom = extra?.(url, init);
     if (custom) return custom;
     if (url === resolvedUrl) {
-      return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }), {
+      return new Response(new Uint8Array([1, 2, 3]), {
         status: 200,
-        headers: { "content-length": "3" },
+        headers: { "content-type": "video/mp4", "content-length": "3" },
       });
     }
     return new Response(null, { status: 404 });
@@ -132,11 +145,40 @@ describe("RenderedVideoCard", () => {
       return undefined;
     });
 
-    render(<RenderedVideoCard job={job} />);
+    render(<RenderedVideoCard job={approvedJob} />);
     fireEvent.click(screen.getByText("转 720p 发布版"));
 
     expect(await screen.findByLabelText("720p 发布版")).toBeTruthy();
     expect(screen.getByText(/720p 发布版 · 1280×720/)).toBeTruthy();
+  });
+
+  it("gates 720p upscale behind 480p review approval", () => {
+    const fetchMock = mockFetch();
+    render(<RenderedVideoCard job={job} />);
+    const button = screen.getByText("转 720p 发布版").closest("button");
+    expect(button?.disabled).toBe(true);
+    expect(screen.getByLabelText("720p 门禁提示").textContent).toContain("请先审核 480p 审片成片");
+    fireEvent.click(screen.getByText("转 720p 发布版"));
+    expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/upscale"))).toBe(false);
+  });
+
+  it("submits manual review and unlocks 720p after approval", async () => {
+    mockFetch((url, init) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/review") && init?.method === "POST") {
+        return new Response(
+          JSON.stringify({ ...job, reviewStatus: "approved", reviewNotes: "画面通过", reviewedAt: "2026-12-24T00:00:00.000Z" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+    render(<RenderedVideoCard job={job} />);
+    fireEvent.change(screen.getByLabelText("审核备注"), { target: { value: "画面通过" } });
+    fireEvent.click(screen.getByText("审核通过"));
+
+    await waitFor(() => expect(screen.getByLabelText("480p 审片审核").textContent).toContain("已通过"));
+    const button = screen.getByText("转 720p 发布版").closest("button");
+    expect(button?.disabled).toBe(false);
   });
 
   it("renders 9:16 short clip links after slicing the finished video", async () => {

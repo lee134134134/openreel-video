@@ -11,8 +11,11 @@
 | Web 编辑器 | `apps/web`（Vite） | http://localhost:5173（`start.sh` 用 5174） | 时间线编辑器 + 右侧 AI Studio 面板 |
 | API 服务端 | `apps/server`（NestJS） | http://localhost:4000/api | LLM 对话/工具、分镜与成片、TTS 调度、FFmpeg 渲染队列、发布连接器、插件运行时、PostgreSQL |
 | indexTTS2 本地配音 | `services/indextts2`（Python/FastAPI + Docker） | http://127.0.0.1:8787 | 唯一配音适配器，支持情绪指令、去 AI 味与参考音频克隆（可选） |
+| ComfyUI | 外部目录 `COMFYUI_DIR`（M6 默认 `/Volumes/HD/ComfyUI`） | http://127.0.0.1:8188 | 分镜首帧/角色参考图、LTX i2v/flf2v 兜底（MPS 参数启动） |
+| FastMetal 引擎 | `FASTMETAL_HOME`（M6 默认 `/Volumes/HD/FastMetal`） | http://127.0.0.1:8766 | Apple Silicon 主视频引擎：生成 480p 审片源（T2V，`--fast` 离线缓存） |
 | 2.5D 运镜（视差） | `services/motion`（Python/OpenCV） | 无端口 | 静态图生成立体视差运镜，无 ComfyUI 时也能出动态镜头（可选） |
-| FFmpeg / ffprobe | 系统或 `FFMPEG_PATH` | — | 合成、转码、字幕、探时长（**必需**） |
+| Whisper 字幕模型 | `services/whisper/models/`（本地静态服务 `/whisper-models/`） | — | 浏览器端自动字幕 ONNX 模型（离线可用，`bootstrap.mjs --only=whisper-fast,whisper-accurate --yes`） |
+| FFmpeg / ffprobe | `FFMPEG_PATH`（M6 用 `brew install ffmpeg-full` 后指向 `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`） | — | 合成、转码、字幕（drawtext/ass）、探时长（**必需**） |
 
 数据库是 PostgreSQL：默认由 docker compose 的 `postgres` 服务提供（数据卷 `openreel_pgdata`），
 连接串用 `DATABASE_URL` 配置（默认 `postgres://openreel:openreel@127.0.0.1:5432/openreel`）。
@@ -25,7 +28,8 @@
   仓库声明 `packageManager: pnpm@11.7.0`，版本不匹配时 pnpm 会报
   `ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE`，用 `corepack enable && corepack prepare pnpm@11.7.0 --activate` 对齐）
 - FFmpeg（含 `ffprobe`）。想要字幕烧录效果，构建需带 libfreetype（drawtext）或 libass；
-  两者都没有时渲染仍会成功，只是跳过字幕。
+  macOS 可 `brew install ffmpeg-full` 并设置 `FFMPEG_PATH=/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg`；
+  两者都没有时渲染仍会成功，但会在 render job `warnings` 中显式提示跳过字幕（不再静默）。
 - 可选：Docker（indexTTS2；Intel Mac 必需，Linux/Apple Silicon 也可直接装）与 Python 3.10+（2.5D 运镜）；indexTTS2 首次运行会下载模型，需数 GB 磁盘。
 
 ## 快速开始
@@ -39,11 +43,12 @@ pnpm build:wasm
 cp apps/server/.env.example apps/server/.env
 $EDITOR apps/server/.env
 
-# 3) 一键启动：indexTTS2（若已安装）→ API 服务端 → Web
-bash start.sh
+# 3) 一键启动（M6：PostgreSQL → indexTTS2 → ComfyUI → FastMetal → API → Web）
+./start.sh              # 启动全部；./start.sh --check-only 只探活；./status.sh / ./stop.sh
 ```
 
-打开 http://localhost:5174，右上角进入 **AI Studio**。面板顶部的圆点变绿表示已连上
+打开 http://127.0.0.1:5173，右上角进入 **AI Studio**。M6 环境诊断：
+`node skills/video-pipeline/scripts/doctor.mjs --profile m6-32gb --strict`（全部通过才退出 0）。面板顶部的圆点变绿表示已连上
 `http://localhost:4000`；点齿轮可改服务器地址（保存在浏览器 localStorage）。
 
 ## 手动启动（推荐用于排查）
@@ -112,10 +117,13 @@ FFMPEG_PATH=ffmpeg
 | 限额自动切换 | `OPENCODE_FALLBACK_API_KEY` 等 | 主账户 401/402/429 时直接报错 |
 | 本地画面生成（推荐） | `COMFYUI_BASE_URL`（或 `VIDEOGEN_PROVIDER=comfyui`） | 未启用时回退云端图像服务；都没有则任务失败并提示配置 |
 | 云端图像生成 | `IMAGE_BASE_URL` / `IMAGE_API_KEY` / `IMAGE_MODEL` | `LOCAL_ONLY=1` 时禁用；未配置时不会退回幻灯片 |
-| 成片分辨率 | `VIDEOGEN_RESOLUTION=720\|1080\|2160` | 用分镜计划里的分辨率（缺省 720）；CPU 版 ComfyUI 建议固定 720 |
-| 纯本地模式 | `LOCAL_ONLY=1` / `VIDEOGEN_LOCAL_ONLY=1` | 默认关闭；开启后禁止所有云端画面/BGM 出网 |
-| 本地配音 | `INDEXTTS2_URL`（默认 `http://127.0.0.1:8787`） | 服务不可用时回退到 `mock` 提示音 |
-| 发布 | 插件中心填凭据，或 `OPENREEL_PLUGIN_<ID>_<KEY>` | 连接器显示"未配置" |
+| 成片分辨率 | `VIDEOGEN_RESOLUTION=480\|1080\|2160` | 缺省 480p 审片档；`720` 会被降级为 480（720p 只能由审核通过的 `/upscale` 产出）|
+| 审片门禁 | `POST /api/videogen/jobs/:id/review` → `POST .../upscale` | 默认 pending；未审核/驳回调用 upscale 返回 409；审核通过且 `eval.passed` 才允许 720p |
+| 纯本地模式 | `LOCAL_ONLY=1` / `VIDEOGEN_LOCAL_ONLY=1` | 默认关闭；开启后禁止所有云端画面/视频/BGM 出网（LLM 仍见下方外部依赖表）|
+| 本地配音 | `INDEXTTS2_URL`（默认 `http://127.0.0.1:8787`） | 服务不可用时回退到 `mock` 提示音；健康示例 `engine=indextts-2.5, device=cpu, fallback=""` |
+| 音色资产 | `services/indextts2/voices/<voiceId>.wav` / `INDEXTTS2_VOICE_MAP` | 见 `services/indextts2/voices/README.md` |
+| 口型驱动 | `COMFYUI_LIPSYNC_WORKFLOW`（真实 MuseTalk 等工作流） | 当前默认 `lipsync.json` 是占位模板：`/api/videogen/lipsync` 返回 409，前端标注“口型驱动未配置”|
+| 发布 | 插件中心填凭据，或 `OPENREEL_PLUGIN_<ID>_<KEY>` | 连接器 API/卡片显示“已连接/未连接/已过期”，凭据缺失不会当作发布成功 |
 
 ## 配音（TTS）如何选择
 
@@ -131,9 +139,14 @@ FFMPEG_PATH=ffmpeg
 - 先启动 indexTTS2，再启动/重启 API 服务端。`curl http://127.0.0.1:8787/health` 可确认服务在线。
 - 长文配音是后台任务：状态落在 PostgreSQL，服务重启或睡眠唤醒后会从已完成分段继续，
   网络/休眠类错误默认自动续跑 3 次（`INDEXTTS2_MAX_AUTO_RESUME` 可调）。
-- 可选配置：`INDEXTTS2_VOICES`（音色列表）、`INDEXTTS2_PROMPT_WAV`（参考音频）、
+- 可选配置：`INDEXTTS2_VOICE_MAP`（`音色=/voices/音色.wav`，声纹文件放
+  `services/indextts2/voices/<voiceId>.wav`，容器挂载 `/voices:ro`；详见
+  `services/indextts2/voices/README.md`）、`INDEXTTS2_PROMPT_WAV`（参考音频）、
   `INDEXTTS2_SPEED`（默认 0.86，数值越小越慢）、`INDEXTTS2_EMOTION`（默认 warm）、
   `INDEXTTS2_EMO_GAIN`（情感强度，默认 1.35）。
+- 健康检查语义：`fallback` 为空表示真实 indexTTS2 引擎就绪；若出现 `macos-say` 说明模型未加载，
+  doctor `--strict` 会判未就绪。M6 上 `device=cpu`，实测 RTF≈7.5（30s 旁白约 3–4 分钟），
+  长文任务请预留时间或使用分段续跑。
 - 显式传 `adapterId` 可指定适配器（见 `POST /api/tts/synthesize`）。
 - `GET /api/tts/adapters` 列出的是**已注册**的适配器，不代表服务已就绪。
 
@@ -274,12 +287,19 @@ Agent 也可调用 `adapt_article_to_video` 工具。
 `__PROMPT__` / `__NEGATIVE__` / `__WIDTH__` / `__HEIGHT__` / `__SEED__` / `__STEPS__` /
 `__CFG__` / `__FRAMES__` / `__FPS__` / `__FIRST_FRAME__` / `__LAST_FRAME__` /
 `__REF_IMAGE_1..3__` / `__CHECKPOINT__` / `__UNET__` / `__CLIP__` / `__VAE__` 等占位符。
-内置 SDXL T2I、Flux T2I、SDXL+IPAdapter 参考图 T2I、Wan I2V、Wan FLF2V 五套模板；
-模板缺失的可选工作流会自动降级。提交前会用 ComfyUI 的 `/object_info` 校对：模型文件
-缺失时自动改用已安装的同类模型（日志会说明替换），整个模型目录为空或缺少节点插件时
-直接给出可操作的错误，而不是 ComfyUI 的 400 `value_not_in_list`。ComfyUI 只使用公开 HTTP API
-（`/system_stats`、`/object_info`、`/prompt`、`/history/{id}`、`/view`、`/upload/image`），不依赖自定义节点
-（IPAdapter 模板除外，需要 `ComfyUI_IPAdapter_plus`，失败会自动回退普通 T2I）。
+M6 默认支持集（见 `pipeline.config.json` 的 `capabilities`）：
+- ✓ `t2i-sdxl.json`、`t2i-img2img.json`、`t2i-ref-ipadapter.json`（SDXL + IPAdapter，节点已装）
+- ✓ `i2v-ltx.json` / `flf2v-ltx.json`（LTX-Video 2B，ComfyUI 上限约 832×480 / 4s / 24fps / 8 steps，作为 FastMetal 失败时降级）
+- ✗ `i2v-wan.json` / `flf2v-wan.json`（`models/unet/` 为空，缺 Wan 权重；服务按 LTX 优先，Wan 仅尝试后跳过）
+- ✗ `t2i-flux.json`（缺 flux1-dev/ae 权重；不对外暴露）
+- `skills/comfyui-autonomous/workflows/index.json`：`storyboard-first-frame` 可用；
+  `storyboard-character-consistency`（缺 ControlNet/OpenPose）与 `storyboard-upscale-detail`
+  （`upscale_models/` 为空）标记 `unavailable`，MCP `comfy_compose_and_run` 会显式拒绝并提示依赖，
+  不会提交到 ComfyUI 等超时。
+提交前会用 ComfyUI 的 `/object_info` 校对：模型文件缺失时自动改用已安装的同类模型（日志会说明替换），
+整个模型目录为空或缺少节点插件时直接给出可操作的错误，而不是 ComfyUI 的 400 `value_not_in_list`。
+ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`、`/history/{id}`、`/view`、`/upload/image`），
+不依赖自定义节点（IPAdapter 模板除外，需要 `ComfyUI_IPAdapter_plus`，失败会自动回退普通 T2I）。
 
 > 旧的 Apple 幻灯片引擎（`local-compose`）仍保留为显式逃生舱，但不再出现在适配器列表，
 > 也不会被默认选中。
@@ -289,7 +309,7 @@ Agent 也可调用 `adapt_article_to_video` 工具。
 - **视频**：ComfyUI 跑在 mac mini（32GB 统一内存），API 服务端只需配置
   `COMFYUI_BASE_URL=http://<mac-mini>:8188`。参考图经 `/upload/image` 上传、镜头成片经
   `/view` 下载，不要求两台机器共享磁盘；每个镜头下载后由 API 服务端本机 FFmpeg 合成最终 MP4。
-- **32GB 内存**：保持 `OPENREEL_RENDER_CONCURRENCY=1` 与 `VIDEOGEN_RESOLUTION=720`，
+- **32GB 内存**：保持 `OPENREEL_RENDER_CONCURRENCY=1` 与 `VIDEOGEN_RESOLUTION=480`（默认 480p 审片档），
   一次只跑一个重任务。分段结果会即时落盘（`scene-N.mp4` + `clips.json`），
   进程重启或机器睡眠后从已完成镜头续跑。完整生产/验收清单见
   `docs/M6_Mac本地AI文生视频工厂技术落地方案.md`（档位 `m6-32gb`）。
@@ -299,9 +319,14 @@ Agent 也可调用 `adapt_article_to_video` 工具。
     跳过 FastMetal 与 ComfyUI 本地视频扩散，只保留静帧/2.5D 视差/补帧/TTS/FFmpeg，
     不用于生成真视频（只有显式配置 `VIDEO_BASE_URL` 才调用外部 I2V）。
   - Mac mini M6 或其他 Apple Silicon（`darwin/arm64`，统一内存 ≥30GB）：`route=fastmetal`，
-    优先用 FastMetal-5B-QAD 生成 720P T2V（需本机启动 `fastmetal-console`，默认
-    `http://127.0.0.1:8766`），失败/未启动时回退 ComfyUI I2V/FLF2V；FastMetal 目前只有
-    T2V（无首帧/尾帧输入），首尾帧衔接与角色连续性仍由 ComfyUI 负责。
+    优先用 FastMetal-5B-QAD 生成 **480p 审片源** T2V（需本机启动 `fastmetal-console`，默认
+    `http://127.0.0.1:8766`，`FASTMETAL_MAX_EDGE=854` → 实际 832×480 / 121 帧 / 5.04s，
+    下载后做 ffprobe 帧数/时长/分辨率校验；失败或不可用会回退 ComfyUI LTX I2V/FLF2V，
+    失败原因写入 job warnings）；FastMetal 目前只有 T2V（无首帧/尾帧输入），首尾帧衔接与角色连续性仍由 ComfyUI 负责。
+    **两阶段流程**：生成/合成固定 480p 审片成片（`reviewCutUrl` + `reviewStatus=pending`），
+    经 `VideoEval`（`eval.passed`）和人工 `POST /api/videogen/jobs/:id/review` 通过后，
+    `POST /api/videogen/jobs/:id/upscale` 才用 ffmpeg lanczos 输出 1280×720 H.264/AAC 发布版
+    （`publishVideoUrl`/`publishRendition`），未审/驳回返回 409，前端按钮禁用并提示原因。
   - 可用 `VIDEOGEN_ROUTE=auto|legacy|comfyui|fastmetal` 强制覆盖；FastMetal 变量
     （`FASTMETAL_ENABLED`、`FASTMETAL_BASE_URL`、`FASTMETAL_FAST` 等）见 `.env.example`。
   每个镜头的 `kind_meta.deviceRoute` / `kind_meta.engine` 会记录实际路由与引擎。
@@ -332,6 +357,57 @@ Agent 也可调用 `adapt_article_to_video` 工具。
   先换这个变量。
 - 进度可用 SSE：`GET /api/render/jobs/:id/events`。
 
+## 480p 审片 → 720p 发布（两阶段门禁）
+
+默认任务**不再直接生成 720p**，生成/合成固定 480p 审片档（16:9 为 854×480；FastMetal 32 对齐后源视频 832×480，
+合成画布 854×480）：
+
+1. `POST /api/videogen/jobs`（计划 `resolution` 缺省 480；`720` 请求或旧 `VIDEOGEN_RESOLUTION=720` 会降级为 480）
+2. 生成引擎（FastMetal / ComfyUI / 图像视频客户端）只接收 480p 尺寸；`videogen-compose` 输出 480p
+   审片成片并记录 `reviewCutUrl`、`reviewStatus=pending`，同时执行 `VideoEval`（`eval.passed`）。
+3. 人工审核：`POST /api/videogen/jobs/:id/review`，body `{status: "approved"|"rejected"|"pending", notes}`；
+   `approved` 需要 `eval.passed=true`，否则返回 409；非 approved 会清除已有发布版。
+4. 高清化：`POST /api/videogen/jobs/:id/upscale` 校验来源为 480p 且 `reviewStatus=approved`，
+   用 ffmpeg lanczos 输出 1280×720 H.264/AAC（保留音轨与时长），结果写入 `publishVideoUrl` / `publishRendition`；
+   未审核或驳回返回 409。前端 `RenderedVideoCard` 在审核通过前禁用“转 720p 发布版”并显示原因。
+
+实测（2026-12-24，M6，job `23d28e24-6e37-4bdf-9986-01450967b8b0`）：480p 审片成片 854×480 / 24fps /
+132 帧 / 5.5s / H.264+AAC，VideoEval 96 分通过；pending 与 rejected 调 upscale 均 409；approved 后生成
+1280×720 / 132 帧 / 5.5s / H.264+AAC 发布版，音频未丢失。
+
+## 本地 AI 字幕（Whisper ONNX）
+
+- 模型目录：`services/whisper/models/onnx-community/{whisper-tiny,whisper-large-v3-turbo_timestamped}/`
+  （已加入 `.gitignore`；`bootstrap.mjs --only=whisper-fast,whisper-accurate --yes` 下载）。
+- Vite 开发/预览服务器通过 `vite.config.ts` 的 `whisperModelsPlugin` 把 `/whisper-models/*` 映射到该目录；
+  worker 优先本地加载，缺失时才回退 `VITE_WHISPER_MODEL_HOST`（默认 `https://media.openreel.video/models/`）。
+- 离线验证：屏蔽 `media.openreel.video` 后，Chrome headless 通过 worker 转写本机合成 WAV：
+  tiny(en) 4057ms / large-v3-turbo(en, webgpu) 8768ms / tiny(zh) 3962ms，均只访问 `/whisper-models/` 的 8 个文件，
+  返回带时间戳文本。详见 `services/whisper/README.md`。
+- 加载失败时 `AutoCaptionPanel` 给出本地模型下载/放置提示，并提供“切换为 Whisper Tiny（约 100MB）”按钮。
+
+## 口型驱动（MuseTalk）当前状态
+
+- `apps/server/comfy-workflows/lipsync.json` 是占位模板（`TODO_MuseTalk_Or_LipSync_Node`），MuseTalk 节点/模型
+  尚未安装（数 GB，待确认后再安装）。后端 `inspectLipSyncWorkflow()` 检测占位/缺失节点：
+  `GET /api/videogen/comfyui/environment` 返回 `lipSyncReady=false` + `lipSyncReason`；
+  `POST /api/videogen/lipsync`（及兼容 `voiceover/compose`）直接返回 409 并说明原因，不会派发占位工作流。
+- 前端“数字人成片”面板读取环境状态并显示“口型驱动（MuseTalk）：未配置”，当前使用参考人像 + 分镜 I2V/TTS
+  生成演示型口播。按 `apps/server/comfy-workflows/lipsync.README.md` 导出真实工作流并设置
+  `COMFYUI_LIPSYNC_WORKFLOW` 后自动解锁。
+
+## 外部依赖与离线边界
+
+| 依赖 | 当前用途 | 离线/纯本地替代 |
+|---|---|---|
+| `opencode.ai` 免费 LLM | 分镜脚本、口播稿改写、AI 对话、可选视觉复评 | `LOCAL_ONLY=1` **不会**禁用 LLM；完全离线请把 `OPENCODE_BASE_URL` 指向本地 OpenAI 兼容端点，或直接使用已有文案/关闭 `VIDEO_EVAL_VISION` |
+| `media.openreel.video` | 旧 Whisper 模型源 | 已本地化为 `services/whisper/models` + Vite `/whisper-models/` |
+| HuggingFace / hf-mirror | 模型下载 | 通过 `bootstrap.mjs`（aria2c）预下载到本地缓存；运行时 FastMetal RIFE/TAEH 已离线 |
+| GitHub / codeload | ComfyUI custom nodes 安装 | `comfy_auto_install_deps` 白名单安装；运行时不依赖 GitHub |
+| 云端图像/视频/BGM | `IMAGE_BASE_URL` / `VIDEO_BASE_URL` 等 | `LOCAL_ONLY=1` 时全部禁止；由 ComfyUI/FastMetal/indexTTS2/motion 本地承担 |
+| indexTTS2 参考音色 | 零样本克隆 | 本地 `services/indextts2/samples/reference.wav` 或 `voices/<voiceId>.wav` |
+| 发布平台凭据 | 发布插件 | 需在插件中心配置；`/api/publish/connectors` 与连接器卡片显示已连接/未连接/已过期，缺凭据发布会被拒绝并记录失败 |
+
 ## 发布与凭据安全
 
 - 连接器是插件，位于 `plugins/publish-*`；在 **插件中心** 启用并填凭据，或用
@@ -351,7 +427,13 @@ curl -s http://localhost:4000/api/health | jq
 curl -s http://localhost:4000/api/tts/adapters | jq
 # 至少应有 mock；配好 Key / 服务后会出现对应适配器
 
-curl -s http://127.0.0.1:8787/health        # indexTTS2 是否在线（可选）
+curl -s http://127.0.0.1:8787/health        # indexTTS2：engine/indextts-2.5, fallback:"", device:cpu, voices
+curl -s http://127.0.0.1:8766/api/status    # FastMetal model_ready=true
+curl -s http://127.0.0.1:8188/system_stats | head -c 200  # ComfyUI
+curl -s http://localhost:4000/api/videogen/comfyui/environment  # lipSyncReady/lipSyncReason + 节点
+./start.sh --check-only                     # 5 个本地服务健康探活
+node skills/video-pipeline/scripts/doctor.mjs --profile m6-32gb --strict
+node skills/video-pipeline/scripts/monthly-check.mjs   # 月度巡检：磁盘/模型缓存/版本/外部源
 
 curl -s http://localhost:4000/api/llm/models | jq '.[0:5]'
 # 网关连通性与可用模型

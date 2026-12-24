@@ -105,12 +105,18 @@ export class VideogenService {
     // plan option may request portrait/square.
     options.aspectRatio = options.aspectRatio ?? "16:9";
     options.fps = options.fps ?? 24;
-    // VIDEOGEN_RESOLUTION pins the render resolution (e.g. 720 on CPU-only
-    // ComfyUI); without it the plan's choice wins (720 when absent).
-    const forced = Number(process.env.VIDEOGEN_RESOLUTION);
-    options.resolution = [720, 1080, 2160].includes(forced)
-      ? (forced as VideogenPlanOptions["resolution"])
-      : options.resolution ?? 720;
+    // Default to the 480p review cut. 720p is a publish-only rendition
+    // produced after human review, never a direct generation target. Explicit
+    // 1080/2160 values stay accepted for backwards compatibility/advanced
+    // publishing; a legacy `VIDEOGEN_RESOLUTION=720` env is downgraded to 480
+    // so generation can never request a 720p source.
+    const forcedRaw = String(process.env.VIDEOGEN_RESOLUTION ?? "").trim();
+    const forcedNumber = forcedRaw ? Number(forcedRaw) : Number.NaN;
+    const forced = Number.isFinite(forcedNumber) && forcedNumber > 0
+      ? ([480, 1080, 2160].includes(forcedNumber) ? forcedNumber : 480)
+      : undefined;
+    const requested = Number(options.resolution);
+    options.resolution = (forced ?? ([480, 1080, 2160].includes(requested) ? requested : 480)) as VideogenPlanOptions["resolution"];
     const rawScenes = Array.isArray(source.scenes) ? source.scenes : [];
     const scenes = rawScenes.map((scene, index) => {
       const item = (scene ?? {}) as Partial<VideogenScenePlan>;
@@ -168,16 +174,39 @@ export class VideogenService {
 
   async update(
     id: string,
-    patch: Partial<{ state: string; progress: number; stage: string; error: string; durationSec: number; videoPath: string; adapterId: string; warnings: string[]; eval: VideoEvalReport; sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> }>,
+    patch: Partial<{
+      state: string;
+      progress: number;
+      stage: string;
+      error: string;
+      durationSec: number;
+      videoPath: string;
+      reviewCutPath: string | null;
+      reviewStatus: "pending" | "approved" | "rejected";
+      reviewNotes: string | null;
+      reviewedAt: string | null;
+      publishVideoPath: string | null;
+      publishRendition: unknown;
+      adapterId: string;
+      warnings: string[];
+      eval: VideoEvalReport;
+      sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }>;
+    }>,
   ): Promise<void> {
     const sets: string[] = [];
-    const values: Array<string | number> = [];
+    const values: Array<string | number | null> = [];
     if (patch.state !== undefined) { sets.push("state = ?"); values.push(patch.state); }
     if (patch.progress !== undefined) { sets.push("progress = ?"); values.push(patch.progress); }
     if (patch.stage !== undefined) { sets.push("stage = ?"); values.push(patch.stage); }
     if (patch.error !== undefined) { sets.push("error = ?"); values.push(patch.error); }
     if (patch.durationSec !== undefined) { sets.push("duration_sec = ?"); values.push(patch.durationSec); }
     if (patch.videoPath !== undefined) { sets.push("video_path = ?"); values.push(patch.videoPath); }
+    if (patch.reviewCutPath !== undefined) { sets.push("review_cut_path = ?"); values.push(patch.reviewCutPath); }
+    if (patch.reviewStatus !== undefined) { sets.push("review_status = ?"); values.push(patch.reviewStatus); }
+    if (patch.reviewNotes !== undefined) { sets.push("review_notes = ?"); values.push(patch.reviewNotes); }
+    if (patch.reviewedAt !== undefined) { sets.push("reviewed_at = ?"); values.push(patch.reviewedAt); }
+    if (patch.publishVideoPath !== undefined) { sets.push("publish_video_path = ?"); values.push(patch.publishVideoPath); }
+    if (patch.publishRendition !== undefined) { sets.push("publish_rendition_json = ?"); values.push(patch.publishRendition === null ? null : JSON.stringify(patch.publishRendition)); }
     if (patch.adapterId !== undefined) { sets.push("adapter_id = ?"); values.push(patch.adapterId); }
     if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
     if (patch.eval !== undefined) { sets.push("eval_json = ?"); values.push(JSON.stringify(patch.eval)); }
@@ -188,10 +217,34 @@ export class VideogenService {
     await this.db.run(`UPDATE videogen_jobs SET ${sets.join(", ")} WHERE id = ?`, values);
   }
 
+  /** Record human review for the 480p review cut; approval unlocks 720p upscale. */
+  async review(
+    id: string,
+    input: { status: "approved" | "rejected" | "pending"; notes?: string },
+  ): Promise<VideogenJobDTO> {
+    const job = await this.get(id);
+    if (!job) throw new Error(`videogen job not found: ${id}`);
+    if (job.state !== "done" || !job.videoUrl) throw new Error("任务尚未完成，无法审核");
+    if (input.status === "approved") {
+      if (!job.eval?.passed) throw new Error("质量自检尚未通过，无法审核通过（请先重新自检）");
+    }
+    const notes = String(input.notes ?? "").trim();
+    await this.update(id, {
+      reviewStatus: input.status,
+      reviewNotes: notes || null,
+      reviewedAt: input.status === "pending" ? null : this.db.now(),
+      // Rejecting/returning to pending invalidates any earlier publish rendition.
+      ...(input.status !== "approved" ? { publishVideoPath: null, publishRendition: null } : {}),
+    });
+    return (await this.get(id))!;
+  }
+
   async get(id: string): Promise<VideogenJobDTO | undefined> {
     const row = await this.db.get<Record<string, unknown>>("SELECT * FROM videogen_jobs WHERE id = ?", [id]);
     if (!row) return undefined;
     const videoPath = row.video_path ? String(row.video_path).replace(/^\/+/, "") : undefined;
+    const reviewCutPath = row.review_cut_path ? String(row.review_cut_path).replace(/^\/+/, "") : undefined;
+    const publishVideoPath = row.publish_video_path ? String(row.publish_video_path).replace(/^\/+/, "") : undefined;
     return {
       id: String(row.id),
       state: String(row.state) as VideogenJobDTO["state"],
@@ -206,6 +259,18 @@ export class VideogenService {
       eval: row.eval_json ? (JSON.parse(String(row.eval_json)) as VideoEvalReport) : undefined,
       sceneStatus: row.scene_status_json ? (JSON.parse(String(row.scene_status_json)) as VideogenJobDTO["sceneStatus"]) : undefined,
       videoUrl: videoPath ? `/api/files/${videoPath}` : undefined,
+      reviewCutUrl: reviewCutPath
+        ? `/api/files/${reviewCutPath}`
+        : videoPath
+          ? `/api/files/${videoPath}`
+          : undefined,
+      reviewStatus: (row.review_status ? String(row.review_status) : "pending") as VideogenJobDTO["reviewStatus"],
+      reviewNotes: row.review_notes ? String(row.review_notes) : undefined,
+      reviewedAt: row.reviewed_at ? String(row.reviewed_at) : undefined,
+      publishVideoUrl: publishVideoPath ? `/api/files/${publishVideoPath}` : undefined,
+      publishRendition: row.publish_rendition_json
+        ? (JSON.parse(String(row.publish_rendition_json)) as VideogenJobDTO["publishRendition"])
+        : undefined,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };
@@ -300,7 +365,10 @@ export class VideogenService {
     try {
       const adapter = this.registry.resolve(initial.adapterId);
       const preview = initial.plan.options.qualityMode === "preview";
-      const dims = dimsFor(initial.plan.options.aspectRatio, preview ? (Math.min(720, initial.plan.options.resolution) as 720 | 1080 | 2160) : initial.plan.options.resolution);
+      // Two-stage generation: every generation/compose runs on the 480p
+      // review canvas. 720p is produced only by the reviewed upscale step.
+      const REVIEW_RESOLUTION = 480;
+      const dims = dimsFor(initial.plan.options.aspectRatio, REVIEW_RESOLUTION);
       const fps = (preview ? 24 : initial.plan.options.fps) as 24 | 30 | 60;
       const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
       this.storage.ensureDir(outDir);
@@ -311,7 +379,20 @@ export class VideogenService {
         fallbackWarnings.push("未检测到 ComfyUI/图像模型，已自动使用本地幻灯片模式生成成片（可配置 IMAGE_BASE_URL 或 ComfyUI 解锁 AI 电影画面）。");
       }
       sceneStatus = (initial.plan.scenes || []).map((scene, i) => ({ index: i, state: (scene.locked ? "locked" : "pending") as "pending" | "running" | "done" | "failed" | "locked" }));
-      await this.update(jobId, { state: "running", progress: 0.01, stage: "锁定角色形象与场景", error: "", warnings: fallbackWarnings.length ? fallbackWarnings : undefined, sceneStatus });
+      await this.update(jobId, {
+        state: "running",
+        progress: 0.01,
+        stage: "锁定角色形象与场景",
+        error: "",
+        warnings: fallbackWarnings.length ? fallbackWarnings : undefined,
+        sceneStatus,
+        reviewStatus: "pending",
+        reviewNotes: null,
+        reviewedAt: null,
+        reviewCutPath: null,
+        publishVideoPath: null,
+        publishRendition: null,
+      });
       const clips: VideogenClip[] = [];
       const count = initial.plan.scenes.length;
       // Resolve user-supplied key images ("/api/files/...", "uploads/...") to
@@ -432,7 +513,11 @@ export class VideogenService {
           const filename = path.basename(row.outputUrl);
           const outputPath = path.join(this.storage.jobsDir(), filename);
           const durationSec = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", outputPath);
-          const warnings: string[] = [...fallbackWarnings, ...(preparation?.warnings ?? [])];
+          const warnings: string[] = [
+            ...fallbackWarnings,
+            ...(preparation?.warnings ?? []),
+            ...(row.warnings ?? []),
+          ];
           for (const clip of clips) {
             for (const list of [clip.kind_meta?.imageWarnings, clip.kind_meta?.warnings]) {
               if (!Array.isArray(list)) continue;
@@ -470,15 +555,22 @@ export class VideogenService {
           const stage = evalReport
             ? `完成 · 质量 ${evalReport.score} 分${evalReport.passed ? " · 通过" : " · 待优化"}`
             : warnings.length ? `完成 · ${warnings.length} 项降级提示` : "完成";
-          // 持久化回写后的计划（实测时长）与总时长
+          // 持久化回写后的计划（实测时长）与总时长；成片是 480p 审片版
+          initial.plan.options.resolution = REVIEW_RESOLUTION;
           initial.plan.estimatedDurationSec = initial.plan.scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0);
           await this.db.run("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?", [JSON.stringify(initial.plan), this.db.now(), jobId]);
           await this.update(jobId, {
             state: "done",
             progress: 1,
-            stage,
+            stage: `${stage} · 480p 审片版`,
             durationSec,
             videoPath: `jobs/${filename}`,
+            reviewCutPath: `jobs/${filename}`,
+            reviewStatus: "pending",
+            reviewNotes: null,
+            reviewedAt: null,
+            publishVideoPath: null,
+            publishRendition: null,
             warnings,
             eval: evalReport,
             sceneStatus: [...sceneStatus],

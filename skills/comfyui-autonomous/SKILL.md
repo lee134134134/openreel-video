@@ -48,11 +48,11 @@ description: 用 comfyui-mcp 自主编排并执行本地 ComfyUI：分镜首帧�
 
 ## 黄金模板库（`workflows/`）
 
-| 模板 | 场景 | 必填参数 |
-| --- | --- | --- |
-| `storyboard-first-frame` | 高清分镜首帧文生图（1280×720） | `PROMPT` |
-| `storyboard-character-consistency` | 参考图角色一致性（IP-Adapter + OpenPose ControlNet） | `PROMPT`, `REF_IMAGE_1` |
-| `storyboard-upscale-detail` | 放大 + 低 denoise 细节修复（2560×1440） | `INPUT_IMAGE` |
+| 模板 | 场景 | 必填参数 | M6 可用性 |
+| --- | --- | --- | --- |
+| `storyboard-first-frame` | 高清分镜首帧文生图（1280×720） | `PROMPT` | ✓ 可用（SDXL 已装） |
+| `storyboard-character-consistency` | 参考图角色一致性（IP-Adapter + OpenPose ControlNet） | `PROMPT`, `REF_IMAGE_1` | ✗ 暂不可用（缺 `controlnet/control_v11p_sd15_openpose.pth` 与 OpenPose 预处理节点） |
+| `storyboard-upscale-detail` | 放大 + 低 denoise 细节修复（2560×1440） | `INPUT_IMAGE` | ✗ 已下线（`upscale_models/` 为空；720p 发布改由审核后的 ffmpeg upscale 阶段完成） |
 
 每个模板旁边有 `<name>.defaults.json`：未传的参数自动用默认值，你只需要传必填项和想改的项。
 `workflows/index.json` 记录了每个模板的适用场景、必填/可选参数，选模板前先读它。

@@ -1,4 +1,4 @@
-import { Injectable, Optional } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -101,6 +101,7 @@ function describeHolder(record: GpuOwnerRecord | undefined): string {
 
 @Injectable()
 export class GpuResourceLockService {
+  private readonly logger = new Logger(GpuResourceLockService.name);
   private readonly rootDir: string;
   private readonly lockDir: string;
   private readonly ownerPath: string;
@@ -125,7 +126,8 @@ export class GpuResourceLockService {
     const priority = options.priority ?? 0;
     const host = os.hostname();
     const token = `${host}:${process.pid}:${randomUUID()}`;
-    const deadline = Date.now() + Math.max(0, waitMs);
+    const waitStartedAt = Date.now();
+    const deadline = waitStartedAt + Math.max(0, waitMs);
 
     fs.mkdirSync(this.rootDir, { recursive: true });
 
@@ -158,6 +160,10 @@ export class GpuResourceLockService {
           this.removeIfOurs(token);
           throw err;
         }
+        const waited = Math.max(0, now - waitStartedAt);
+        this.logger.log(
+          `GPU lock acquired kind=${kind} owner=${ownerName} waited=${waited}ms lease=${leaseMs}ms priority=${priority}`,
+        );
         return this.createLease(record, leaseMs);
       }
 

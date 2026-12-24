@@ -50,17 +50,25 @@ describe("VideogenService project scoping", () => {
     expect(job.plan.options.aspectRatio).toBe("16:9");
   });
 
-  it("pins the render resolution when VIDEOGEN_RESOLUTION is set", async () => {
+  it("downgrades a legacy VIDEOGEN_RESOLUTION=720 override to the 480p review target", async () => {
     process.env.VIDEOGEN_RESOLUTION = "720";
     try {
       const job = await service.create({
         ...plan,
         options: { ...plan.options, resolution: 1080 },
       });
-      expect(job.plan.options.resolution).toBe(720);
+      expect(job.plan.options.resolution).toBe(480);
     } finally {
       delete process.env.VIDEOGEN_RESOLUTION;
     }
+  });
+
+  it("normalizes a 720p plan request to the 480p review canvas", async () => {
+    const job = await service.create({
+      ...plan,
+      options: { ...plan.options, resolution: 720 },
+    });
+    expect(job.plan.options.resolution).toBe(480);
   });
 
   it("keeps the plan resolution when VIDEOGEN_RESOLUTION is absent or invalid", async () => {

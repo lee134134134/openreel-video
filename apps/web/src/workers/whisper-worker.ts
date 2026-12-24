@@ -10,9 +10,19 @@ import {
 
 const MODEL_HOST = "https://media.openreel.video/models/";
 
-env.allowLocalModels = false;
-env.allowRemoteModels = true;
-env.remoteHost = MODEL_HOST;
+// Local-first model loading: the dev/preview server exposes
+// `/whisper-models/<model-id>/...` from `services/whisper/models`
+// (populated by `bootstrap.mjs --only=whisper-fast,whisper-accurate --yes`).
+// Remote loading stays available and can be re-pointed via VITE_WHISPER_MODEL_HOST.
+const workerEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
+const localPathSetting = String(workerEnv.VITE_WHISPER_LOCAL_PATH ?? "").trim() || "/whisper-models/";
+const normalizedLocalPath = localPathSetting.endsWith("/") ? localPathSetting : `${localPathSetting}/`;
+const remoteHostSetting = String(workerEnv.VITE_WHISPER_MODEL_HOST ?? "").trim();
+
+env.allowLocalModels = true;
+env.localModelPath = new URL(normalizedLocalPath, self.location.origin).href;
+env.allowRemoteModels = String(workerEnv.VITE_WHISPER_ALLOW_REMOTE ?? "1") !== "0";
+env.remoteHost = remoteHostSetting || MODEL_HOST;
 env.remotePathTemplate = "{model}/resolve/{revision}/";
 env.useBrowserCache = true;
 

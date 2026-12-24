@@ -92,6 +92,104 @@ export function videoFrameCount(durationSec: number, fps: number, family: VideoW
   return Math.max(9, Math.round((raw - 1) / step) * step + 1);
 }
 
+export interface LipSyncWorkflowStatus {
+  workflow?: string;
+  exists: boolean;
+  ready: boolean;
+  placeholder: boolean;
+  reason?: string;
+}
+
+/** Resolve the configured lip-sync workflow file (env override wins). */
+export function resolveLipSyncWorkflowFile(config?: Pick<ComfyUiConfig, "workflowDir">): string {
+  const explicit = String(process.env.COMFYUI_LIPSYNC_WORKFLOW ?? "").trim();
+  if (explicit) return explicit;
+  return config?.workflowDir ? path.join(config.workflowDir, "lipsync.json") : "";
+}
+
+/**
+ * Inspect a lip-sync workflow without touching ComfyUI.
+ * Returns an explicit "not configured" status for missing/placeholder graphs
+ * (e.g. `TODO_MuseTalk_Or_LipSync_Node`) and, when available, missing nodes,
+ * so callers can refuse dispatch instead of failing deep inside a job.
+ */
+export function inspectLipSyncWorkflow(
+  workflowFile: string,
+  availableNodes?: ReadonlySet<string>,
+): LipSyncWorkflowStatus {
+  if (!workflowFile) {
+    return {
+      exists: false,
+      ready: false,
+      placeholder: false,
+      reason: "口型驱动未配置：未找到 lipsync 工作流路径（设置 COMFYUI_LIPSYNC_WORKFLOW 或使用 comfy-workflows/lipsync.json）",
+    };
+  }
+  if (!fs.existsSync(workflowFile)) {
+    return {
+      workflow: workflowFile,
+      exists: false,
+      ready: false,
+      placeholder: false,
+      reason: `口型驱动工作流不存在：${workflowFile}`,
+    };
+  }
+  let raw = "";
+  let parsed: unknown;
+  try {
+    raw = fs.readFileSync(workflowFile, "utf8");
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return {
+      workflow: workflowFile,
+      exists: true,
+      ready: false,
+      placeholder: false,
+      reason: `口型驱动工作流不是合法 JSON：${String((error as Error)?.message ?? error).slice(0, 200)}`,
+    };
+  }
+  const nodes = parsed && typeof parsed === "object"
+    ? Object.values(parsed as Record<string, unknown>)
+        .map((node) => (node && typeof node === "object" ? (node as Record<string, unknown>).class_type : undefined))
+        .filter((value): value is string => typeof value === "string" && value.length > 0)
+    : [];
+  const placeholderClasses = nodes.filter((nodeClass) => /TODO/i.test(nodeClass));
+  const placeholderToken = /TODO_MuseTalk_Or_LipSync_Node|"class_type"\s*:\s*"TODO_/.test(raw);
+  if (placeholderClasses.length > 0 || placeholderToken) {
+    return {
+      workflow: workflowFile,
+      exists: true,
+      ready: false,
+      placeholder: true,
+      reason:
+        "口型驱动未配置：lipsync.json 仍是占位模板（TODO_MuseTalk_Or_LipSync_Node），" +
+        "请安装 MuseTalk 等本地口型引擎并按 lipsync.README.md 替换为真实 ComfyUI API 工作流",
+    };
+  }
+  if (nodes.length === 0) {
+    return {
+      workflow: workflowFile,
+      exists: true,
+      ready: false,
+      placeholder: false,
+      reason: "口型驱动工作流没有有效节点",
+    };
+  }
+  if (availableNodes && availableNodes.size > 0) {
+    const missing = [...new Set(nodes)].filter((nodeClass) => !availableNodes.has(nodeClass));
+    if (missing.length > 0) {
+      return {
+        workflow: workflowFile,
+        exists: true,
+        ready: false,
+        placeholder: false,
+        reason: `口型驱动工作流缺少 ComfyUI 节点：${missing.join(", ")}（请安装对应节点或替换工作流）`,
+      };
+    }
+  }
+  return { workflow: workflowFile, exists: true, ready: true, placeholder: false };
+}
+
 @Injectable()
 export class ComfyUiService {
   private readonly logger = new Logger(ComfyUiService.name);
@@ -104,6 +202,11 @@ export class ComfyUiService {
 
   config(): ComfyUiConfig | undefined {
     return readComfyUiConfig();
+  }
+
+  /** Synchronous lip-sync readiness check (workflow file + placeholder + optional node set). */
+  lipSyncStatus(availableNodes?: ReadonlySet<string>): LipSyncWorkflowStatus {
+    return inspectLipSyncWorkflow(resolveLipSyncWorkflowFile(this.config()), availableNodes);
   }
 
   isEnabled(): boolean {
@@ -324,11 +427,11 @@ export class ComfyUiService {
     if (!client || !config) throw new Error("ComfyUI 未启用：请设置 COMFYUI_BASE_URL 或 VIDEOGEN_PROVIDER=comfyui");
     if (!fs.existsSync(input.image)) throw new Error(`口播参考图不存在: ${input.image}`);
     if (!fs.existsSync(input.audio)) throw new Error(`口播音频不存在: ${input.audio}`);
-    const workflowFile = String(process.env.COMFYUI_LIPSYNC_WORKFLOW ?? "").trim()
-      || path.join(config.workflowDir, "lipsync.json");
-    if (!fs.existsSync(workflowFile)) {
+    const workflowFile = resolveLipSyncWorkflowFile(config);
+    const status = inspectLipSyncWorkflow(workflowFile);
+    if (!status.ready) {
       throw new Error(
-        `未配置口型驱动工作流：设置 COMFYUI_LIPSYNC_WORKFLOW 或添加 ${workflowFile}。` +
+        `${status.reason ?? "未配置口型驱动工作流"}。` +
           `契约见 apps/server/comfy-workflows/lipsync.README.md（需要 __IMAGE__/__AUDIO__ 等 token 的 ComfyUI API 工作流，如 MuseTalk）。`,
       );
     }

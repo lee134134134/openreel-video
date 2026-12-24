@@ -2,7 +2,7 @@ import { useEffect, useState, type JSX } from "react";
 import { AlertCircle, RotateCcw } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { SUBTITLE_STYLE_PRESETS } from "@openreel/core";
-import type { VideoEvalReport, VideogenClipRendition, VideogenJobDTO, VideogenUpscaleRendition } from "@openreel/plugin-sdk";
+import type { VideoEvalReport, VideogenClipRendition, VideogenJobDTO, VideogenReviewStatus, VideogenUpscaleRendition } from "@openreel/plugin-sdk";
 import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
 import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
@@ -26,12 +26,22 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [reloadKey, setReloadKey] = useState(0);
   const [evalReport, setEvalReport] = useState<VideoEvalReport | undefined>(job.eval);
   const [evaluating, setEvaluating] = useState(false);
+  const [reviewStatus, setReviewStatus] = useState<VideogenReviewStatus>(job.reviewStatus ?? "pending");
+  const [reviewNotes, setReviewNotes] = useState(job.reviewNotes ?? "");
+  const [reviewing, setReviewing] = useState<VideogenReviewStatus | null>(null);
   const [upscaling, setUpscaling] = useState(false);
   const [slicing, setSlicing] = useState(false);
-  const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(null);
+  const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(job.publishRendition ?? null);
   const [clips, setClips] = useState<VideogenClipRendition[]>([]);
   const [assets, setAssets] = useState<JobAssets | null>(null);
   useEffect(() => setEvalReport(job.eval), [job.eval]);
+  useEffect(() => {
+    setReviewStatus(job.reviewStatus ?? "pending");
+    setReviewNotes(job.reviewNotes ?? "");
+  }, [job.reviewStatus, job.reviewNotes]);
+  useEffect(() => {
+    if (job.publishRendition) setRendition(job.publishRendition);
+  }, [job.publishRendition]);
   useEffect(() => {
     let cancelled = false;
     void apiRequest<JobAssets>(`/videogen/jobs/${job.id}/assets`)
@@ -46,6 +56,15 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const url = resolveServerUrl(job.videoUrl);
   const title = job.plan?.options?.title || `RunReel Video ${job.id.slice(0, 8)}`;
   const filename = `${safeName(title)}.mp4`;
+  const reviewBlockedReason = reviewStatus === "pending"
+    ? "请先审核 480p 审片成片并通过"
+    : reviewStatus === "rejected"
+      ? "审片已驳回，需重新生成并通过审核后才能转 720p"
+      : !evalReport?.passed
+        ? "质量自检尚未通过，请先重新自检或重生成"
+        : null;
+  const canUpscale = reviewBlockedReason === null;
+  const publishUrl = job.publishVideoUrl ? resolveServerUrl(job.publishVideoUrl) : url;
 
   return (
     <section className="overflow-hidden rounded-lg border border-status-success/25 bg-bg-2" aria-label={`电影成片：${title}`}>
@@ -88,7 +107,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
       <div className="p-3">
         <div className="truncate text-[12px] font-semibold text-fg">{title}</div>
         <div className="mt-1 text-[10px] text-fg-muted">
-          {formatDuration(job.durationSec ?? job.plan?.estimatedDurationSec ?? 0)} · {job.plan?.options?.resolution ?? 720}p {job.plan?.options?.aspectRatio ?? "16:9"} · {bytes === null ? "大小未知" : formatBytes(bytes)}
+          {formatDuration(job.durationSec ?? job.plan?.estimatedDurationSec ?? 0)} · {job.plan?.options?.resolution ?? 480}p {job.plan?.options?.aspectRatio ?? "16:9"} · {bytes === null ? "大小未知" : formatBytes(bytes)}
         </div>
         {job.plan?.scenes?.length ? (
           <div className="mt-1 text-[10px] text-fg-muted">计划 {formatDuration(job.plan.estimatedDurationSec ?? 0)} / 实际 {formatDuration(job.durationSec ?? 0)} · 场景 {job.plan.scenes.length}</div>
@@ -142,6 +161,57 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             ) : null}
           </div>
         ) : null}
+        <div className="mt-2 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="480p 审片审核">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[10px] font-medium text-fg-muted">
+              480p 审片审核 · {reviewStatus === "approved" ? "已通过" : reviewStatus === "rejected" ? "已驳回" : "待审核"}
+            </div>
+            {job.reviewedAt ? (
+              <span className="shrink-0 text-[9px] text-fg-muted">{new Date(job.reviewedAt).toLocaleString()}</span>
+            ) : null}
+          </div>
+          <input
+            value={reviewNotes}
+            onChange={(event) => setReviewNotes(event.target.value)}
+            placeholder="审核备注（可选）"
+            aria-label="审核备注"
+            className="mt-1 w-full rounded border border-border bg-bg-2 px-1.5 py-1 text-[10px] text-fg outline-none focus:border-accent"
+          />
+          <div className="mt-1.5 flex flex-wrap gap-1">
+            <button
+              type="button"
+              disabled={reviewing !== null || !evalReport?.passed || reviewStatus === "approved"}
+              title={!evalReport?.passed ? "质量自检尚未通过" : undefined}
+              onClick={() => void submitReview("approved")}
+              className="rounded border border-status-success/40 bg-status-success/10 px-2 py-0.5 text-[10px] text-status-success disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {reviewing === "approved" ? "提交中…" : "审核通过"}
+            </button>
+            <button
+              type="button"
+              disabled={reviewing !== null || reviewStatus === "rejected"}
+              onClick={() => void submitReview("rejected")}
+              className="rounded border border-status-error/40 bg-status-error/10 px-2 py-0.5 text-[10px] text-status-error disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {reviewing === "rejected" ? "提交中…" : "驳回"}
+            </button>
+            {reviewStatus !== "pending" ? (
+              <button
+                type="button"
+                disabled={reviewing !== null}
+                onClick={() => void submitReview("pending")}
+                className="rounded border border-border px-2 py-0.5 text-[10px] text-fg-muted hover:bg-hover disabled:opacity-40"
+              >
+                {reviewing === "pending" ? "提交中…" : "重置待审"}
+              </button>
+            ) : null}
+          </div>
+          {!evalReport?.passed ? (
+            <div className="mt-1 text-[9px] leading-relaxed text-amber-600 dark:text-amber-400">
+              自动质量自检通过后才能人工审核通过；可先重新自检或重生成。
+            </div>
+          ) : null}
+        </div>
         {job.plan?.scenes?.length ? (
           <div className="mt-2 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="镜头控制">
             <div className="mb-1 text-[10px] font-medium text-fg-muted">镜头控制（锁定/单镜重生成）</div>
@@ -204,9 +274,12 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           <Button label="下载" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={downloading} onClick={() => void download()} />
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-1">
-          <Button label="转 720p 发布版" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={upscaling} onClick={() => void upscale720()} />
+          <Button label="转 720p 发布版" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={upscaling} isDisabled={!canUpscale} onClick={() => void upscale720()} />
           <Button label="切 1 分钟短视频" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={slicing} onClick={() => void sliceClips()} />
         </div>
+        {reviewBlockedReason ? (
+          <div className="mt-1 text-[9px] leading-relaxed text-fg-muted" aria-label="720p 门禁提示">{reviewBlockedReason}</div>
+        ) : null}
         {rendition && (
           <div className="mt-2 flex items-center justify-between gap-2 rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[10px]" aria-label="720p 发布版">
             <span className="min-w-0 truncate text-fg-2">
@@ -370,8 +443,38 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     }
   }
 
+  async function submitReview(status: VideogenReviewStatus) {
+    if (reviewing) return;
+    setReviewing(status);
+    try {
+      const updated = await apiRequest<VideogenJobDTO>(
+        `/videogen/jobs/${encodeURIComponent(job.id)}/review`,
+        {
+          method: "POST",
+          body: JSON.stringify({ status, notes: reviewNotes.trim() || undefined }),
+        },
+      );
+      setReviewStatus(updated.reviewStatus ?? status);
+      setReviewNotes(updated.reviewNotes ?? "");
+      if (updated.eval) setEvalReport(updated.eval);
+      if (updated.publishRendition !== undefined) setRendition(updated.publishRendition ?? null);
+      useVideogenJobsStore.getState().upsertJob(updated);
+      toast.success(
+        status === "approved" ? "审片已通过 · 可转 720p 发布版" : status === "rejected" ? "审片已驳回" : "已重置为待审核",
+      );
+    } catch (error) {
+      toast.error("审核提交失败", error instanceof Error ? error.message : undefined);
+    } finally {
+      setReviewing(null);
+    }
+  }
+
   /** 480p review cut → 720p publish rendition (ffmpeg lanczos upscale on the server). */
   async function upscale720() {
+    if (!canUpscale) {
+      toast.error("暂不能转 720p", reviewBlockedReason ?? undefined);
+      return;
+    }
     if (upscaling) return;
     setUpscaling(true);
     try {
@@ -416,8 +519,9 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   }
 
   function publishVideo() {
-    if (!job.videoUrl) return;
-    openModal("publishCenter", { videoPath: job.videoUrl, videoUrl: url, title, videogenJobId: job.id });
+    const target = job.publishVideoUrl ?? job.videoUrl;
+    if (!target) return;
+    openModal("publishCenter", { videoPath: target, videoUrl: publishUrl, title, videogenJobId: job.id });
   }
 }
 

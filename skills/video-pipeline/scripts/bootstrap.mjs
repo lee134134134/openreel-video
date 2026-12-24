@@ -22,10 +22,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRepoEnv } from "./env.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKILL_ROOT = path.resolve(HERE, "..");
 const REPO_ROOT = path.resolve(SKILL_ROOT, "../..");
+loadRepoEnv(REPO_ROOT);
 const CONFIG = JSON.parse(fs.readFileSync(path.join(SKILL_ROOT, "pipeline.config.json"), "utf8"));
 
 function parseArgs(argv) {
@@ -100,12 +102,55 @@ function isInstalled(component, target) {
       return false;
     }
   }
+  if (component.kind === "hf-bundle") {
+    const files = Array.isArray(component.files) ? component.files : [];
+    return files.length > 0 && files.every((rel) => {
+      try {
+        return fs.statSync(path.join(target, rel)).size > 0;
+      } catch {
+        return false;
+      }
+    });
+  }
   return fs.existsSync(target);
+}
+
+function downloadCommand(source, dest) {
+  if (hasAria2()) {
+    return {
+      command: "aria2c",
+      args: [
+        "--continue=true",
+        "--max-connection-per-server=16",
+        "--split=16",
+        "--min-split-size=1M",
+        "--file-allocation=none",
+        "--allow-overwrite=true",
+        "--auto-file-renaming=false",
+        "--summary-interval=30",
+        "--console-log-level=warn",
+        `--dir=${path.dirname(dest)}`,
+        `--out=${path.basename(dest)}.part`,
+        source,
+      ],
+      dest,
+    };
+  }
+  return {
+    command: "curl",
+    args: ["-L", "--fail", "--retry", "2", "-C", "-", "-o", `${dest}.part`, source],
+    dest,
+  };
 }
 
 async function freeDiskGb() {
   const stat = await fs.promises.statfs(REPO_ROOT);
   return (stat.bavail * stat.bsize) / 1024 ** 3;
+}
+
+function hasAria2() {
+  const probe = spawnSync("aria2c", ["--version"], { stdio: "ignore" });
+  return !probe.error && probe.status === 0;
 }
 
 function planFor(component, target, installed) {
@@ -120,6 +165,26 @@ function planFor(component, target, installed) {
     return { action: "install", command: "git", args: ["clone", "--depth", "1", component.source, target] };
   }
   if (component.kind === "comfy-model") {
+    if (hasAria2()) {
+      return {
+        action: "install",
+        command: "aria2c",
+        args: [
+          "--continue=true",
+          "--max-connection-per-server=16",
+          "--split=16",
+          "--min-split-size=1M",
+          "--file-allocation=none",
+          "--allow-overwrite=true",
+          "--auto-file-renaming=false",
+          "--summary-interval=30",
+          "--console-log-level=warn",
+          `--dir=${path.dirname(target)}`,
+          `--out=${path.basename(target)}.part`,
+          component.source,
+        ],
+      };
+    }
     return {
       action: "install",
       command: "curl",
@@ -160,12 +225,34 @@ async function main() {
   const rows = [];
   let missingModelGb = 0;
   for (const component of selected) {
-    const target = path.resolve(String(component.target).replace("${COMFYUI_DIR}", comfyDir));
-    if (!(target === comfyDir || target.startsWith(`${comfyDir}${path.sep}`))) {
-      throw new Error(`组件 ${component.id} 的目标越出 COMFYUI_DIR: ${target}`);
+    const target = path.resolve(
+      String(component.target).replace("${COMFYUI_DIR}", comfyDir).replace("${REPO_ROOT}", REPO_ROOT),
+    );
+    const roots = component.kind === "hf-bundle" ? [comfyDir, REPO_ROOT] : [comfyDir];
+    if (!roots.some((root) => target === root || target.startsWith(`${root}${path.sep}`))) {
+      throw new Error(`组件 ${component.id} 的目标越出允许目录: ${target}`);
     }
     const installed = isInstalled(component, target);
-    if (!installed && component.kind === "comfy-model") missingModelGb += Number(component.sizeHintGb ?? 0);
+    if (!installed && (component.kind === "comfy-model" || component.kind === "hf-bundle")) {
+      missingModelGb += Number(component.sizeHintGb ?? 0);
+    }
+    if (component.kind === "hf-bundle") {
+      const base = String(component.source ?? "").replace(/\/+$/, "");
+      const commands = (Array.isArray(component.files) ? component.files : []).map((rel) =>
+        downloadCommand(`${base}/${rel}`, path.join(target, rel)),
+      );
+      rows.push({
+        id: component.id,
+        kind: component.kind,
+        note: component.note ?? "",
+        target,
+        installed,
+        size: installed ? humanGb(sizeOf(target)) : component.sizeHintGb ? `~${component.sizeHintGb} GB` : "",
+        action: installed ? "skip" : "install",
+        commands,
+      });
+      continue;
+    }
     const plan = planFor(component, target, installed);
     rows.push({
       id: component.id,
@@ -217,7 +304,11 @@ async function main() {
     console.log("────────────────────────────────────────────");
     for (const row of actions) {
       console.log(`[${row.action}] ${row.id}`);
-      console.log(`  ${row.command} ${row.args.join(" ")}`);
+      if (row.commands) {
+        for (const item of row.commands) console.log(`  ${item.command} ${item.args.join(" ")}`);
+      } else {
+        console.log(`  ${row.command} ${row.args.join(" ")}`);
+      }
     }
     for (const row of rows.filter((item) => item.action === "manual")) {
       console.log(`[manual] ${row.id}: 无自动来源，请按 skill.md 手动安装到 ${row.target}`);
@@ -228,14 +319,22 @@ async function main() {
   }
 
   for (const row of actions) {
+    if (row.commands) {
+      for (const item of row.commands) {
+        fs.mkdirSync(path.dirname(item.dest), { recursive: true });
+        run(item.command, item.args);
+        fs.renameSync(`${item.dest}.part`, item.dest);
+      }
+      continue;
+    }
     if (row.command === "git" && row.action === "install") {
       fs.mkdirSync(path.dirname(row.target), { recursive: true });
     }
-    if (row.command === "curl") {
+    if (row.command === "curl" || row.command === "aria2c") {
       fs.mkdirSync(path.dirname(row.target), { recursive: true });
     }
     run(row.command, row.args);
-    if (row.command === "curl") {
+    if (row.command === "curl" || row.command === "aria2c") {
       fs.renameSync(`${row.target}.part`, row.target);
     }
   }
