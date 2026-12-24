@@ -435,6 +435,26 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
 - `OPENREEL_DISABLE_PUBLISH=1` 可整体关闭发布接口（演示或对外暴露时建议开启）。
 - B 站使用站内 UPOS 接口、小红书使用 Cookie，均可能随平台调整而失效；失败原因会写入发布记录。
 
+## 性能与基准
+
+- **性能基线**：M6 (arm64) 与 Intel 参考数据在 `docs/perf-baseline/core-m6-arm64.json`、`core-intel-x64.json`。
+  回归命令：`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report`，
+  然后 `node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json`
+  （阈值 15%，超过即非零退出）。待办与逐项记录见 `docs/performance-optimization-todo.md`。
+- **Worker 观测**：`packages/core/src/workers/rpc.ts` 的 `WorkerRpcClient.stats()` 与 `onEvent`
+  输出统一结构化诊断（`json` 行：fallback 原因、超时、错误、pending 峰值等）；旧 worker 路径也统一走
+  该统计，便于定位主线程卡顿与回退原因。Whisper 使用 `apps/web/src/workers/whisper-client.ts`
+  单例 worker（120s 空闲自动释放）；MediaPipe 人物分割模型在 worker 内复用并 120s 空闲释放。
+- **WASM / 本地资源**：`scheduleWasmPreload()` 在浏览器空闲时预热 FFT/WAV/beat WASM；
+  ffmpeg.wasm 与 MediaPipe 资产全部本地优先（见“浏览器本地运行时资源”），不依赖 CDN。
+- **WebGL / ImageBitmap 复用**：`video-effects-engine.ts` 与 `color-grading-engine.ts`
+  复用同一 source texture 与 FBO 附件（L2），dispose/resize 时释放；`playback-engine.ts`
+  在切换展示帧、seek 立即帧与 stop/clearBuffer 时关闭上一帧 ImageBitmap，`frame-ring-buffer.ts`
+  与 `frame-cache.ts` 驱逐/清空时立即 `close()`，避免长播放与连续导出后位图堆积。
+- **生成侧实测（M6 32GB）**：FastMetal 480p 审片档（832×480, 121 帧/5.04s, fast）单次约 112–130s，
+  原 720p 直出基线约 168.9s；默认先生成/合成 480p 审片版，审核通过后才由 ffmpeg 高清化为 720p 发布版，
+  不重新运行生成模型。indexTTS2 在 CPU 上 RTF≈7.5，长旁白请预留时间（详见 TTS 文档）。
+
 ## 自检清单
 
 ```bash

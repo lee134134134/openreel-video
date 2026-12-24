@@ -48,6 +48,9 @@ export class PlaybackEngine {
   // Frame buffer for smooth playback
   private frameBuffer: BufferedFrame[] = [];
   private maxBufferSize = 60; // ~2 seconds at 30fps
+  // Last frame handed to config.onFrame. It is no longer in frameBuffer, so
+  // keep a reference and close it once the next frame replaces it (or stop()).
+  private displayedFrame: ImageBitmap | null = null;
 
   // Active streams for current clips
   private activeStreams: Map<string, ActiveStream> = new Map();
@@ -171,7 +174,7 @@ export class PlaybackEngine {
     this.startDecoding(mediaItems, clips);
     const frame = await this.getImmediateFrame(mediaItems, clips, time);
     if (frame && this.config) {
-      this.config.onFrame(frame.frame, frame.timestamp);
+      this.emitFrame(frame.frame, frame.timestamp);
     }
 
     if (wasPlaying) {
@@ -437,13 +440,26 @@ export class PlaybackEngine {
 
     if (frameIndex >= 0) {
       const frame = this.frameBuffer[frameIndex];
-      this.config.onFrame(frame.frame, frame.timestamp);
       const removed = this.frameBuffer.splice(0, frameIndex + 1);
       for (const f of removed) {
-        // Don't close the frame we just displayed - it might still be in use
+        // The displayed frame stays alive via displayedFrame so the consumer
+        // can present it; previously displayed frames are closed in emitFrame.
         if (f !== frame) {
           f.frame.close();
         }
+      }
+      this.emitFrame(frame.frame, frame.timestamp);
+    }
+  }
+
+  private emitFrame(frame: ImageBitmap, timestamp: number): void {
+    const previous = this.displayedFrame;
+    this.displayedFrame = frame;
+    try {
+      this.config?.onFrame(frame, timestamp);
+    } finally {
+      if (previous && previous !== frame) {
+        previous.close();
       }
     }
   }
@@ -529,6 +545,10 @@ export class PlaybackEngine {
       frame.frame.close();
     }
     this.frameBuffer = [];
+    if (this.displayedFrame) {
+      this.displayedFrame.close();
+      this.displayedFrame = null;
+    }
   }
 
   private setState(state: PlaybackEngineState): void {

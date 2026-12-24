@@ -91,7 +91,25 @@ Skill 本身随仓库版本更新（`git pull`），不单独下载。
 - **语言**：indexTTS2 逐句合成，语速 0.86、情感 warm；参考音色只在首次编码后复用缓存。
   `/health` 的 `fallback` 非空说明当前是应急引擎（如 `macos-say`），音质不达标。
 - **画面**：ComfyUI 只出图/短镜头，文字、卡片、运镜全部在渲染层完成；提示词严禁文字。
-- **成片**：720p 起步，1080p 上限；静态镜头用 100%~106% 缓动推拉，避免「PPT 式静态视频」。
+- **成片**：默认先出 480p 审片版（16:9 目标 854×480，FastMetal 32 对齐为 832×480），
+  经 `VideoEval` 自检 + 人工审核通过后才允许 `/videogen/jobs/:id/upscale` 高清化为 720p 发布版
+  （1920×1080 上限，不重新跑生成模型）；静态镜头用 100%~106% 缓动推拉，避免「PPT 式静态视频」。
+
+## 性能与资源
+
+- **基准/回归**：`docs/perf-baseline/` 存 M6 与 Intel 基线；改动渲染/解码/效果/WASM 后运行
+  `PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report`，再用
+  `node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json`
+  确认无 >15% 回退。逐项清单见 `docs/performance-optimization-todo.md`。
+- **资源调度**：ComfyUI / FastMetal / indexTTS2 共用 GPU 资源锁串行；浏览器端重型 worker/GPU 任务
+  与预览争用需按 `docs/performance-optimization-todo.md` M3/M4 处理，后台分析（Whisper/分割）优先让出资源。
+- **本地运行时**：ffmpeg.wasm core、MediaPipe 资产/模型、Whisper ONNX 均本地优先（`apps/web/vite-plugins/local-runtime-assets.ts`、
+  `services/mediapipe/models`、`services/whisper/models`），CDN/远端仅作可关闭兜底；WASM 在空闲时预热
+  （`scheduleWasmPreload`），Worker RPC 通过 `stats()`/`onEvent` 输出结构化诊断。
+- **生命周期**：WebGL2 source texture/FBO 复用并在 dispose/resize 释放；`ImageBitmap` 在帧缓冲驱逐、
+  展示帧切换、seek 立即帧与 stop/clearBuffer 时关闭（M2），避免长播放与连续导出后显存/位图堆积。
+- **实测（M6 32GB）**：FastMetal 480p fast 121 帧/5.04s 约 112–130s，720p 直出基线约 168.9s；
+  审片通过后 720p upscale 只做 ffmpeg 转码（1280×720 H.264/AAC，时长与 480p 一致）。
 
 ## 已知限制
 

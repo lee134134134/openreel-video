@@ -216,9 +216,10 @@
   - 说明：浏览器 `navigator.deviceMemory` 最高只报 8GB，所以真正拉开差距要靠桌面端
     传入的硬件信息。
 
-- [ ] **M2 ImageBitmap / GPU 纹理及时释放**
+- [x] **M2 ImageBitmap / GPU 纹理及时释放**
   - 所有路径 `close()`/`destroy()`；`texture-cache` 驱逐即释放。
   - 验收：10 次导出后 GPU 资源数回到基线。
+  - 已落地（2026-12-25）：`playback-engine.ts` 修复展示帧所有权泄漏——新增 `displayedFrame`，`emitFrame()` 在新帧替换时关闭上一帧（含 seek 立即帧），`clearBuffer()`/`stop()` 同时关闭展示帧与缓冲帧；`FrameRingBuffer` 覆写/驱逐/reset/dispose 关闭旧位图、`FrameCache` 驱逐/清空关闭位图；`texture-cache.ts` 驱逐调用 `texture.destroy()`。新增 `playback-engine-lifecycle.test.ts`（PlaybackEngine 展示帧切换/清空 + 连续 10 帧 emit 仅最新存活 + FrameRingBuffer 覆写/reset 全关闭）；`pnpm -C packages/core exec vitest run src/video/playback-engine-lifecycle.test.ts src/video/frame-cache.test.ts` 4 files/36 tests 通过（含既有 effects/color-grading 资源复用测试）。
 
 - [ ] **M3 串行重型阶段**
   - 与 `skills/video-pipeline` 的串行队列一致：同一时刻只驻留一个重型模型/编码器。
@@ -239,4 +240,5 @@
       全绿，并在 M4 上重跑 P0 基准。
 - [ ] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
       与优化前逐帧 PSNR 在阈值内。
-- [ ] **V5 文档收尾**：更新 `docs/local-stack.md` 的性能段落与 `skills/video-pipeline/skill.md`。
+- [x] **V5 文档收尾**：更新 `docs/local-stack.md` 的性能段落与 `skills/video-pipeline/skill.md`。
+  - 已更新（2026-12-25）：`docs/local-stack.md` 新增“性能与基准”段落（perf baseline/compare 15% 阈值、Worker RPC `stats()/onEvent`、WASM 预加载、本地 ffmpeg.wasm/MediaPipe 资源、WebGL/ImageBitmap 生命周期、M6 FastMetal 480p/720p 实测与 indexTTS2 RTF）；`skills/video-pipeline/skill.md` 新增“性能与资源”段落并修正成片口径为 480p 审片→审核通过后 720p 发布（不再“720p 起步”）。
