@@ -1,4 +1,11 @@
 import type { Effect } from "../types/timeline";
+import {
+  createDspAnalysisNode,
+  loadDspWorklet,
+  loadEffectsWorklet,
+  type CreateDspAnalysisNodeOptions,
+  type DspAnalysisTap,
+} from "./effects-worklet-processor";
 
 export interface TrackProcessorConfig {
   trackId: string;
@@ -20,6 +27,8 @@ export class RealtimeAudioProcessor {
   private masterGain: GainNode | null = null;
   private trackProcessors: Map<string, TrackProcessor> = new Map();
   private workletLoaded = false;
+  private dspWorkletLoaded = false;
+  private workletError: string | null = null;
   private state: RealtimeProcessorState = {
     isPlaying: false,
     currentTime: 0,
@@ -47,15 +56,51 @@ export class RealtimeAudioProcessor {
   }
 
   private async loadWorklet(): Promise<void> {
-    if (this.workletLoaded || !this.audioContext) return;
+    if (!this.audioContext) return;
+    if (this.workletLoaded && this.dspWorkletLoaded) return;
 
     try {
-      // AudioWorklet is used for low-latency audio processing
-      this.workletLoaded = true;
+      if (!this.workletLoaded) {
+        await loadEffectsWorklet(this.audioContext);
+        this.workletLoaded = true;
+      }
+      if (!this.dspWorkletLoaded) {
+        await loadDspWorklet(this.audioContext);
+        this.dspWorkletLoaded = true;
+      }
+      this.workletError = null;
     } catch (error) {
-      console.warn("AudioWorklet initialization failed, using standard nodes");
+      this.workletError = error instanceof Error ? error.message : String(error);
+      console.warn("AudioWorklet initialization failed, using standard nodes", this.workletError);
       this.workletLoaded = false;
+      this.dspWorkletLoaded = false;
     }
+  }
+
+  isWorkletLoaded(): boolean {
+    return this.workletLoaded;
+  }
+
+  isDspWorkletLoaded(): boolean {
+    return this.dspWorkletLoaded;
+  }
+
+  getWorkletError(): string | null {
+    return this.workletError;
+  }
+
+  /** Create the WASM-FFT analysis worklet tap; caller connects an audio source to `tap.node`. */
+  async createDspAnalysisTap(options: CreateDspAnalysisNodeOptions = {}): Promise<DspAnalysisTap> {
+    if (!this.audioContext) {
+      throw new Error("RealtimeAudioProcessor not initialized");
+    }
+    if (!this.dspWorkletLoaded) await this.loadWorklet();
+    if (!this.dspWorkletLoaded) {
+      throw new Error(
+        `DSP AudioWorklet unavailable${this.workletError ? `: ${this.workletError}` : ""}`,
+      );
+    }
+    return createDspAnalysisNode(this.audioContext, options);
   }
 
   createTrackProcessor(config: TrackProcessorConfig): TrackProcessor {
@@ -180,6 +225,8 @@ export class RealtimeAudioProcessor {
 
     this.masterGain = null;
     this.workletLoaded = false;
+    this.dspWorkletLoaded = false;
+    this.workletError = null;
   }
 }
 

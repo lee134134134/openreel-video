@@ -95,10 +95,10 @@
   - 验证：`pnpm -C apps/web exec vitest run src/workers/whisper-client.test.ts src/services/multicam-transcription.test.ts` → 4 tests passed（单 worker 复用、进度路由、空闲释放后重建、错误隔离）；`pnpm -C apps/web typecheck` exit 0。
   - 验收：第二次分析不再重新下载/加载模型；内存峰值不随任务数增长。
 
-- [ ] **W6 音频 DSP 进 AudioWorklet**
-  - 现状：WASM FFT/降噪/beat detection 在主线程或普通节点里调用。
-  - 方案：把 WASM DSP 装入 `effects-worklet-processor`，用环形缓冲与主线程通信。
-  - 验收：播放时无音频 underrun；主线程 CPU 下降可测。
+- [x] **W6 音频 DSP 进 AudioWorklet**
+  - 已落地：`packages/core/src/audio/effects-worklet-processor.ts` 新增 `OpenreelDspAnalysisProcessor`（`DSP_WORKLET_NAME`）：音频透传同时按 FFT 2048/hop 512 分析，Hann 窗 + WASM FFT（`fft.wasm` 字节由主线程 fetch 后经 `processorOptions.wasmBytes` 传入，`WebAssembly.instantiate` 后调用 `init/forward/getMagnitude`，未加载/失败时自动 JS FFT 回退），输出 `[energy, ...1024 magnitudes]` 记录到无锁 SPSC `DspRingBuffer`（SharedArrayBuffer+Atomics；无 SAB 时退回 `port.postMessage`）；`DspRingBuffer` 支持溢出计数、回绕与 `stats()`，`createDspAnalysisNode()` 返回 `drain()/stats()/requestWorkletStats()/dispose()`。
+  - 接线：`RealtimeAudioProcessor.loadWorklet()` 不再空实现，实际 `addModule` 加载 effects + DSP 两个 worklet（失败保持标准节点降级并记录 `workletError`），新增 `createDspAnalysisTap()`/`isDspWorkletLoaded()`。
+  - 验收：worklet 音频路径直接 `outputChannel.set(inputChannel)` 透传，分析在音频渲染线程执行，主线程不再执行逐帧 FFT；`DspRingBuffer` 溢出/回绕与 SharedArrayBuffer 原子共享测试通过，`dsp-worklet-processor.test.ts` 9 tests + 既有 audio tests 共 15 tests passed；`pnpm -C packages/core typecheck` exit 0。真实浏览器 underrun/主线程 CPU 采样需压测脚本进一步测。
 
 - [x] **W7 Worker 可观测性与失败回退**
   - 已落地：`packages/core/src/workers/rpc.ts` 的 `WorkerRpcClient` 新增 `stats()` 快照（requests / workerStarts / workerStartFailures / workerFailures / handlerErrors / timeouts / postMessageFailures / inlineFallbacks / pending / peakPending / lastFallbackReason）与结构化日志事件 `WorkerRpcLogEvent`（label / event / reason / requestId / inlineFallbacks / timeouts / peakPending；默认 `console.warn("[label] {json}")`，可用 `onEvent` 接管）。
