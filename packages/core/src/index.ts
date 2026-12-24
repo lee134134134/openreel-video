@@ -19,6 +19,7 @@ export * from "./ai";
 export * from "./animation";
 export * from "./effects";
 export * from "./device";
+export { scheduleWasmPreload, type WasmPreloadOptions } from "./wasm";
 export * from "./multicam";
 export * from "./analysis";
 export * from "./perf";

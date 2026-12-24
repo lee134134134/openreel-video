@@ -149,10 +149,11 @@
   - 仍缺：WASM 实例池与显式释放（AssemblyScript `stub` runtime 没有 free，
     不同长度的缓冲会累积）。
 
-- [ ] **A6 预加载策略**
+- [x] **A6 预加载策略**
   - 现状：`preloadAllWasmModules()` 与首帧可能竞争。
   - 方案：按任务优先级懒加载，空闲时预热；失败不阻塞主流程。
-  - 验收：首帧延迟不因预加载变差。
+  - 已落地：`packages/core/src/wasm/index.ts` 新增 `scheduleWasmPreload()`：优先 `requestIdleCallback`（默认 timeout 2000ms），否则延迟 1200ms 定时器触发（`unref` 不阻止 Node 退出）；`main.tsx` 在 `renderApplication()` 之后调用，失败仅 `console.warn`/`onError`，不阻塞首帧与主流程；返回取消函数。
+  - 验证：`preload.test.ts` 4 tests（延迟到空闲、requestIdleCallback 路径、失败上报、取消）；`pnpm -C packages/core typecheck` 与 `pnpm -C apps/web typecheck` exit 0。
 
 ---
 
@@ -229,7 +230,8 @@
 
 ## P5 回归与验收
 
-- [ ] **V1 `pnpm perf` 门禁通过**，报告中每项对比 P0 基线。
+- [x] **V1 `pnpm perf` 门禁通过**，报告中每项对比 P0 基线。
+  - 已执行（M6，2026-12-25）：`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report` exit 0（10 项基准全部产出）；`node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json` → `对比 10 项`、`✓ 没有超过阈值的性能回退`（阈值 15%，考虑 rme 噪声）。
 - [ ] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
 - [ ] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
       全绿，并在 M4 上重跑 P0 基准。

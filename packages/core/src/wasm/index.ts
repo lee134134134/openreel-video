@@ -40,6 +40,56 @@ export async function preloadAllWasmModules(): Promise<WasmModuleStatus> {
   };
 }
 
+export interface WasmPreloadOptions {
+  /** Fallback delay when `requestIdleCallback` is unavailable (ms). */
+  delayMs?: number;
+  /** Maximum wait passed to `requestIdleCallback` (ms). */
+  timeoutMs?: number;
+  /** Injectable preloader (mainly for tests). */
+  preload?: () => Promise<WasmModuleStatus>;
+  /** Called when preloading fails; failures never block the app. */
+  onError?: (error: unknown) => void;
+}
+
+/**
+ * Warm up WASM modules after first paint / during idle time. Uses
+ * `requestIdleCallback` when available, otherwise a delayed timer so module
+ * compilation never competes with the first frame. Returns a cancel function.
+ */
+export function scheduleWasmPreload(options: WasmPreloadOptions = {}): () => void {
+  let cancelled = false;
+  let handle: ReturnType<typeof setTimeout> | number | null = null;
+  const run = () => {
+    if (cancelled) return;
+    const preloader = options.preload ?? preloadAllWasmModules;
+    void Promise.resolve()
+      .then(preloader)
+      .catch((error: unknown) => {
+        if (options.onError) options.onError(error);
+        else console.warn("[wasm] idle preload failed:", error);
+      });
+  };
+  const idle = (
+    globalThis as {
+      requestIdleCallback?: (callback: () => void, idleOptions?: { timeout?: number }) => number;
+    }
+  ).requestIdleCallback;
+  if (typeof idle === "function") {
+    handle = idle(run, { timeout: options.timeoutMs ?? 2_000 });
+  } else {
+    handle = setTimeout(run, options.delayMs ?? 1_200);
+    (handle as unknown as { unref?: () => void }).unref?.();
+  }
+  return () => {
+    cancelled = true;
+    if (handle === null) return;
+    const cancelIdle = (globalThis as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    if (typeof cancelIdle === "function") cancelIdle(handle as number);
+    else clearTimeout(handle as ReturnType<typeof setTimeout>);
+    handle = null;
+  };
+}
+
 export function isWebAssemblySupported(): boolean {
   return typeof WebAssembly !== "undefined" && typeof WebAssembly.instantiate === "function";
 }

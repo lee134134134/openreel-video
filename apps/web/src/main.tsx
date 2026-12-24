@@ -8,7 +8,7 @@ import "./index.css";
 import { AstryxProvider } from "./components/astryx/AstryxProvider";
 import { registerServiceWorker } from "./services/service-worker";
 import { initCustomFonts } from "./components/editor/inspector/font-options";
-import { setEncoderBackendFactory } from "@openreel/core";
+import { scheduleWasmPreload, setEncoderBackendFactory } from "@openreel/core";
 import { NativeFFmpegBackend } from "./services/native-ffmpeg-backend";
 
 const DesktopApp = React.lazy(() =>
@@ -57,3 +57,6 @@ async function renderApplication(): Promise<void> {
 }
 
 void renderApplication();
+// Warm WASM modules only after the app has rendered / while idle; failures are
+// non-fatal so first-frame latency is never affected.
+scheduleWasmPreload();
