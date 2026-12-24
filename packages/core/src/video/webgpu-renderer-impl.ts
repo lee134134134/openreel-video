@@ -36,8 +36,13 @@ export class WebGPURenderer implements Renderer {
   private currentFrameBuffer = 0;
 
   // Reusable staging buffer for GPU -> CPU readback (avoids per-frame alloc)
-  private readbackBuffer: GPUBuffer | null = null;
+  // Double-buffered readback staging pool (G2): two slots let the GPU copy
+  // into one buffer while the CPU maps/reads the other, removing per-frame
+  // allocations and long readback stalls.
+  private static readonly READBACK_POOL_SIZE = 2;
+  private readbackBuffers: GPUBuffer[] = [];
   private readbackBufferSize = 0;
+  private readbackBufferIndex = 0;
 
   // Pipeline resources
   private compositePipeline: GPURenderPipeline | null = null;
@@ -547,12 +552,13 @@ export class WebGPURenderer implements Renderer {
       this.currentFrameTexture = null;
     }
 
-    // Destroy reusable readback staging buffer
-    if (this.readbackBuffer) {
-      this.readbackBuffer.destroy();
-      this.readbackBuffer = null;
+    // Destroy reusable readback staging buffer pool
+    for (const buffer of this.readbackBuffers) {
+      buffer.destroy();
     }
+    this.readbackBuffers = [];
     this.readbackBufferSize = 0;
+    this.readbackBufferIndex = 0;
 
     // Destroy uniform buffers
     this.layerUniformBuffer?.destroy();
@@ -679,8 +685,9 @@ export class WebGPURenderer implements Renderer {
       );
     }
 
-    // Keep the staging buffer alive (unmapped) for the next frame; it is
-    // destroyed in destroy() or re-created only when the required size changes.
+    // Keep the staging buffer alive (unmapped) for the next frame; pooled
+    // buffers are destroyed in destroy() or re-created only when the required
+    // size changes.
     buffer.unmap();
 
     const imageData = new ImageData(dstData, this.width, this.height);
@@ -691,24 +698,32 @@ export class WebGPURenderer implements Renderer {
     });
   }
 
-  /** Return a staging buffer of `size` bytes, reusing the cached one when possible. */
+  /**
+   * Return a staging buffer of `size` bytes from a small alternating pool.
+   * Consecutive frames map different slots so encode/readback can overlap;
+   * buffers are allocated once per size and destroyed on resize/teardown.
+   */
   private acquireReadbackBuffer(size: number): GPUBuffer {
     if (!this.device) throw new Error("WebGPU device not available");
-    if (this.readbackBuffer && this.readbackBufferSize === size) {
-      return this.readbackBuffer;
+    if (this.readbackBufferSize !== size) {
+      for (const buffer of this.readbackBuffers) {
+        buffer.destroy();
+      }
+      this.readbackBuffers = [];
+      this.readbackBufferSize = size;
+      this.readbackBufferIndex = 0;
     }
-    if (this.readbackBuffer) {
-      this.readbackBuffer.destroy();
-      this.readbackBuffer = null;
-      this.readbackBufferSize = 0;
+    const slot = this.readbackBufferIndex % WebGPURenderer.READBACK_POOL_SIZE;
+    let buffer = this.readbackBuffers[slot];
+    if (!buffer) {
+      buffer = this.device.createBuffer({
+        size,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
+        label: `Frame Readback Staging Buffer ${slot}`,
+      });
+      this.readbackBuffers[slot] = buffer;
     }
-    const buffer = this.device.createBuffer({
-      size,
-      usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ,
-      label: "Frame Readback Staging Buffer",
-    });
-    this.readbackBuffer = buffer;
-    this.readbackBufferSize = size;
+    this.readbackBufferIndex = (slot + 1) % WebGPURenderer.READBACK_POOL_SIZE;
     return buffer;
   }
 

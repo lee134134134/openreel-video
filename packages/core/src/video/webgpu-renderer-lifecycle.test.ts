@@ -95,7 +95,7 @@ describe("WebGPURenderer lifecycle", () => {
     expect(internal.attemptDeviceRecreation).toHaveBeenCalledOnce();
   });
 
-  it("reuses the readback staging buffer and destroys it on teardown (L3)", () => {
+  it("reuses readback staging buffers across frames and destroys them on teardown (L3/G2)", () => {
     vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
     vi.stubGlobal("GPUBufferUsage", { COPY_DST: 8, MAP_READ: 1 });
     const created: Array<{ size: number; destroy: ReturnType<typeof vi.fn> }> = [];
@@ -116,24 +116,30 @@ describe("WebGPURenderer lifecycle", () => {
     const internal = renderer as unknown as {
       device: GPUDevice | null;
       acquireReadbackBuffer: (size: number) => GPUBuffer;
-      readbackBuffer: GPUBuffer | null;
+      readbackBuffers: GPUBuffer[];
     };
     internal.device = device;
 
+    // Two alternating slots: frame 1 → slot 0, frame 2 → slot 1, frame 3 → slot 0.
     const first = internal.acquireReadbackBuffer(8192);
     const second = internal.acquireReadbackBuffer(8192);
-    expect(second).toBe(first);
-    expect(device.createBuffer).toHaveBeenCalledOnce();
+    const third = internal.acquireReadbackBuffer(8192);
+    expect(second).not.toBe(first);
+    expect(third).toBe(first);
+    expect(device.createBuffer).toHaveBeenCalledTimes(2);
     expect(created[0].size).toBe(8192);
 
+    // Resizing destroys both pooled buffers and starts a fresh pool.
     const resized = internal.acquireReadbackBuffer(16384);
     expect(resized).not.toBe(first);
+    expect(resized).not.toBe(second);
     expect(created[0].destroy).toHaveBeenCalledOnce();
-    expect(device.createBuffer).toHaveBeenCalledTimes(2);
+    expect(created[1].destroy).toHaveBeenCalledOnce();
+    expect(device.createBuffer).toHaveBeenCalledTimes(3);
 
     renderer.destroy();
-    expect(created[1].destroy).toHaveBeenCalledOnce();
-    expect(internal.readbackBuffer).toBeNull();
+    expect(created[2].destroy).toHaveBeenCalledOnce();
+    expect(internal.readbackBuffers).toEqual([]);
   });
 
   it("releases staging resources across 10 teardown cycles (V2)", () => {
@@ -153,14 +159,14 @@ describe("WebGPURenderer lifecycle", () => {
       const internal = renderer as unknown as {
         device: GPUDevice | null;
         acquireReadbackBuffer: (size: number) => GPUBuffer;
-        readbackBuffer: GPUBuffer | null;
+        readbackBuffers: GPUBuffer[];
       };
       internal.device = device;
       const buffer = internal.acquireReadbackBuffer(8192);
       renderer.destroy();
       expect(buffer.destroy).toHaveBeenCalledOnce();
       expect(device.destroy).toHaveBeenCalledOnce();
-      expect(internal.readbackBuffer).toBeNull();
+      expect(internal.readbackBuffers).toEqual([]);
     }
   });
 

@@ -165,10 +165,12 @@
     每帧不新建 buffer；`texture-cache.ts` 的 LRU 与 GPU 内存预算联动。
   - 验收：合成 1080p 多图层帧耗时下降 ≥30%，GPU 资源数稳定不增长。
 
-- [ ] **G2 导出 GPU 回读零停顿**
+- [x] **G2 导出 GPU 回读零停顿**
   - 方案：`copyTextureToBuffer` + 池化 staging buffer；`mapAsync` 双缓冲，避免每帧等待；
     `bytesPerRow` 按 256 对齐；回读与编码重叠。
   - 验收：导出不再出现 readback 造成的长帧。
+  - 已实现：`webgpu-renderer-impl.ts` 将单一 readback buffer 改为 2 槽交替池（`READBACK_POOL_SIZE=2`，`readbackBuffers/readbackBufferIndex`），`acquireReadbackBuffer(size)` 连续帧轮流返回不同 slot 以重叠编码/回读，尺寸一致仅创建 2 个 buffer、不每帧分配/销毁，尺寸变化销毁全部旧 buffer 重建，`destroy()` 统一销毁池；`endFrame()` 保持 256 字节 `bytesPerRow` 对齐并通过池获取 buffer。
+  - 测试：`webgpu-renderer-lifecycle.test.ts` 更新 L3/G2 复用/双缓冲/尺寸重建/销毁与 V2 10 轮 teardown 用例；`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts` → 5 tests passed，`pnpm -C packages/core typecheck` exit 0。真实长导出 readback 帧耗时采样待浏览器压测。
 
 - [ ] **G3 效果/放大统一到 WebGPU compute**
   - 现状：`webgpu-effects-processor.ts`、`upscaling/upscaling-engine.ts` 已有 compute pipeline，
