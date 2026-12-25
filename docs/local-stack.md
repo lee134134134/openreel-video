@@ -438,9 +438,9 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
 ## 性能与基准
 
 - **性能基线**：M6 (arm64) 与 Intel 参考数据在 `docs/perf-baseline/core-m6-arm64.json`、`core-intel-x64.json`。
-  回归命令：`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report`，
-  然后 `node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json`
-  （阈值 15%，超过即非零退出）。待办与逐项记录见 `docs/performance-optimization-todo.md`。
+  回归一键命令：`pnpm verify:perf`（自动按平台选基线、跑 10 项基准并对比，阈值 15%，超过即非零退出；
+  等价于 `PERF_OUT=... pnpm -C packages/core perf:report` +
+  `node packages/core/perf/compare.mjs <baseline> <current>`）。待办与逐项记录见 `docs/performance-optimization-todo.md`。
 - **Worker 观测**：`packages/core/src/workers/rpc.ts` 的 `WorkerRpcClient.stats()` 与 `onEvent`
   输出统一结构化诊断（`json` 行：fallback 原因、超时、错误、pending 峰值等）；旧 worker 路径也统一走
   该统计，便于定位主线程卡顿与回退原因。Whisper 使用 `apps/web/src/workers/whisper-client.ts`

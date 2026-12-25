@@ -21,6 +21,7 @@
     "check:retired-cloud-gpu": "node scripts/check-retired-cloud-gpu.mjs",
     "tts:smoke": "node scripts/tts-smoke.mjs",
     "verify:tts": "node scripts/verify/tts.mjs",
+    "verify:perf": "node scripts/verify/perf.mjs",
     "verify:entries": "node scripts/check-entry-inventory.mjs",
     "factory": "node scripts/factory.mjs",
     "typecheck": "pnpm -r typecheck",

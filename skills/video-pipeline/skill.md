@@ -98,9 +98,9 @@ Skill 本身随仓库版本更新（`git pull`），不单独下载。
 ## 性能与资源
 
 - **基准/回归**：`docs/perf-baseline/` 存 M6 与 Intel 基线；改动渲染/解码/效果/WASM 后运行
-  `PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report`，再用
-  `node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json`
-  确认无 >15% 回退。逐项清单见 `docs/performance-optimization-todo.md`。
+  `pnpm verify:perf`（自动按平台选择基线并运行 10 项基准与对比，确认无 >15% 回退；底层为
+  `PERF_OUT=... pnpm -C packages/core perf:report` + `node packages/core/perf/compare.mjs <baseline> <current>`）。
+  逐项清单见 `docs/performance-optimization-todo.md`。
 - **资源调度**：ComfyUI / FastMetal / indexTTS2 共用 GPU 资源锁串行；浏览器端重型 worker/GPU 任务
   与预览争用需按 `docs/performance-optimization-todo.md` M3/M4 处理，后台分析（Whisper/分割）优先让出资源。
 - **本地运行时**：ffmpeg.wasm core、MediaPipe 资产/模型、Whisper ONNX 均本地优先（`apps/web/vite-plugins/local-runtime-assets.ts`、
