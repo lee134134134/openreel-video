@@ -145,14 +145,14 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 ### 前端（Web / Desktop / 其他应用）
 - **`apps/web`（浏览器编辑器）**：React 19 + Vite 8 + TypeScript；Zustand 状态管理；应用内路由（welcome/templates/recent/editor/share）；Tailwind CSS v4 + `@openreel/ui`（Radix UI 组件封装）+ Astryx Design（`@astryxdesign/core` / `theme-neutral`）；动效/可视化用 framer-motion、GSAP、Three.js、`@paper-design/shaders-react`；Markdown 渲染（react-markdown/remark-gfm）；可部署到 Cloudflare Pages（Wrangler）。通过 `VITE_OPENREEL_SERVER_URL`（默认 `/api`）调用后端。
 - **`apps/desktop`（桌面端）**：Electron 33 + electron-builder + tsup。Renderer 复用 `apps/web` 构建产物（`OPENREEL_DESKTOP=1`）；主进程提供自定义协议/导航守卫/单实例/GPU 缓存迁移/崩溃上报/自动更新/菜单与窗口控制/未保存保护；IPC 以 zod schema 契约化；集成 FFmpeg sidecar（分段导出/拼接）、Aurora 预览与序列渲染、Keychain、媒体探测/转码/代理、Rigging 后端、内置 MCP Server，并暴露 `openreel-mcp` CLI。
-- **`apps/studio`**：React 19 + Vite 5 + Tailwind 3 的 Studio 工作台（含 Playwright e2e）。
+- **`apps/studio`**：React 19 + Vite 5 + Tailwind 3 的 Studio 工作台（**冻结**，Motion 创作入口已统一到 Web `#/motion`；保留用于 Playwright e2e 脚本，见 `apps/studio/README.md`）。
 - **`apps/image`**：React 19 + Vite 5 + Tailwind 3 的图像编辑器（`@openreel/image-core`、Radix UI、`@imgly/background-removal`）。
 - **`apps/cloud`**：Cloudflare Worker + Hono；提供 marketplace/studio/events/crash 与模板 API；绑定 Cloudflare R2（templates/shares/assets/crashes）与 AI binding（`api.openreel.video`）。
 
 ### 核心引擎与共享包
 - **`packages/core`（`@openreel/core`）**：前后共享的编辑引擎（TypeScript ESM）。覆盖 timeline/media/video/audio/graphics/text/effects/export/playback/storage/editing/animation/analysis/ai 等领域模块。
 - **核心技术**：MediaBunny、`@ffmpeg/ffmpeg`（wasm）、WebCodecs / WebGPU / Web Audio（浏览器能力）、Three.js、GSAP、ONNX Runtime Web、Mediapipe、`polygon-clipping`、immer、idb-keyval；WASM 子模块（fft/wav/beat-detection）用 AssemblyScript 构建。
-- **共享包**：`ui`（Radix + CVA + tailwind-merge 组件库）、`agent`/`agent-runner`（AI 编辑 agent 与 CLI）、`creation-schema`/`creation-agent`/`creation-bindings`/`creation-core`（创作协议与 C++20 原生内核，CMake/native+wasm）、`image-core`、`fxpkg`、`plugin-sdk`（共享协议/DTO）。
+- **共享包**：`ui`（Radix + CVA + tailwind-merge 组件库）、`agent`（AI 编辑 agent）、`creation-schema`（创作协议）、`image-core`、`fxpkg`、`plugin-sdk`（共享协议/DTO）、`comfyui-mcp`。（原 `agent-runner` 与 `creation-bindings`/`creation-agent`/`creation-core` 已于 Phase 4 删除。）
 
 ### 后端（`apps/server`，NestJS）
 - **框架**：NestJS 11（Express 平台）+ TypeScript（CommonJS 构建），`ts-node` 开发；`class-validator`/`class-transformer`、`multer`、`rxjs`、`dotenv`。
@@ -167,7 +167,6 @@ For desktop packaging, see the [distribution guide](apps/desktop/DISTRIBUTION.md
 ### 本地 AI/媒体服务与部署
 - **`services/indextts2`**：Python FastAPI + Docker 本地 TTS（`:8787`，`/health`、`/synthesize`），支持情绪/参考音频克隆。
 - **`services/motion`**：Python + OpenCV 2.5D 视差运镜（供静态图生成动态镜头）。
-- **`services/chattts`**：ChatTTS Docker 服务（仓库保留的可选适配器/服务）。
 - **编排**：`docker-compose.yml` 提供 `web(nginx) + server + indextts2`（可选 `comfyui` profile）；另有 Intel Mac / prod 变体与镜像发布工作流。FFmpeg/ffprobe 为服务端必需依赖。
 
 ### 端到端实现流（简版）

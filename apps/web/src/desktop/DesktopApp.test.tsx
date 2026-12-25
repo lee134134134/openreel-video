@@ -23,6 +23,10 @@ vi.mock("./pages/EditPage", () => ({
   EditPage: () => null,
 }));
 
+vi.mock("./pages/MotionPage", () => ({
+  MotionPage: () => null,
+}));
+
 vi.mock("./editor/DesktopExportButton", () => ({
   DesktopExportButton: () => <Button label="Video Export" />,
 }));
@@ -80,16 +84,18 @@ describe("DesktopApp", () => {
     expect(getByTestId("desktop-workspace")).toBeTruthy();
   });
 
-  it("keeps video editing actions available for stale motion state", () => {
+  it("scopes video-editing actions to the video workspace", () => {
     mockHasProject(true);
     const editView = render(<DesktopApp />);
     expect(editView.getByRole("button", { name: "Video Export" })).toBeTruthy();
+    expect(editView.getByRole("button", { name: "AI 编辑器" })).toBeTruthy();
     editView.unmount();
 
     useUIStore.setState({ desktopPage: "motion" });
     const motionView = render(<DesktopApp />);
-    expect(motionView.getByRole("button", { name: "Video Export" })).toBeTruthy();
-    expect(motionView.getByRole("button", { name: "AI 编辑器" })).toBeTruthy();
+    expect(motionView.queryByRole("button", { name: "Video Export" })).toBeNull();
+    expect(motionView.queryByRole("button", { name: "AI 编辑器" })).toBeNull();
+    expect(motionView.getByRole("button", { name: "设置" })).toBeTruthy();
   });
 
   it("toggles the AI Editor side panel from the desktop title bar", () => {

@@ -29,10 +29,12 @@ function detectPlatform(): string {
 export function DesktopApp(): JSX.Element {
   const platform = detectPlatform();
   const hasProject = useProjectStore((state) => state.hasOpenProject);
+  const desktopPage = useUIStore((state) => state.desktopPage);
   const agentChatVisible = useUIStore(
     (state) => state.panels.agentChat?.visible ?? false,
   );
   const togglePanel = useUIStore((state) => state.togglePanel);
+  const isVideoEditing = desktopPage !== "motion";
 
   // Drive native-menu actions into the app: undo/redo hit the project store
   // directly; new/open/export are broadcast as events for the relevant UI to
@@ -93,7 +95,7 @@ export function DesktopApp(): JSX.Element {
   return (
     <div className="openreel-desktop lg-ambient isolate flex h-screen w-screen flex-col overflow-hidden bg-bg text-fg">
       <DesktopTitleBar platform={platform}>
-        {hasProject ? (
+        {hasProject && isVideoEditing ? (
           <Button
             label="AI 编辑器"
             variant={agentChatVisible ? "primary" : "secondary"}
@@ -104,7 +106,7 @@ export function DesktopApp(): JSX.Element {
             aria-pressed={agentChatVisible}
           />
         ) : null}
-        {hasProject ? <DesktopExportButton /> : null}
+        {hasProject && isVideoEditing ? <DesktopExportButton /> : null}
         <Button
           label="设置"
           variant="secondary"

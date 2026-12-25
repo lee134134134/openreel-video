@@ -18,11 +18,7 @@ COPY apps/desktop/package.json apps/desktop/package.json
 COPY apps/image/package.json apps/image/package.json
 COPY apps/studio/package.json apps/studio/package.json
 COPY packages/agent/package.json packages/agent/package.json
-COPY packages/agent-runner/package.json packages/agent-runner/package.json
 COPY packages/core/package.json packages/core/package.json
-COPY packages/creation-agent/package.json packages/creation-agent/package.json
-COPY packages/creation-bindings/package.json packages/creation-bindings/package.json
-COPY packages/creation-core/package.json packages/creation-core/package.json
 COPY packages/creation-schema/package.json packages/creation-schema/package.json
 COPY packages/fxpkg/package.json packages/fxpkg/package.json
 COPY packages/image-core/package.json packages/image-core/package.json

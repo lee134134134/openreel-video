@@ -111,24 +111,7 @@ can drive your open project.
 The HTTP transport binds to `127.0.0.1` only and rejects any request without the
 bearer token.
 
-## Headless / automated edits (CLI)
-
-The `@openreel/agent-runner` package edits a stored project with no app open —
-useful for batch edits, "apply this recipe to N projects", and scheduled jobs.
-
-```bash
-openreel-agent \
-  --project ./reel.json \
-  --prompt "Add a title that says Welcome for the first 3 seconds" \
-  --provider anthropic --model claude-sonnet-5 \
-  --out ./reel.edited.json
-```
-
-- The API key is read from `OPENREEL_API_KEY` (or `ANTHROPIC_API_KEY` /
-  `OPENAI_API_KEY`) and is used per-request only — never stored or logged.
-- `--dry-run` plans without applying mutations.
-- In-app render/export jobs use the local web or desktop export engine. The
-  headless CLI edits project files but does not submit work to a remote GPU.
+> **Removed (Phase 4):** the `@[envsitter: DATABASE_URL redacted]/agent-runner` headless CLI and other zero-consumer creation packages were deleted on 2026-12-25 (decision D-4 B). Use the Web AI editor or `@[envsitter: DATABASE_URL redacted]/agent` APIs instead.
 
 ## Safety & limits
 

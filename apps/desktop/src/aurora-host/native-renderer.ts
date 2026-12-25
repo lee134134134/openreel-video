@@ -194,22 +194,6 @@ function nativeRendererCandidates(): readonly string[] {
   candidates.add(
     path.resolve(here, "../../resources/aurora", EXECUTABLE_BASENAME),
   );
-  candidates.add(
-    path.resolve(here, "../../../../packages/creation-core/build", EXECUTABLE_BASENAME),
-  );
-  candidates.add(
-    path.resolve(process.cwd(), "packages/creation-core/build", EXECUTABLE_BASENAME),
-  );
-
-  let current = path.resolve(process.cwd());
-  for (let depth = 0; depth < 6; depth += 1) {
-    candidates.add(
-      path.join(current, "packages", "creation-core", "build", EXECUTABLE_BASENAME),
-    );
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
-  }
 
   return [...candidates];
 }

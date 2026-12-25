@@ -22,6 +22,11 @@ const ScriptViewDialog = lazy(() =>
 const SearchModal = lazy(() =>
   import("./components/editor/SearchModal").then((m) => ({ default: m.SearchModal })),
 );
+const MotionCreatorApp = lazy(() =>
+  import("./motion/MotionCreatorApp").then((module) => ({
+    default: module.MotionCreatorApp,
+  }))
+);
 const SharePage = lazy(() =>
   import("./pages/SharePage").then((m) => ({ default: m.SharePage })),
 );
@@ -53,6 +58,10 @@ function App() {
 
   const { route, params, navigate, parsedDimensions, fps } = useRouter();
   const hasHandledInitialRoute = useRef(false);
+  const isMotionHost =
+    typeof window !== "undefined" &&
+    window.location.hostname.startsWith("motion.");
+  const isMotionSurface = isMotionHost || route === "motion";
   useKieAIPoller();
   const showWelcome =
     ["welcome", "templates", "recent"].includes(route) && !skipWelcomeScreen;
@@ -65,7 +74,9 @@ function App() {
   useEffect(() => {
     if (hasHandledInitialRoute.current || isChecking || showDialog || isRecovering) return;
 
-    if (route === "new") {
+    if (isMotionSurface) {
+      hasHandledInitialRoute.current = true;
+    } else if (route === "new") {
       hasHandledInitialRoute.current = true;
 
       let projectName = "新建项目";
@@ -112,6 +123,7 @@ function App() {
     }
   }, [
     route,
+    isMotionSurface,
     params,
     parsedDimensions,
     fps,
@@ -126,13 +138,13 @@ function App() {
   useEffect(() => {
     // Recovery owns the choice until it settles. A bare editor URL still needs
     // a real project for autosave and preview-proxy lifecycle subscriptions.
-    if (showWelcome || isSharePage || route === "new" || isChecking || showDialog || isRecovering || hasOpenProject) return;
+    if (showWelcome || isSharePage || isMotionSurface || route === "new" || isChecking || showDialog || isRecovering || hasOpenProject) return;
     createNewProject("新建项目");
-  }, [showWelcome, isSharePage, route, isChecking, showDialog, isRecovering, hasOpenProject, createNewProject]);
+  }, [showWelcome, isSharePage, isMotionSurface, route, isChecking, showDialog, isRecovering, hasOpenProject, createNewProject]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
-      if (e.key === "Escape" && route !== "editor") {
+      if (e.key === "Escape" && route !== "editor" && !isMotionSurface) {
         navigate("editor");
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "k") {
@@ -140,7 +152,7 @@ function App() {
         openSearchModal("search");
       }
     },
-    [route, navigate, openSearchModal],
+    [route, isMotionSurface, navigate, openSearchModal],
   );
 
   useEffect(() => {
@@ -158,7 +170,11 @@ function App() {
   return (
     <div className="h-screen h-[100dvh] w-screen bg-background text-text-primary overflow-hidden">
       <MobileBlocker />
-      {isSharePage ? (
+      {isMotionSurface ? (
+        <Suspense fallback={<LoadingSpinner message="正在加载 Motion Creator…" />}>
+          <MotionCreatorApp />
+        </Suspense>
+      ) : isSharePage ? (
         <Suspense fallback={<LoadingSpinner message="正在加载分享的视频…" />}>
           <SharePage shareId={params.shareId!} />
         </Suspense>

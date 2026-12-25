@@ -15,7 +15,6 @@ import { resolveWorkflowContractText, resolveWorkflowSkills } from "../llm/workf
 import { mapPool } from "../common/async-pool";
 import { MockTtsAdapter } from "./mock-tts.adapter";
 import { IndexTts2Adapter, TtsAbortedError } from "./indextts2.adapter";
-import { ChatTtsAdapter, chatTtsUrl } from "./chattts.adapter";
 import { CosyVoiceAdapter } from "./cosyvoice.adapter";
 import { TtsChunkCacheStore } from "./tts-chunk-cache";
 import { TtsSegmentLedgerStore, reconcileTtsLedger } from "./tts-segment-ledger";
@@ -305,27 +304,6 @@ export class TtsController implements OnModuleInit {
       }
     }
     return out;
-  }
-
-  @Get("preview/:voiceId")
-  async preview(@Param("voiceId") voiceId: string, @Res() res: Response): Promise<void> {
-    const id = decodeURIComponent(voiceId);
-    // Only ChatTTS voices have cached previews; the service generates the
-    // sample once (tens of seconds on CPU) and serves the wav afterwards.
-    let upstream: globalThis.Response;
-    try {
-      upstream = await fetch(`${chatTtsUrl()}/preview/${encodeURIComponent(id)}`);
-    } catch {
-      res.status(503).json({ error: "ChatTTS 服务不可用" });
-      return;
-    }
-    if (!upstream.ok) {
-      res.status(upstream.status).json({ error: `预览生成失败 (${upstream.status})` });
-      return;
-    }
-    res.setHeader("Content-Type", "audio/wav");
-    res.setHeader("Cache-Control", "public, max-age=86400");
-    res.send(Buffer.from(await upstream.arrayBuffer()));
   }
 
   /**
@@ -1342,7 +1320,6 @@ export class TtsModule implements OnModuleInit {
         gpuLock: this.gpuLock,
       }),
     );
-    this.registry.register(new ChatTtsAdapter());
     if (process.env.COSYVOICE_URL) {
       this.registry.register(new CosyVoiceAdapter());
     }

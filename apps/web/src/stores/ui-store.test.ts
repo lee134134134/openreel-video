@@ -22,8 +22,8 @@ describe("ui-store desktop page", () => {
     useUIStore.setState({ desktopPage: "edit" });
   });
 
-  it("redirects Motion Creator requests to the video editor while disabled", () => {
+  it("keeps Motion Creator as an active desktop workspace", () => {
     useUIStore.getState().setDesktopPage("motion");
-    expect(useUIStore.getState().desktopPage).toBe("edit");
+    expect(useUIStore.getState().desktopPage).toBe("motion");
   });
 });

@@ -7,19 +7,20 @@ afterEach(() => {
 });
 
 describe("useRouter", () => {
-  it("opens stale Motion Creator links in the video editor", () => {
+  it("opens Motion Creator links with the composition id preserved", () => {
     window.location.hash = "#/motion?compositionId=comp-1";
 
     const { result } = renderHook(() => useRouter());
 
-    expect(result.current.route).toBe("editor");
+    expect(result.current.route).toBe("motion");
+    expect(result.current.params.compositionId).toBe("comp-1");
   });
 
-  it("normalizes Motion Creator navigation to the video editor", () => {
+  it("navigates to the Motion Creator route", () => {
     const { result } = renderHook(() => useRouter());
 
     act(() => result.current.navigate("motion", { compositionId: "comp-1" }));
 
-    expect(window.location.hash).toBe("#/editor");
+    expect(window.location.hash).toBe("#/motion?compositionId=comp-1");
   });
 });

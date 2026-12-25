@@ -24,10 +24,10 @@ describe("shareBaseOrigin", () => {
     expect(getSharePageUrl("x")).toBe(`${expected}#/share/x`);
   });
 
-  it("redirects disabled Motion Creator links to the video editor", () => {
+  it("builds shareable Motion Creator links", () => {
     const expected = `${window.location.origin}${window.location.pathname}`;
     expect(generateShareableLink("motion", { compositionId: "comp-1" })).toBe(
-      `${expected}#/editor`,
+      `${expected}#/motion?compositionId=comp-1`,
     );
   });
 });

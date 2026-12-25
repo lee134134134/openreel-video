@@ -11,13 +11,13 @@
 | --- | --- | --- |
 | 多端前端（Web/Desktop/Studio/Image/Cloud Worker） | [x] | `apps/web`、`apps/desktop`、`apps/studio`、`apps/image`、`apps/cloud` |
 | 共享核心引擎 `@openreel/core` | [x] | `packages/core`（MediaBunny、FFmpeg WASM、Mediapipe、ONNX、AssemblyScript WASM） |
-| C++20 创作内核 | [x] | `packages/creation-core`（native + wasm） |
+| C++20 创作内核 | [x]（Phase 4 已删除旧包，桌面保留 `apps/desktop/resources/aurora` 预编译产物） | 原 `packages/creation-core` 已于 2026-12-25 按 D-4 B 删除；Aurora 预览改用 `packages/core/src/creation` CPU 光线追踪 |
 | NestJS 11 + `node:sqlite` 本地优先服务端 | [x] | `apps/server/src`，`database/database.module.ts` |
 | LLM 路由网关（免费池/冷却回退） | [x] | `apps/server/src/llm/opencode-free-models.ts`、`opencode.client.ts` |
 | 长文 TTS 任务账本与断点续跑 | [x] | `tts-chunking.ts`、`tts-segment-ledger.ts`、`tts-jobs-recovery.test.ts`、`tts-chunk-cache.ts` |
 | ComfyUI/视频生成流水线与 FFmpeg 渲染队列 | [x] | `apps/server/src/videogen/**`、`render/**`（SSE 进度、COEP/CORP 静态服务） |
 | AES-256-GCM 加密发布插件系统 | [x] | `apps/server/src/publish/**`、`plugins/**` |
-| 本地媒体执行层（ComfyUI :8188 / IndexTTS2 :8787 / motion / FFmpeg） | [x] | `services/indextts2`、`services/motion`、`services/chattts`、`docker-compose*.yml` |
+| 本地媒体执行层（ComfyUI :8188 / IndexTTS2 :8787 / motion / FFmpeg） | [x] | `services/indextts2`、`services/motion`、`services/whisper`、`services/mediapipe`、`docker-compose*.yml`（`services/chattts` 已删除） |
 | 核心功能一：MD → 剧本 → 分镜 → 成片 | [x] | `apps/server/src/videogen/**`（plan/script/key-images/keyframe-animation/compose） |
 | 核心功能二：超长文章 → 口播稿 → 分片语音 | [x] | `apps/server/src/tts/**`（oralize、spoken-text、chunking、ledger、cache、quality） |
 | 核心功能三：口播视频 | [x]（轻量口播可用；重型口型驱动按“未配置”显式禁用） | `videogen/live.service.ts` + `apps/web/src/services/avatar-presenter/**`；`lipsync.json` 仍是占位模板，后端 409 拒绝派发、前端标注“口型驱动未配置” |

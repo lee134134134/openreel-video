@@ -1,9 +1,9 @@
-import { loadCreationBackend } from "../../../../packages/creation-bindings/src/index";
 import {
   bakeCreationSceneMesh,
   encodeBase64,
   encodePng,
   evaluateCreationSceneAtTime,
+  rayTraceMeshToImage,
   validateCreationState,
   type CreationAssetRecipe,
   type CreationLight,
@@ -155,10 +155,9 @@ export async function renderAuroraFrame(
   });
 
   if (baked.mesh.indices.length < 3 || baked.mesh.positions.length < 9) {
-    const fallbackBackend = loadCreationBackend({ autoNative: true });
     return renderBlankFrame(
       args,
-      fallbackBackend.renderKind,
+      "cpu",
       background,
       performance.now() - renderStart,
     );
@@ -194,10 +193,11 @@ export async function renderAuroraFrame(
       renderMs: performance.now() - renderStart,
     };
   }
-  const backend = loadCreationBackend({ autoNative: true });
-  const image = backend.renderMesh(baked.mesh, renderOptions);
+  // In-process CPU raytracer from @openreel/core/creation — the legacy
+  // creation-bindings / creation-core packages were removed in Phase 4.
+  const image = rayTraceMeshToImage(baked.mesh, renderOptions);
   return {
-    backend: backend.renderKind,
+    backend: "cpu",
     rgba: image.rgba,
     width: image.width,
     height: image.height,

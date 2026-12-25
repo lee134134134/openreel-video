@@ -7,7 +7,7 @@ import type { TtsAudioFile } from "../tts-types";
 export interface IndexTts2Voice {
   id: string;
   label: string;
-  /** Which TTS adapter owns this voice (chattts / indextts2). */
+  /** Which TTS adapter owns this voice (indextts2). */
   adapterId?: string;
   /** Optional audition URL served by the API server. */
   previewUrl?: string;
@@ -101,8 +101,8 @@ export function useIndexTts2Api(): {
         const all = Array.isArray(groups) ? groups : [];
         const withVoices = (id: string): TtsVoiceGroup | undefined =>
           all.find((group) => group.adapterId === id && (group.voices ?? []).length > 0);
-        // indexTTS2 的参考音色（女声1/男声1）是产品音色；ChatTTS 抽卡音色仅作回退。
-        const chosen = withVoices("indextts2") ?? withVoices("chattts");
+        // indexTTS2 的参考音色（女声1/男声1）是产品音色；ChatTTS 已下线。
+        const chosen = withVoices("indextts2");
         const list: IndexTts2Voice[] = [];
         for (const voice of chosen?.voices ?? []) {
           const id = String(voice.id ?? "").trim();
