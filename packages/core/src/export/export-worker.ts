@@ -237,25 +237,33 @@ async function addAudio(audioData: {
 
   try {
     const { AudioSample } = mediabunny;
+    const numberOfChannels = audioData.channels.length;
+    if (numberOfChannels === 0 || audioData.length <= 0) return;
 
-    const audioContext = new OfflineAudioContext(
-      audioData.channels.length,
-      audioData.length,
-      audioData.sampleRate,
-    );
-    const audioBuffer = audioContext.createBuffer(
-      audioData.channels.length,
-      audioData.length,
-      audioData.sampleRate,
-    );
-
-    for (let i = 0; i < audioData.channels.length; i++) {
-      const channelData = audioBuffer.getChannelData(i);
-      channelData.set(audioData.channels[i]);
-    }
-
-    const audioSamples = AudioSample.fromAudioBuffer(audioBuffer, 0);
-    for (const sample of audioSamples) {
+    // Workers do not expose OfflineAudioContext/AudioBuffer. Build WebCodecs
+    // AudioSamples directly from the transferred planar Float32 channels,
+    // chunked the same way mediabunny's fromAudioBuffer does (5s of 48k mono
+    // floats per sample) so one long narration never allocates a single huge
+    // sample in memory.
+    const MAX_FLOAT_COUNT = 48000 * 5;
+    const maxFramesPerChunk = Math.max(1, Math.floor(MAX_FLOAT_COUNT / numberOfChannels));
+    for (let offset = 0; offset < audioData.length; offset += maxFramesPerChunk) {
+      const frames = Math.min(maxFramesPerChunk, audioData.length - offset);
+      const chunkData = new Float32Array(numberOfChannels * frames);
+      for (let channel = 0; channel < numberOfChannels; channel += 1) {
+        chunkData.set(
+          audioData.channels[channel].subarray(offset, offset + frames),
+          channel * frames,
+        );
+      }
+      const sample = new AudioSample({
+        format: "f32-planar",
+        sampleRate: audioData.sampleRate,
+        numberOfFrames: frames,
+        numberOfChannels,
+        timestamp: offset / audioData.sampleRate,
+        data: chunkData,
+      });
       await audioSource.add(sample);
       sample.close();
     }

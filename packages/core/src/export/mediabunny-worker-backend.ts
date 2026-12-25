@@ -164,8 +164,14 @@ export class MediabunnyWorkerBackend implements EncoderBackend {
     await complete;
     await this.drainChunks();
     if (this.failure) throw this.failure;
-    worker.terminate();
-    this.worker = null;
+    try {
+      // Closing the destination flushes OPFS / triggers the download anchor,
+      // matching the main-thread WebCodecsBackend finalize contract.
+      await this.writableStream?.close();
+    } finally {
+      worker.terminate();
+      this.worker = null;
+    }
   }
 
   async abort(): Promise<void> {

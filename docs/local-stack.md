@@ -455,6 +455,7 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
   回归一键命令：`pnpm verify:perf`（自动按平台选基线、跑 10 项基准并对比，阈值 15%，超过即非零退出；
   等价于 `PERF_OUT=... pnpm -C packages/core perf:report` +
   `node packages/core/perf/compare.mjs <baseline> <current>`）。待办与逐项记录见 `docs/performance-optimization-todo.md`。
+- **浏览器内存/导出压测**：`pnpm verify:stress` 运行 `scripts/verify/stress.mjs`，在无头 Chrome 中循环播放并连续导出（默认 10 分钟 + 10 次），CDP 采样 GC 后 JS 堆、DOM 节点/监听器与 rAF 帧率并输出 JSON 报告；快速模式 `pnpm verify:stress --smoke`（12s + 2 次导出）。需先构建 `apps/web/dist`（脚本在 preview 不可达时会自动拉起）。
 - **Worker 观测**：`packages/core/src/workers/rpc.ts` 的 `WorkerRpcClient.stats()` 与 `onEvent`
   输出统一结构化诊断（`json` 行：fallback 原因、超时、错误、pending 峰值等）；旧 worker 路径也统一走
   该统计，便于定位主线程卡顿与回退原因。Whisper 使用 `apps/web/src/workers/whisper-client.ts`

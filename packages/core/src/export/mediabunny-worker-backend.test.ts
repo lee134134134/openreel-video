@@ -71,7 +71,8 @@ describe("MediabunnyWorkerBackend (W1)", () => {
     const backend = new MediabunnyWorkerBackend({ createWorker: () => worker });
     const seek = vi.fn(async () => undefined);
     const write = vi.fn(async () => undefined);
-    const stream = { seek, write, abort: vi.fn(async () => undefined) } as unknown as FileSystemWritableFileStream;
+    const close = vi.fn(async () => undefined);
+    const stream = { seek, write, close, abort: vi.fn(async () => undefined) } as unknown as FileSystemWritableFileStream;
     const frame = { close: vi.fn() } as unknown as ImageBitmap;
     const audioBuffer = {
       numberOfChannels: 1,
@@ -96,6 +97,7 @@ describe("MediabunnyWorkerBackend (W1)", () => {
     expect(frame.close).toHaveBeenCalledOnce();
     expect(seek.mock.calls).toEqual([[0], [4]]);
     expect(write).toHaveBeenCalledTimes(2);
+    expect(close).toHaveBeenCalledOnce();
     expect(backend.getBytesWritten()).toBe(6);
     expect(worker.terminated).toBe(true);
   });
