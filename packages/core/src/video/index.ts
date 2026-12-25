@@ -52,3 +52,6 @@ export * from "./upscaling";
 
 // Export quality regression metrics (V4)
 export * from "./quality-metrics";
+
+// Shared legacy WebGL2 context (L1)
+export * from "./shared-webgl2";

@@ -6,6 +6,7 @@ import {
   isWebGPUSupported,
 } from "./renderer-factory";
 import { MotionShaderRenderer } from "../motion/motion-shader-renderer";
+import { acquireSharedWebGL2Context } from "./shared-webgl2";
 import { getMotionShaderDef } from "../motion/shaders";
 import type { MotionShaderDef } from "../motion/shaders";
 
@@ -490,19 +491,16 @@ export class VideoEffectsEngine {
   }
 
   private initializeWebGL(): void {
-    this.canvas = new OffscreenCanvas(this.width, this.height);
-    const gl = this.canvas.getContext("webgl2", {
-      preserveDrawingBuffer: true,
-      premultipliedAlpha: true,
-      alpha: true,
+    const shared = acquireSharedWebGL2Context(this.width, this.height, {
       antialias: false,
     });
-
-    if (!gl) {
+    if (!shared) {
       console.warn("WebGL2 not available, falling back to CPU processing");
       this.useGPU = false;
       return;
     }
+    this.canvas = shared.canvas as OffscreenCanvas;
+    const gl = shared.gl;
 
     this.gl = gl;
     this.sourceTexture = null;

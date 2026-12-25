@@ -1,5 +1,6 @@
 import type { CurvePoint } from "../types/effects";
 import { initWasmColorGrade, WasmColorGrade } from "../wasm/color-grade";
+import { acquireSharedWebGL2Context } from "./shared-webgl2";
 
 export interface ColorWheelValues {
   shadows: { r: number; g: number; b: number };
@@ -396,16 +397,12 @@ export class ColorGradingEngine {
   initialize(): void {
     if (this.initialized) return;
 
-    this.canvas = new OffscreenCanvas(this.width, this.height);
-    const gl = this.canvas.getContext("webgl2", {
-      preserveDrawingBuffer: true,
-      premultipliedAlpha: true,
-      alpha: true,
-    });
-
-    if (!gl) {
+    const shared = acquireSharedWebGL2Context(this.width, this.height);
+    if (!shared) {
       throw new Error("WebGL2 not supported");
     }
+    this.canvas = shared.canvas as OffscreenCanvas;
+    const gl = shared.gl;
 
     this.gl = gl;
     this.sourceTexture = null;

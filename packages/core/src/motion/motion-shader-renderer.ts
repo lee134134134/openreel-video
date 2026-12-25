@@ -1,5 +1,6 @@
 import { getShaderNoiseTexture } from "@paper-design/shaders";
 import type { MotionShaderDef, MotionShaderParamDef, MotionShaderParamType } from "./shaders";
+import { acquireSharedWebGL2Context } from "../video/shared-webgl2";
 
 function getNoiseTextureSource(): HTMLImageElement | null {
   try {
@@ -157,13 +158,6 @@ function createMotionShaderCanvas(
   return null;
 }
 
-function getWebGL2Context(
-  canvas: MotionShaderCanvas,
-  attributes?: WebGLContextAttributes,
-): WebGL2RenderingContext | null {
-  return canvas.getContext("webgl2", attributes) as WebGL2RenderingContext | null;
-}
-
 function shaderFallbackColors(
   def: MotionShaderDef,
   params: Record<string, number | string>,
@@ -277,10 +271,7 @@ export class MotionShaderRenderer {
 
   static isSupported(): boolean {
     try {
-      const canvas = createMotionShaderCanvas(1, 1);
-      if (!canvas) return false;
-      const context = getWebGL2Context(canvas);
-      return context !== null;
+      return acquireSharedWebGL2Context(0, 0) !== null;
     } catch {
       return false;
     }
@@ -302,6 +293,7 @@ export class MotionShaderRenderer {
       if (this.canvas.width !== width) this.canvas.width = width;
       if (this.canvas.height !== height) this.canvas.height = height;
 
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, width, height);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -419,20 +411,17 @@ export class MotionShaderRenderer {
     if (this.unavailable) return null;
     if (this.gl) return this.gl;
     try {
-      const canvas = createMotionShaderCanvas(1, 1);
-      if (!canvas) {
-        this.unavailable = true;
-        return null;
-      }
-      const context = getWebGL2Context(canvas, {
+      const shared = acquireSharedWebGL2Context(0, 0, {
         premultipliedAlpha: true,
         preserveDrawingBuffer: true,
         antialias: false,
       });
-      if (!context) {
+      if (!shared) {
         this.unavailable = true;
         return null;
       }
+      const canvas = shared.canvas as MotionShaderCanvas;
+      const context = shared.gl;
       const handler = (): void => {
         for (const compiled of this.programs.values()) {
           if (compiled) {

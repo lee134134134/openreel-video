@@ -197,10 +197,13 @@
   - 验收：模拟丢失后自动重建或降级，不白屏、不丢工程数据。
   - 已加固（2026-12-25）：`WebGPURenderer.recreateDevice()` 重建前保留 `deviceLostCallbacks`/`effectsChangeCallbacks`（此前 `destroy()` 会清空监听，重建后再丢失无通知）；重建失败时设置 `isDeviceLost=true` 防止继续使用已失效设备；`attemptDeviceRecreation` 多轮失败后同样标记 lost。`webgpu-renderer-lifecycle.test.ts` 新增 2 个用例：意外 `device.lost` → 回调触发 + 尝试重建 + `isLost()`，以及重建保留监听/失败标记；3 tests 通过，`pnpm -C packages/core typecheck` exit 0。
 
-- [ ] **L1 共享 WebGL 上下文**
+- [x] **L1 共享 WebGL 上下文**
   - 现状：`video-effects-engine.ts:492`、`color-grading-engine.ts:326`、`motion-shader-renderer.ts` 各自建上下文。
   - 方案：一个共享 GL2 上下文 + 纹理/FBO 池；按需切换 program。
   - 验收：GL 上下文数为 1；效果链无上下文重建。
+  - 已落地（2026-12-25）：新增 `packages/core/src/video/shared-webgl2.ts`（`acquireSharedWebGL2Context()` 单例 OffscreenCanvas/HTMLCanvas + WebGL2 上下文，`preserveDrawingBuffer/premultipliedAlpha/alpha/antialias:false`，`getSharedWebGL2ContextCount()` 观测创建次数）；`VideoEffectsEngine.initializeWebGL()`、`ColorGradingEngine.initialize()`、`MotionShaderRenderer.isSupported()/ensureContext()` 全部改走共享上下文；MotionShaderRenderer 渲染前显式 `bindFramebuffer(FRAMEBUFFER, null)` 避免复用同一上下文时受其他引擎 FBO 影响；`render()` 按输入尺寸调整共享画布尺寸并设置 viewport。
+  - 验证：新增 `shared-webgl2.test.ts` 2 tests（多次 acquire 复用同一 context、canvas 尺寸更新、`getContext` 仅调用 1 次；`MotionShaderRenderer.isSupported()` 复用已建上下文且不重置画布尺寸）；`pnpm -C packages/core exec vitest run src/video/shared-webgl2.test.ts src/video/video-effects-engine.test.ts src/video/color-grading-engine.test.ts src/motion/motion-shader-renderer.uniforms.test.ts` → 4 files / 41 passed / 11 skipped；`pnpm -C packages/core typecheck` exit 0。
+  - 说明：纹理/FBO/program 缓存已由 L2 在各引擎内部完成；共享上下文为进程级单例。
 
 - [x] **L2 纹理/FBO/Program 缓存**
   - 现状：每帧 `createTexture`/`createFramebuffer`（如 `video-effects-engine.ts:521/548/802`）。
