@@ -34,6 +34,9 @@ export class SpectralNoiseReducer {
   private wasmInitialized: boolean = false;
   /** Reused across frames; computeMagnitudeSpectrum returns the magnitude view. */
   private spectrumBuffers: { real: Float32Array; imag: Float32Array; magnitude: Float32Array } | null = null;
+  /** Cached Hann analysis/synthesis window and squared window for overlap-add. */
+  private windowValues: Float32Array | null = null;
+  private windowSquares: Float32Array | null = null;
 
   constructor(config: Partial<NoiseReductionConfig> = {}) {
     this.config = { ...DEFAULT_NOISE_REDUCTION_CONFIG, ...config };
@@ -151,29 +154,78 @@ export class SpectralNoiseReducer {
       Math.ceil(Math.max(0, input.length - this.fftSize) / this.hopSize) + 1,
     );
     output.fill(0);
+    this.ensureWindows();
+    const window = this.windowValues!;
+    const windowSq = this.windowSquares!;
+    const fftSize = this.fftSize;
+    const half = fftSize >> 1;
+    const profile = this.noiseProfile;
+    const hasProfile = Boolean(profile);
+    const thresholdLinear = Math.pow(10, this.config.threshold / 20);
+    const overSubtraction = 1 + this.config.reduction;
+    const floorScale = (1 - this.config.reduction) * thresholdLinear;
+    const smoothing = this.config.smoothing;
+    const invSmoothing = 1 - smoothing;
+    const noiseMagnitudes = profile?.magnitudes;
+    const noiseStds = profile?.standardDeviations;
 
-    // Overlap-add buffer for reconstruction
+    // Overlap-add buffers and reusable FFT scratch (allocated once per channel
+    // instead of once per frame / per FFT stage).
     const overlapBuffer = new Float32Array(input.length);
     const normalizationBuffer = new Float32Array(input.length);
+    const frameData = new Float32Array(fftSize);
+    const real = new Float32Array(fftSize);
+    const imag = new Float32Array(fftSize);
+    const reconstructed = new Float32Array(fftSize);
+
     for (let frame = 0; frame < numFrames; frame++) {
       const start = frame * this.hopSize;
-      const frameData = this.extractFrame(input, start);
+      for (let i = 0; i < fftSize; i++) {
+        const idx = start + i;
+        frameData[i] = (idx < input.length ? input[idx] : 0) * window[i];
+      }
 
-      // Compute magnitude and phase
-      const { magnitudes, phases } = this.computeSpectrum(frameData);
-      const processedMagnitudes = this.applySpectralSubtraction(magnitudes);
+      this.fft.forwardInto(frameData, real, imag);
 
-      // Reconstruct time-domain signal
-      const reconstructed = this.reconstructFrame(processedMagnitudes, phases);
+      // Apply the spectral-subtraction gain directly to the complex bins.
+      // This is mathematically identical to magnitude → phase → magnitude/phase
+      // reconstruction, but avoids atan2/cos/sin per bin (the dominant cost).
+      if (hasProfile) {
+        for (let i = 0; i < half; i++) {
+          const r = real[i];
+          const im = imag[i];
+          const mag = Math.sqrt(r * r + im * im);
+          const noiseMag = noiseMagnitudes![i] || 0;
+          const noiseStd = noiseStds![i] || 0;
+          const subtracted = mag - overSubtraction * (noiseMag + noiseStd);
+          const floor = noiseMag * floorScale;
+          const smoothed = subtracted > floor ? subtracted : floor;
+          const processed = smoothed * invSmoothing + mag * smoothing;
+          const gain = mag > 1e-12 ? processed / mag : 0;
+          real[i] = r * gain;
+          imag[i] = im * gain;
+        }
+        // Hermitian mirror for the inverse transform; Nyquist bin stays zero
+        // to match the previous magnitude/phase reconstruction.
+        for (let i = 1; i < half; i++) {
+          real[fftSize - i] = real[i];
+          imag[fftSize - i] = -imag[i];
+        }
+        real[half] = 0;
+        imag[half] = 0;
+      }
+
+      this.fft.inverseInto(real, imag, reconstructed);
+      for (let i = 0; i < fftSize; i++) {
+        reconstructed[i] *= window[i];
+      }
 
       // Overlap-add
-      for (let i = 0; i < this.fftSize; i++) {
+      const copyLength = Math.min(fftSize, overlapBuffer.length - start);
+      for (let i = 0; i < copyLength; i++) {
         const outputIndex = start + i;
-        if (outputIndex < overlapBuffer.length) {
-          const window = this.getWindowValue(i);
-          overlapBuffer[outputIndex] += reconstructed[i];
-          normalizationBuffer[outputIndex] += window * window;
-        }
+        overlapBuffer[outputIndex] += reconstructed[i];
+        normalizationBuffer[outputIndex] += windowSq[i];
       }
     }
 
@@ -184,21 +236,32 @@ export class SpectralNoiseReducer {
     }
   }
 
+  private ensureWindows(): void {
+    if (this.windowValues && this.windowValues.length === this.fftSize) return;
+    const window = new Float32Array(this.fftSize);
+    const squares = new Float32Array(this.fftSize);
+    const denominator = this.fftSize - 1;
+    for (let i = 0; i < this.fftSize; i++) {
+      const value = 0.5 * (1 - Math.cos((2 * Math.PI * i) / denominator));
+      window[i] = value;
+      squares[i] = value * value;
+    }
+    this.windowValues = window;
+    this.windowSquares = squares;
+  }
+
   private extractFrame(input: Float32Array, start: number): Float32Array {
+    this.ensureWindows();
+    const window = this.windowValues!;
     const frame = new Float32Array(this.fftSize);
 
     for (let i = 0; i < this.fftSize; i++) {
       const idx = start + i;
       const sample = idx < input.length ? input[idx] : 0;
-      const window = this.getWindowValue(i);
-      frame[i] = sample * window;
+      frame[i] = sample * window[i];
     }
 
     return frame;
-  }
-
-  private getWindowValue(index: number): number {
-    return 0.5 * (1 - Math.cos((2 * Math.PI * index) / (this.fftSize - 1)));
   }
 
   private getSpectrumBuffers(): { real: Float32Array; imag: Float32Array; magnitude: Float32Array } {
@@ -228,51 +291,7 @@ export class SpectralNoiseReducer {
     return buffers.magnitude;
   }
 
-  private computeSpectrum(frame: Float32Array): {
-    magnitudes: Float32Array;
-    phases: Float32Array;
-  } {
-    const { real, imag } = this.fft.forward(frame);
-    return this.fft.getMagnitudeAndPhase(real, imag);
-  }
 
-  private applySpectralSubtraction(magnitudes: Float32Array): Float32Array {
-    if (!this.noiseProfile) {
-      return magnitudes;
-    }
-
-    const halfFFT = magnitudes.length;
-    const result = new Float32Array(halfFFT);
-    const thresholdLinear = Math.pow(10, this.config.threshold / 20);
-
-    for (let i = 0; i < halfFFT; i++) {
-      const noiseMag = this.noiseProfile.magnitudes[i] || 0;
-      const noiseStd = this.noiseProfile.standardDeviations[i] || 0;
-
-      // Spectral subtraction with over-subtraction factor
-      const overSubtraction = 1 + this.config.reduction;
-      const subtracted =
-        magnitudes[i] - overSubtraction * (noiseMag + noiseStd);
-
-      // Spectral floor to prevent musical noise
-      const floor = noiseMag * (1 - this.config.reduction) * thresholdLinear;
-      const smoothed = Math.max(subtracted, floor);
-      result[i] =
-        smoothed * (1 - this.config.smoothing) +
-        magnitudes[i] * this.config.smoothing;
-    }
-
-    return result;
-  }
-
-  private reconstructFrame(
-    magnitudes: Float32Array,
-    phases: Float32Array,
-  ): Float32Array {
-    const { real, imag } = this.fft.fromMagnitudeAndPhase(magnitudes, phases);
-    const timeDomain = this.fft.inverse(real, imag);
-    return this.fft.applySynthesisWindow(timeDomain);
-  }
 
   setConfig(config: Partial<NoiseReductionConfig>): void {
     this.config = { ...this.config, ...config };

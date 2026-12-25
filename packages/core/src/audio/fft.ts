@@ -3,6 +3,9 @@ export class FFT {
   private readonly cosTable: Float32Array;
   private readonly sinTable: Float32Array;
   private readonly reverseTable: Uint32Array;
+  /** Reused scratch buffers so inverseInto() does not allocate per frame. */
+  private readonly scratchReal: Float32Array;
+  private readonly scratchImag: Float32Array;
 
   constructor(size: number) {
     if (size <= 0 || (size & (size - 1)) !== 0) {
@@ -13,6 +16,8 @@ export class FFT {
     this.cosTable = new Float32Array(size / 2);
     this.sinTable = new Float32Array(size / 2);
     this.reverseTable = new Uint32Array(size);
+    this.scratchReal = new Float32Array(size);
+    this.scratchImag = new Float32Array(size);
 
     for (let i = 0; i < size / 2; i++) {
       const angle = (-2 * Math.PI * i) / size;
@@ -80,9 +85,16 @@ export class FFT {
   }
 
   inverse(real: Float32Array, imag: Float32Array): Float32Array {
+    const result = new Float32Array(this.size);
+    this.inverseInto(real, imag, result);
+    return result;
+  }
+
+  /** Allocation-free inverse transform; writes the time-domain signal into `output`. */
+  inverseInto(real: Float32Array, imag: Float32Array, output: Float32Array): void {
     const n = this.size;
-    const outReal = new Float32Array(n);
-    const outImag = new Float32Array(n);
+    const outReal = this.scratchReal;
+    const outImag = this.scratchImag;
 
     for (let i = 0; i < n; i++) {
       outReal[this.reverseTable[i]] = real[i];
@@ -113,12 +125,9 @@ export class FFT {
       }
     }
 
-    const result = new Float32Array(n);
     for (let i = 0; i < n; i++) {
-      result[i] = outReal[i] / n;
+      output[i] = outReal[i] / n;
     }
-
-    return result;
   }
 
   getMagnitude(real: Float32Array, imag: Float32Array): Float32Array {
@@ -153,13 +162,22 @@ export class FFT {
     const halfSize = this.size / 2;
     const magnitudes = new Float32Array(halfSize);
     const phases = new Float32Array(halfSize);
+    this.getMagnitudeAndPhaseInto(real, imag, magnitudes, phases);
+    return { magnitudes, phases };
+  }
 
+  /** Allocation-free magnitude + phase computation into caller buffers. */
+  getMagnitudeAndPhaseInto(
+    real: Float32Array,
+    imag: Float32Array,
+    magnitudes: Float32Array,
+    phases: Float32Array,
+  ): void {
+    const halfSize = this.size / 2;
     for (let i = 0; i < halfSize; i++) {
       magnitudes[i] = Math.sqrt(real[i] * real[i] + imag[i] * imag[i]);
       phases[i] = Math.atan2(imag[i], real[i]);
     }
-
-    return { magnitudes, phases };
   }
 
   fromMagnitudeAndPhase(
@@ -167,21 +185,29 @@ export class FFT {
     phases: Float32Array,
   ): { real: Float32Array; imag: Float32Array } {
     const n = this.size;
-    const halfSize = magnitudes.length;
     const real = new Float32Array(n);
     const imag = new Float32Array(n);
+    this.fromMagnitudeAndPhaseInto(magnitudes, phases, real, imag);
+    return { real, imag };
+  }
 
+  /** Allocation-free reconstruction of a Hermitian spectrum into caller buffers. */
+  fromMagnitudeAndPhaseInto(
+    magnitudes: Float32Array,
+    phases: Float32Array,
+    real: Float32Array,
+    imag: Float32Array,
+  ): void {
+    const n = this.size;
+    const halfSize = magnitudes.length;
     for (let i = 0; i < halfSize; i++) {
       real[i] = magnitudes[i] * Math.cos(phases[i]);
       imag[i] = magnitudes[i] * Math.sin(phases[i]);
     }
-
     for (let i = 1; i < halfSize; i++) {
       real[n - i] = real[i];
       imag[n - i] = -imag[i];
     }
-
-    return { real, imag };
   }
 
   applyHannWindow(data: Float32Array): Float32Array {
@@ -198,14 +224,17 @@ export class FFT {
 
   applySynthesisWindow(data: Float32Array): Float32Array {
     const windowed = new Float32Array(data.length);
-    const n = data.length;
+    this.applySynthesisWindowInto(data, windowed);
+    return windowed;
+  }
 
+  /** Allocation-free synthesis window (Hann) into `output`. */
+  applySynthesisWindowInto(data: Float32Array, output: Float32Array): void {
+    const n = data.length;
     for (let i = 0; i < n; i++) {
       const window = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
-      windowed[i] = data[i] * window;
+      output[i] = data[i] * window;
     }
-
-    return windowed;
   }
 }
 

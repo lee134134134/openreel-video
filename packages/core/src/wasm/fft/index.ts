@@ -203,9 +203,15 @@ export class WasmFFT {
   }
 
   inverse(real: Float32Array, imag: Float32Array): Float32Array {
+    const output = new Float32Array(this.size);
+    this.inverseInto(real, imag, output);
+    return output;
+  }
+
+  /** Allocation-free inverse transform into caller buffer. */
+  inverseInto(real: Float32Array, imag: Float32Array, output: Float32Array): void {
     if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
-      const output = new Float32Array(this.size);
       const [realSlot, imagSlot, outSlot] = arenas.resolve(this.size, [
         arenas.real,
         arenas.imag,
@@ -214,10 +220,10 @@ export class WasmFFT {
       realSlot.view.set(real.subarray(0, this.size));
       imagSlot.view.set(imag.subarray(0, this.size));
       wasmModule.inverse(realSlot.ptr, imagSlot.ptr, outSlot.ptr);
-      output.set(outSlot.view);
-      return output;
+      output.set(outSlot.view.subarray(0, this.size));
+      return;
     }
-    return this.jsFFT.inverse(real, imag);
+    this.jsFFT.inverseInto(real, imag, output);
   }
 
   getMagnitude(real: Float32Array, imag: Float32Array): Float32Array {
@@ -253,6 +259,20 @@ export class WasmFFT {
     real: Float32Array,
     imag: Float32Array,
   ): { magnitudes: Float32Array; phases: Float32Array } {
+    const half = this.size / 2;
+    const magnitudes = new Float32Array(half);
+    const phases = new Float32Array(half);
+    this.getMagnitudeAndPhaseInto(real, imag, magnitudes, phases);
+    return { magnitudes, phases };
+  }
+
+  /** Allocation-free magnitude + phase into caller buffers. */
+  getMagnitudeAndPhaseInto(
+    real: Float32Array,
+    imag: Float32Array,
+    magnitudes: Float32Array,
+    phases: Float32Array,
+  ): void {
     if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
       const half = this.size / 2;
@@ -265,18 +285,30 @@ export class WasmFFT {
       realSlot.view.set(real.subarray(0, this.size));
       imagSlot.view.set(imag.subarray(0, this.size));
       wasmModule.getMagnitudeAndPhase(realSlot.ptr, imagSlot.ptr, magSlot.ptr, phaseSlot.ptr);
-      return {
-        magnitudes: magSlot.view.slice(0, half),
-        phases: phaseSlot.view.slice(0, half),
-      };
+      magnitudes.set(magSlot.view.subarray(0, half));
+      phases.set(phaseSlot.view.subarray(0, half));
+      return;
     }
-    return this.jsFFT.getMagnitudeAndPhase(real, imag);
+    this.jsFFT.getMagnitudeAndPhaseInto(real, imag, magnitudes, phases);
   }
 
   fromMagnitudeAndPhase(
     magnitudes: Float32Array,
     phases: Float32Array,
   ): { real: Float32Array; imag: Float32Array } {
+    const real = new Float32Array(this.size);
+    const imag = new Float32Array(this.size);
+    this.fromMagnitudeAndPhaseInto(magnitudes, phases, real, imag);
+    return { real, imag };
+  }
+
+  /** Allocation-free Hermitian reconstruction into caller buffers. */
+  fromMagnitudeAndPhaseInto(
+    magnitudes: Float32Array,
+    phases: Float32Array,
+    real: Float32Array,
+    imag: Float32Array,
+  ): void {
     if (this.useWasm && wasmModule && arenas) {
       this.ensureWasmSize();
       const half = this.size / 2;
@@ -289,9 +321,11 @@ export class WasmFFT {
       magSlot.view.set(magnitudes.subarray(0, half));
       phaseSlot.view.set(phases.subarray(0, half));
       wasmModule.fromMagnitudeAndPhase(magSlot.ptr, phaseSlot.ptr, realSlot.ptr, imagSlot.ptr);
-      return { real: realSlot.view.slice(), imag: imagSlot.view.slice() };
+      real.set(realSlot.view.subarray(0, this.size));
+      imag.set(imagSlot.view.subarray(0, this.size));
+      return;
     }
-    return this.jsFFT.fromMagnitudeAndPhase(magnitudes, phases);
+    this.jsFFT.fromMagnitudeAndPhaseInto(magnitudes, phases, real, imag);
   }
 
   applyHannWindow(data: Float32Array): Float32Array {
@@ -307,7 +341,13 @@ export class WasmFFT {
   }
 
   applySynthesisWindow(data: Float32Array): Float32Array {
-    return this.jsFFT.applySynthesisWindow(data);
+    const output = new Float32Array(data.length);
+    this.applySynthesisWindowInto(data, output);
+    return output;
+  }
+
+  applySynthesisWindowInto(data: Float32Array, output: Float32Array): void {
+    this.jsFFT.applySynthesisWindowInto(data, output);
   }
 }
 

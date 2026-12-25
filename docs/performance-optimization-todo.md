@@ -125,9 +125,13 @@
     parity 测试逐字节一致。
   - 候选（按收益排序）：音频重采样与混音、帧缩放/画布适配（`canvas-fit`）、字幕排版测量。
 
-- [ ] **A2 FFT/降噪 SIMD**
+- [x] **A2 FFT/降噪 SIMD**
   - 用 AssemblyScript SIMD 改写热点循环，对比 `wasm` 与 `wasm+simd`。
   - 验收：降噪路径 CPU 时间下降 ≥30%。
+  - 已落地（2026-12-25）：评估 `asc --enable simd`（0.27.37）对 `fft.wasm` 产物无向量化收益（体积保持 8383B）；改为消除降噪热路径的每帧分配与三角往返：
+    - `audio/fft.ts` / `wasm/fft/index.ts` 新增零分配 `inverseInto()`、`getMagnitudeAndPhaseInto()`、`fromMagnitudeAndPhaseInto()`、`applySynthesisWindowInto()`（WASM 路径直接复用 arena 拷贝，JS 回退同步复用 scratch）。
+    - `audio/noise-reduction.ts` `SpectralNoiseReducer.processChannel()` 每声道预分配 frame/real/imag/reconstructed 缓冲与缓存 Hann 窗及平方窗（`ensureWindows()`），跨帧复用；直接按幅度增益缩放复频谱 bin（数学上等价于 magnitude→phase→reconstruct，省去每 bin 的 `atan2`/`cos`/`sin`），按 Hermitian 对称重建逆变换输入，Nyquist 置零与原实现一致；`learnNoiseProfile` 的 `extractFrame()` 复用窗口缓存。
+  - 实测（4s/48kHz mono，3 次平均）：优化前 41.85ms → 优化后 20.99ms，下降约 **49.8%**；`noise-reduction.test.ts` 2 tests 与 `wasm/fft/fft.test.ts` 通过，`pnpm -C packages/core typecheck` exit 0。
 
 - [~] **A3 ffmpeg.wasm：本地化与多线程**
   - 现状：`media/ffmpeg-fallback.ts:3` 仍从 unpkg CDN 取 core。
