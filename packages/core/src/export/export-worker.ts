@@ -22,7 +22,7 @@ interface WorkerMessage {
 }
 
 interface WorkerResponse {
-  type: "progress" | "complete" | "error" | "ready" | "frameProcessed" | "chunk";
+  type: "progress" | "complete" | "error" | "ready" | "frameProcessed" | "audioProcessed" | "chunk";
   progress?: number;
   phase?: string;
   currentFrame?: number;
@@ -36,6 +36,7 @@ interface WorkerResponse {
 }
 
 let mediabunny: typeof import("mediabunny") | null = null;
+let activeSettings: VideoExportSettings | null = null;
 let output: InstanceType<typeof import("mediabunny").Output> | null = null;
 let videoSource: InstanceType<typeof import("mediabunny").VideoSampleSource> | null = null;
 let audioSource: InstanceType<typeof import("mediabunny").AudioSampleSource> | null = null;
@@ -263,6 +264,8 @@ async function addAudio(audioData: {
       type: "error",
       error: error instanceof Error ? error.message : "Failed to encode audio",
     } as WorkerResponse);
+  } finally {
+    postMessage({ type: "audioProcessed" } as WorkerResponse);
   }
 }
 
@@ -353,12 +356,19 @@ self.onmessage = (event: MessageEvent<WorkerMessage>) => {
     case "init":
       if (settings && projectName) {
         cancelled = false;
+        activeSettings = settings;
         initialize(settings, projectName, streamMode);
       }
       break;
     case "addFrame":
-      if (frame !== undefined && frameIndex !== undefined && timestamp !== undefined && totalFrames !== undefined && settings) {
-        queueFrame(frame, frameIndex, timestamp, totalFrames, settings.frameRate);
+      if (frame !== undefined && frameIndex !== undefined && timestamp !== undefined && totalFrames !== undefined) {
+        const frameRate = settings?.frameRate ?? activeSettings?.frameRate;
+        if (frameRate !== undefined) {
+          queueFrame(frame, frameIndex, timestamp, totalFrames, frameRate);
+        } else {
+          frame.close();
+          postMessage({ type: "error", error: "Frame rate not initialized" } as WorkerResponse);
+        }
       }
       break;
     case "addAudio":

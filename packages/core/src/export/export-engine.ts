@@ -26,6 +26,7 @@ import { getWavEncoder } from "../wasm/wav";
 import { perfRecord } from "../perf";
 import type { EncoderBackend, EncoderBackendFactory } from "./encoder-backend";
 import { WebCodecsBackend } from "./webcodecs-backend";
+import { MediabunnyWorkerBackend } from "./mediabunny-worker-backend";
 import { resolveWebCodecsExportLimits } from "./webcodecs-limits";
 import { checkBrowserExportCapability, getVideoExportValidationError, getMissingExportMedia } from "./browser-capabilities";
 import { ExportGate, type ExportLease } from "./export-gate";
@@ -156,7 +157,9 @@ export class ExportEngine {
 
     const backend = encoderBackendFactory
       ? encoderBackendFactory(this.mediabunny)
-      : new WebCodecsBackend(this.mediabunny!);
+      : typeof Worker !== "undefined"
+        ? new MediabunnyWorkerBackend()
+        : new WebCodecsBackend(this.mediabunny!);
 
     if (backend.normalizesProResToH264 && fullSettings.codec === "prores") {
       return { success: false, error: this.createError("UNSUPPORTED_CODEC", "ProRes export requires the desktop encoder. Choose H.264 / MP4 for browser export.", "preparing") };

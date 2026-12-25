@@ -62,12 +62,18 @@
 
 ## P1 Web Worker：主线程卸载
 
-- [ ] **W1 接线导出 Worker**
+- [x] **W1 接线导出 Worker**
   - 现状：`export-worker.ts` 协议完整（init/addFrame/addAudio/finalize/cancel），但没有任何
     `new Worker`；实际编码在主线程完成。
   - 追加发现：该 worker 是 mediabunny 编码/封装实现，早于 `EncoderBackend` 抽象
     （`WebCodecsBackend`/原生后端）。接线前必须先决定它是**替代**还是**补位** backend，
     不能直接 `new Worker` 了事。
+  - 已落地（2026-12-25）：决策为 **Worker 优先、主线程补位**。新增 `export/mediabunny-worker-backend.ts`（实现 `EncoderBackend`）：
+    - `start()` 创建 `new Worker(new URL("./export-worker.ts", import.meta.url), { type: "module" })` 并发送 `init { useStreamTarget: true }`，等待 `ready`；
+    - `addVideoFrame()` 将 ImageBitmap transfer 给 worker 并逐帧等待 `frameProcessed` 背压（避免帧队列无限堆积），`addAudioBuffer()` 拷贝并 transfer 声道等待 `audioProcessed`；
+    - worker `chunk` 消息按 position 顺序 `seek+write` 到目标流并累计 `bytesWritten`，`finalize()` 等待 `complete` 且 chunk 全部落盘后 `terminate()`；`abort()` 发送 cancel/terminate 并拒绝所有等待中的 Promise；
+    - `export-worker.ts` 补充 `activeSettings`（避免每帧重复传 settings）、`audioProcessed` 回执与 `finally`；`export-engine.ts` 默认在 `typeof Worker !== "undefined"` 时使用 `MediabunnyWorkerBackend`，Node/无 Worker 环境回退 `WebCodecsBackend`（`setEncoderBackendFactory` 仍可注入自定义 backend）。
+  - 测试：新增 `mediabunny-worker-backend.test.ts` 2 tests（init/addFrame/addAudio/finalize 消息顺序与 transfer、chunk seek/write 位置、bytesWritten、terminate；abort 拒绝挂起帧并 terminate）；`pnpm -C packages/core exec vitest run src/export/mediabunny-worker-backend.test.ts src/export/export-engine.test.ts` → 2 files / 54 tests passed；`pnpm -C packages/core typecheck` exit 0。
 
 - [~] **W2 统一 Worker 池与帧环**
   - 现状：`rpc.ts` 已有桥接；`parallel-frame-decoder` 上限 4 个 worker。
