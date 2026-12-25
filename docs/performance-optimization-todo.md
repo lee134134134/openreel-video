@@ -13,13 +13,13 @@
 | --- | --- | --- |
 | Worker RPC 基础设施 | [~] | `packages/core/src/workers/rpc.ts`（请求/响应桥 + 主线程回退） |
 | 并行帧解码 | [~] | `packages/core/src/video/parallel-frame-decoder.ts`、`decode-worker.ts`（worker 数 ≤4，`hardwareConcurrency`） |
-| 导出 Worker | [ ] | `packages/core/src/export/export-worker.ts` 有完整消息协议，但全仓库未发现实例化点；`export-engine.ts:47` 只有字段，`:402` 只做 `terminate()` |
+| 导出 Worker | [x] | 已接线 W1：`export/mediabunny-worker-backend.ts` Worker 优先、主线程回退，支持帧/音频回执背压与流式 chunk 落盘；修复 Worker 内 `OfflineAudioContext` 与 `finalize()` 未关闭目标流问题 |
 | WASM DSP | [~] | `packages/core/src/wasm/`：FFT、WAV、BeatDetection、ColorGrade LUT（封送层已修复，带 parity 测试） |
 | WebGPU 合成/效果/放大 | [~] | `video/gpu-compositor.ts`、`webgpu-renderer-impl.ts`、`webgpu-effects-processor.ts`、`upscaling/upscaling-engine.ts` |
 | WebGL2 效果 | [~] | `video/video-effects-engine.ts:492`、`video/color-grading-engine.ts:326`、`motion/motion-shader-renderer.ts`（各自建上下文） |
 | AudioWorklet | [~] | `audio/effects-worklet-processor.ts`、`audio/realtime-processor.ts` |
 | COOP/COEP（多线程前提） | [x] | `apps/web/vite.config.ts:73-81`（dev/preview 已设 `Cross-Origin-*`） |
-| 性能基线/门禁 | [ ] | 只有 `apps/web/src/components/editor/timeline/Timeline.performance.test.tsx`；大量 `performance.now()` 但没有聚合报告 |
+| 性能基线/门禁 | [x] | V1：`packages/core/perf/` + `docs/perf-baseline/core-*.json` + `pnpm verify:perf`（10 项基准，15% 阈值门禁） |
 
 ## 1. 优先级与阶段
 

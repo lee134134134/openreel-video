@@ -21,9 +21,9 @@
 | 核心功能一：MD → 剧本 → 分镜 → 成片 | [x] | `apps/server/src/videogen/**`（plan/script/key-images/keyframe-animation/compose） |
 | 核心功能二：超长文章 → 口播稿 → 分片语音 | [x] | `apps/server/src/tts/**`（oralize、spoken-text、chunking、ledger、cache、quality） |
 | 核心功能三：口播视频 | [x]（轻量口播可用；重型口型驱动按“未配置”显式禁用） | `videogen/live.service.ts` + `apps/web/src/services/avatar-presenter/**`；`lipsync.json` 仍是占位模板，后端 409 拒绝派发、前端标注“口型驱动未配置” |
-| 自治基础设施：Agent 自主探查/补装 ComfyUI 插件 | [ ] | `videogen/comfyui/client.ts` 只有 `objectInfo()/health()/run()`，无安装/回滚能力 |
-| 非核心一：爆款复刻拆解落库（分镜节奏/运镜 → SQLite 爆款复刻库） | [ ] | 仅有发布指标 adapter scaffold（`docs/open-source-integration-todo.md` P2-2） |
-| 非核心二：爆款复刻（结构骨架 + 新主题 → 成片） | [ ] | 未发现对应服务 |
+| 自治基础设施：Agent 自主探查/补装 ComfyUI 插件 | [x] | 见 P1-C C1–C5：`GET /api/videogen/comfyui/environment`、install plan/受控执行/白名单/回滚/单测均已落地 |
+| 非核心一：爆款复刻拆解落库（分镜节奏/运镜 → SQLite 爆款复刻库） | [x] | 见 P0-A A1–A6：`reference_analyses` 表、`/api/reference/analyses`、爆款复刻面板与单测已完成 |
+| 非核心二：爆款复刻（结构骨架 + 新主题 → 成片） | [x] | 见 P0-B B1–B4：`/api/reference/remix/plan`、`/api/reference/remix/jobs`、前端一键复刻与单测已完成 |
 
 ## 1. 缺口与改造任务
 
