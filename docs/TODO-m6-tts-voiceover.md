@@ -45,8 +45,8 @@
 
 - [x] P1-1 口播一键编排（服务端）：`POST /api/tts/voiceover`（音频）、`/api/tts/voiceover/jobs`（长文后台 job）、`POST /api/videogen/voiceover`（=live 数字人口播任务）、`POST /api/videogen/voiceover/compose`（音频+人像→lipsync）、`POST /api/videogen/voiceover/run`（服务端一键：text→TTS→可选 lipsync，返回统一产物）；`factory voiceover --server` 单请求，默认 CLI 串联。长文断点续跑走 `/api/tts/jobs`。
 - [x] P1-2 lipsync 工作流模板：已提供 `apps/server/comfy-workflows/lipsync.README.md`（契约/验收）+ `lipsync.json.template`（token 占位骨架，明确需替换为真实 MuseTalk/Wav2Lip 节点）；`ComfyUIService.generateLipSync` 报错信息指向契约。仍需在真实 ComfyUI 环境导出可运行的 MuseTalk API 工作流。
-- [ ] P1-3 MuseTalk 接入说明（M6 指定优先）：在 `docs/local-stack.md` / 本清单补充 MuseTalk-MLX（Apple Silicon）或 MuseTalk ComfyUI 节点的安装/权重/工作流导出步骤；明确“先 30 秒样片再长片”。
-- [ ] P1-4 数字人预设与一致性：`LiveService` 人设/服装/场景预设抽到可配置 JSON（而非硬编码），支持用户上传参考脸的本地化落盘与复用。
+- [x] P1-3 MuseTalk 接入说明（M6 指定优先）：已在 `docs/local-stack.md` “口型驱动（MuseTalk）当前状态 → MuseTalk 接入步骤”补充路线 A（ComfyUI 口型节点安装/权重/API 工作流导出/`COMFYUI_LIPSYNC_WORKFLOW` 解锁）与路线 B（MuseTalk-MLX Apple Silicon），明确“先 30 秒样片再长片”及 `durationDriftSec/freezeRatio/blackRatio/warnings` 验收口径；未安装多 GB 权重期间保持 `lipSyncReady=false` + 409 + 前端禁用。
+- [x] P1-4 数字人预设与一致性：新增 `apps/server/config/digital-human-presets.json`（5 人设 / 5 服装 / 4 场景 + defaults），`LiveService` 从 JSON 读取（`LIVE_PRESETS_JSON` 可覆盖）并提供 `presets()/persona()/outfitPrompt()/scenePrompt()`；参考脸上传后经 `POST /api/videogen/live/faces`（或 `buildPlan` 自动）按内容 SHA1 落盘到 `<dataDir>/avatars/faces/` + `index.json` 复用，`GET /api/videogen/live/presets` 返回预设+已保存人脸；`LiveStudioPanel` 动态加载预设、场景下拉与“已保存人脸”复用。测试 `live.service.test.ts` 3 tests 通过，server/web typecheck exit 0。
 - [x] P1-5 口播质检门禁：`/api/videogen/lipsync` 与 `/api/videogen/voiceover/compose` 已做 ffprobe 时长+ffmpeg freeze/blackdetect 检查，返回 `videoDurationSec/audioDurationSec/durationDriftSec/freezeRatio/blackRatio/warnings`；漂移>1s、静止>20%、黑屏>5% 会给 warning（可用于上层门禁）。
 
 ## 4. P2（Web/产品体验）
@@ -108,3 +108,9 @@ curl -sS -X POST http://127.0.0.1:4000/api/videogen/lipsync \
   - `pnpm --filter @openreel/server typecheck` → exit 0（新增 voiceover 别名路由 + lipsync 报错文案后复验通过）
 - 产物路径（音频/视频/SRT/字幕）：本轮为配置/契约/脚本改造，未生成音视频产物（需本机 indexTTS2/ComfyUI 运行后用 `scripts/tts-smoke.mjs` 或 curl 验收）。
 - 未通过项与原因：未跑真实 TTS/lipsync 端到端（当前环境未确认 indexTTS2/ComfyUI/MuseTalk 工作流就绪）；lipsync 可执行模板待按实际节点导出。
+
+### 2026-12-25 补充执行记录（P1-3 / P1-4）
+
+- P1-3：`docs/local-stack.md` 已补充 MuseTalk 接入步骤（ComfyUI 节点路线 A / MuseTalk-MLX 路线 B、权重与 API 工作流导出、`COMFYUI_LIPSYNC_WORKFLOW` 解锁、30 秒样片验收口径）；未安装多 GB 模型期间仍保持 `lipSyncReady=false` / 409 / 前端禁用。
+- P1-4：新增 `apps/server/config/digital-human-presets.json`；`LiveService` 从 JSON 加载预设（`LIVE_PRESETS_JSON` 可覆盖），新增 `GET /api/videogen/live/presets`、`POST /api/videogen/live/faces`；参考脸按 SHA1 落盘到 `<dataDir>/avatars/faces/` + `index.json` 复用；`LiveStudioPanel` 动态预设、场景下拉、已保存人脸复用。
+- 验证：`pnpm -C apps/server exec vitest run src/videogen/live.service.test.ts` → 3 tests passed；`pnpm -C apps/server typecheck`、`pnpm -C apps/web typecheck` exit 0；真实 API：`GET /api/videogen/live/presets` 返回预设，`POST /api/videogen/live/faces` 落盘 `58aa26de6132-m6-face-test.png`，再次查询 `faces=1`。

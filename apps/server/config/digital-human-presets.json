@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "defaults": {
+    "person": "pro-host-f",
+    "outfit": "casual",
+    "scene": "studio"
+  },
+  "personas": {
+    "pro-host-f": {
+      "label": "职业主播（女）",
+      "name": "职业主播（女）",
+      "appearance": "female professional host, 28-35 years old, natural makeup, neat hairstyle, confident friendly smile",
+      "voiceId": "default",
+      "scene": "studio"
+    },
+    "pro-host-m": {
+      "label": "职业主播（男）",
+      "name": "职业主播（男）",
+      "appearance": "male professional host, 30-40 years old, neat short hair, calm confident expression",
+      "voiceId": "default",
+      "scene": "studio"
+    },
+    "blogger-casual": {
+      "label": "生活博主",
+      "name": "生活博主",
+      "appearance": "young lifestyle blogger, friendly relaxed vibe, natural makeup, approachable smile",
+      "voiceId": "default",
+      "scene": "living"
+    },
+    "tech-reviewer": {
+      "label": "科技测评博主",
+      "name": "科技测评博主",
+      "appearance": "tech reviewer, smart casual look, focused and clear expression, modern creator style",
+      "voiceId": "default",
+      "scene": "tech-desk"
+    },
+    "course-teacher": {
+      "label": "课程讲师",
+      "name": "课程讲师",
+      "appearance": "knowledgeable teacher, trustworthy and friendly, clear expression, professional educator",
+      "voiceId": "default",
+      "scene": "classroom"
+    }
+  },
+  "outfits": {
+    "casual": {
+      "label": "休闲",
+      "prompt": "casual modern outfit, clean t-shirt and jacket, natural everyday style"
+    },
+    "business": {
+      "label": "商务",
+      "prompt": "professional business suit, neat formal outfit, confident host look"
+    },
+    "street": {
+      "label": "潮流街头",
+      "prompt": "trendy streetwear outfit, stylish layered clothing, urban fashion"
+    },
+    "tech": {
+      "label": "科技主播",
+      "prompt": "smart casual tech host outfit, minimalist modern clothing"
+    },
+    "traditional": {
+      "label": "新中式",
+      "prompt": "elegant traditional Chinese clothing, tasteful modern-traditional style"
+    }
+  },
+  "scenes": {
+    "studio": {
+      "label": "清洁演播室",
+      "prompt": "clean studio background, soft cinematic key light, modern news desk vibe"
+    },
+    "living": {
+      "label": "温馨客厅",
+      "prompt": "cozy living room background, warm daylight, casual lifestyle atmosphere"
+    },
+    "tech-desk": {
+      "label": "科技桌面",
+      "prompt": "modern desk setup background, soft RGB accent light, clean tech studio"
+    },
+    "classroom": {
+      "label": "教室/办公室",
+      "prompt": "minimal classroom/office background, bright even lighting, clean educational setting"
+    }
+  }
+}

@@ -98,6 +98,27 @@ export class VideogenController {
     return await this.videogen.get(job.id);
   }
 
+  /** 数字人预设（人设/服装/场景）+ 已保存参考脸列表。 */
+  @Get("live/presets")
+  livePresets(): unknown {
+    return { presets: this.live.presets(), faces: this.live.listReferenceFaces() };
+  }
+
+  /** 把上传的参考脸保存到本地头像库，后续可直接复用。 */
+  @Post("live/faces")
+  async saveLiveFace(@Body() body: { url?: string; uploadId?: string; name?: string }): Promise<unknown> {
+    let source: string | null = null;
+    if (body?.uploadId) {
+      source = (await this.storage.get(String(body.uploadId))).path;
+    } else {
+      const ref = String(body?.url ?? "").trim();
+      if (!ref) throw new BadRequestException("url 或 uploadId 不能为空");
+      source = this.resolveMediaPath(ref);
+    }
+    if (!source || !fs.existsSync(source)) throw new NotFoundException("参考脸文件不存在");
+    return this.live.saveReferenceFace(source, body?.name);
+  }
+
   /** PPT + 口播：Markdown → 一屏一观点的幻灯片分镜（要点 + 口播稿）→ 可排队成片。 */
   @Post("ppt")
   async createPpt(

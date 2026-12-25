@@ -6,28 +6,60 @@ import { uploadSourceFile } from "../../../services/server-ai/agents";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { useSkillsStore } from "../../../stores/skills-store";
 
-const OUTFITS = [
-  { id: "casual", label: "休闲" },
-  { id: "business", label: "商务" },
-  { id: "street", label: "潮流街头" },
-  { id: "tech", label: "科技主播" },
-  { id: "traditional", label: "新中式" },
-];
+interface PresetOption {
+  id: string;
+  label: string;
+}
 
-const PERSONAS = [
-  { id: "pro-host-f", label: "职业主播（女）" },
-  { id: "pro-host-m", label: "职业主播（男）" },
-  { id: "blogger-casual", label: "生活博主" },
-  { id: "tech-reviewer", label: "科技测评博主" },
-  { id: "course-teacher", label: "课程讲师" },
-];
+interface LivePresets {
+  defaults: { person: string; outfit: string; scene: string };
+  personas: PresetOption[];
+  outfits: PresetOption[];
+  scenes: PresetOption[];
+}
+
+interface SavedFace {
+  id: string;
+  name: string;
+  file: string;
+  url: string;
+  byteSize: number;
+  createdAt: string;
+}
+
+const DEFAULT_PRESETS: LivePresets = {
+  defaults: { person: "pro-host-f", outfit: "casual", scene: "studio" },
+  personas: [
+    { id: "pro-host-f", label: "职业主播（女）" },
+    { id: "pro-host-m", label: "职业主播（男）" },
+    { id: "blogger-casual", label: "生活博主" },
+    { id: "tech-reviewer", label: "科技测评博主" },
+    { id: "course-teacher", label: "课程讲师" },
+  ],
+  outfits: [
+    { id: "casual", label: "休闲" },
+    { id: "business", label: "商务" },
+    { id: "street", label: "潮流街头" },
+    { id: "tech", label: "科技主播" },
+    { id: "traditional", label: "新中式" },
+  ],
+  scenes: [
+    { id: "studio", label: "清洁演播室" },
+    { id: "living", label: "温馨客厅" },
+    { id: "tech-desk", label: "科技桌面" },
+    { id: "classroom", label: "教室/办公室" },
+  ],
+};
 
 export function LiveStudioPanel(): JSX.Element {
   const projectId = useProjectStore((s) => s.project.id);
   const loadJobs = useVideogenJobsStore((s) => s.loadJobs);
   const [face, setFace] = useState<{ name: string; url: string } | null>(null);
-  const [person, setPerson] = useState("pro-host-f");
-  const [outfit, setOutfit] = useState("casual");
+  const [presets, setPresets] = useState<LivePresets>(DEFAULT_PRESETS);
+  const [savedFaces, setSavedFaces] = useState<SavedFace[]>([]);
+  const [person, setPerson] = useState(DEFAULT_PRESETS.defaults.person);
+  const [outfit, setOutfit] = useState(DEFAULT_PRESETS.defaults.outfit);
+  const [scene, setScene] = useState(DEFAULT_PRESETS.defaults.scene);
   const [text, setText] = useState("");
   const [aspect, setAspect] = useState<"9:16" | "16:9" | "1:1">("9:16");
   const [busy, setBusy] = useState(false);
@@ -49,12 +81,44 @@ export function LiveStudioPanel(): JSX.Element {
     return () => { cancelled = true; };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest<{ presets?: Partial<LivePresets>; faces?: SavedFace[] }>("/videogen/live/presets")
+      .then((data) => {
+        if (cancelled) return;
+        const next = data.presets;
+        if (next?.personas?.length && next?.outfits?.length && next?.scenes?.length && next.defaults) {
+          setPresets({
+            defaults: next.defaults,
+            personas: next.personas,
+            outfits: next.outfits,
+            scenes: next.scenes,
+          });
+          setPerson((current) => next.personas!.some((p) => p.id === current) ? current : next.defaults!.person);
+          setOutfit((current) => next.outfits!.some((o) => o.id === current) ? current : next.defaults!.outfit);
+          setScene((current) => next.scenes!.some((s) => s.id === current) ? current : next.defaults!.scene);
+        }
+        if (Array.isArray(data.faces)) setSavedFaces(data.faces);
+      })
+      .catch(() => { /* fall back to built-in presets */ });
+    return () => { cancelled = true; };
+  }, []);
+
   const pickFace = async (file: File | null) => {
     if (!file) return;
     setBusy(true); setError(null);
     try {
       const up = await uploadSourceFile(file);
-      setFace({ name: up.filename, url: up.url });
+      try {
+        const saved = await apiRequest<SavedFace>("/videogen/live/faces", {
+          method: "POST",
+          body: JSON.stringify({ url: up.url, name: up.filename }),
+        });
+        setSavedFaces((current) => [saved, ...current.filter((item) => item.id !== saved.id)]);
+        setFace({ name: saved.name, url: saved.url });
+      } catch {
+        setFace({ name: up.filename, url: up.url });
+      }
     } catch (e) { setError(e instanceof Error ? e.message : "上传失败"); }
     finally { setBusy(false); }
   };
@@ -75,6 +139,7 @@ export function LiveStudioPanel(): JSX.Element {
           faceImage: face?.url,
           person,
           outfit,
+          scene,
           aspectRatio: aspect,
           projectId,
           skills: useSkillsStore.getState().activeSkillInputs("oral"),
@@ -91,7 +156,7 @@ export function LiveStudioPanel(): JSX.Element {
     <div className="space-y-3 text-[11px]">
       <div>
         <div className="font-medium text-fg">数字人成片</div>
-        <p className="mt-1 leading-relaxed text-fg-muted">上传人脸照 + 选择服装风格，输入文案/MD后自动生成口播视频（分段生成，可预览）。本机CPU模式：720p短段优先。</p>
+        <p className="mt-1 leading-relaxed text-fg-muted">上传人脸照 + 选择服装风格，输入文案/MD后自动生成口播视频（分段生成，可预览）。本机 M6：默认生成 480p 审片成片，审核通过后再转 720p 发布版。</p>
         {lipSync && !lipSync.ready && (
           <div role="note" aria-label="口型驱动未配置" className="mt-2 rounded border border-status-warning/30 bg-status-warning/10 px-2 py-1 text-[10px] leading-relaxed text-fg-muted">
             口型驱动（MuseTalk）：未配置 — 已禁止派发占位口型工作流；当前使用参考人像 + 分镜 I2V/TTS 生成演示型口播。
@@ -114,22 +179,44 @@ export function LiveStudioPanel(): JSX.Element {
           {face && <span className="inline-flex items-center gap-1 rounded bg-bg-2 px-2 py-1 text-fg-muted">{face.name}<button type="button" onClick={() => setFace(null)}><X size={10}/></button></span>}
           <input ref={faceRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => { void pickFace(e.target.files?.[0] ?? null); e.target.value=""; }} />
         </div>
+        {savedFaces.length > 0 && (
+          <select
+            aria-label="已保存人脸"
+            value={face ? savedFaces.find((item) => item.url === face.url)?.id ?? "" : ""}
+            onChange={(e) => {
+              const picked = savedFaces.find((item) => item.id === e.target.value);
+              setFace(picked ? { name: picked.name, url: picked.url } : null);
+            }}
+            className="mt-1 w-full rounded border border-border bg-bg-2 px-2 py-1.5"
+          >
+            <option value="">选择已保存人脸…</option>
+            {savedFaces.map((item) => (
+              <option key={item.id} value={item.id}>{item.name}</option>
+            ))}
+          </select>
+        )}
       </div>
 
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1">
           <div className="text-fg-muted">推荐人物（形象预设）</div>
           <select value={person} onChange={(e) => setPerson(e.target.value)} className="w-full rounded border border-border bg-bg-2 px-2 py-1.5">
-            {PERSONAS.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
+            {presets.personas.map(p => <option key={p.id} value={p.id}>{p.label}</option>)}
           </select>
         </label>
         <label className="space-y-1">
           <div className="text-fg-muted">服装/风格（自动换装）</div>
           <select value={outfit} onChange={(e) => setOutfit(e.target.value)} className="w-full rounded border border-border bg-bg-2 px-2 py-1.5">
-            {OUTFITS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+            {presets.outfits.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
         </label>
       </div>
+      <label className="space-y-1 block">
+        <div className="text-fg-muted">场景/背景</div>
+        <select aria-label="场景/背景" value={scene} onChange={(e) => setScene(e.target.value)} className="w-full rounded border border-border bg-bg-2 px-2 py-1.5">
+          {presets.scenes.map(s => <option key={s.id} value={s.id}>{s.label}</option>)}
+        </select>
+      </label>
       <label className="space-y-1 block">
         <div className="text-fg-muted">画幅</div>
         <select value={aspect} onChange={(e) => setAspect(e.target.value as "9:16" | "16:9" | "1:1")} className="w-full rounded border border-border bg-bg-2 px-2 py-1.5">

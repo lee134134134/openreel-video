@@ -412,6 +412,20 @@ ComfyUI 只使用公开 HTTP API（`/system_stats`、`/object_info`、`/prompt`�
   生成演示型口播。按 `apps/server/comfy-workflows/lipsync.README.md` 导出真实工作流并设置
   `COMFYUI_LIPSYNC_WORKFLOW` 后自动解锁。
 
+### MuseTalk 接入步骤（M6 优先，先 30 秒样片再长片）
+
+> 下列为需要用户确认后执行的多 GB 安装步骤（本仓库不内置 MuseTalk 权重/节点）；未安装时保持上面的 409/禁用状态。
+
+1. **路线 A：ComfyUI 口型节点（推荐，与现有 `/api/videogen/lipsync` 直接衔接）**
+   - 将 MuseTalk/Wav2Lip 类 ComfyUI 自定义节点放入 `/Volumes/HD/ComfyUI/custom_nodes/`（网络受限时用 `codeload.github.com` zip 或白名单 `comfy_auto_install_deps`），按节点 README 在 ComfyUI venv 安装依赖并重启 `:8188`。
+   - 权重放到节点约定目录（通常在 ComfyUI `models/` 下的 musetalk / sd-vae / whisper / dwpose / face-parse 子目录，数 GB；建议用 `aria2c` 从 hf-mirror 下载并核对 README 文件清单）。
+   - 在 ComfyUI 里手动跑通「人像图 + 音频 → 口型视频」并 **Export (API)** 为 `apps/server/comfy-workflows/lipsync.json`，保留 `lipsync.README.md` 约定 token（`__IMAGE__` / `__AUDIO__` / `__FPS__` 等；输出节点用 SaveVideo/VHS_VideoCombine 均可）。
+   - 设置 `COMFYUI_LIPSYNC_WORKFLOW=/abs/path/lipsync.json` 或替换默认文件，重启 API；`GET /api/videogen/comfyui/environment` 应返回 `lipSyncReady=true`。
+2. **路线 B：MuseTalk-MLX（Apple Silicon 原生）**
+   - 在独立 venv 安装 MuseTalk-MLX 及其 MLX/ffmpeg 依赖与权重（约数 GB），用其 CLI/服务先离线生成 30 秒样片；再按 `lipsync.README.md` 的 token 契约套一层工作流/脚本，或把结果经 `/api/files/` 回填到口播编排。
+3. **验收口径**：先做 30 秒口播样片，检查口型同步、音画时长偏差 ≤1s、无黑帧/长冻帧（`POST /api/videogen/lipsync` 返回 `durationDriftSec/freezeRatio/blackRatio/warnings`），通过后再做长片。
+4. **数字人预设配置**：`apps/server/config/digital-human-presets.json`（人设/服装/场景预设，`LIVE_PRESETS_JSON` 可覆盖）；`GET /api/videogen/live/presets` 返回预设与已保存参考脸，`POST /api/videogen/live/faces` 将上传参考脸落盘到 `<dataDir>/avatars/faces/` 并复用。
+
 ## 外部依赖与离线边界
 
 | 依赖 | 当前用途 | 离线/纯本地替代 |
