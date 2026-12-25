@@ -59,8 +59,19 @@ export class WebGPURenderer implements Renderer {
 
   // Uniform buffers
   private layerUniformBuffer: GPUBuffer | null = null;
-  private transformUniformBuffer: GPUBuffer | null = null;
-  private borderRadiusUniformBuffer: GPUBuffer | null = null;
+  // Per-layer uniform buffer slots + cached bind groups, reused across frames
+  // so a multi-layer composite allocates nothing per frame (G1). Distinct
+  // buffers per layer also prevent queue.writeBuffer overwriting earlier
+  // layers' transforms before the render pass executes.
+  private transformUniformBuffers: GPUBuffer[] = [];
+  private transformUniformBindGroups: GPUBindGroup[] = [];
+  private borderRadiusUniformBuffers: GPUBuffer[] = [];
+  private borderRadiusUniformBindGroups: GPUBindGroup[] = [];
+  private compositeUniformBindGroup: GPUBindGroup | null = null;
+  private textureViews = new WeakMap<GPUTexture, GPUTextureView>();
+  private transformTextureBindGroups = new WeakMap<GPUTexture, GPUBindGroup>();
+  private borderRadiusTextureBindGroups = new WeakMap<GPUTexture, GPUBindGroup>();
+  private compositeTextureBindGroups = new WeakMap<GPUTexture, GPUBindGroup>();
 
   // Sampler for texture sampling
   private textureSampler: GPUSampler | null = null;
@@ -320,18 +331,18 @@ export class WebGPURenderer implements Renderer {
       size: 32,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.transformUniformBuffer = this.device.createBuffer({
-      label: "Transform Uniform Buffer",
-      size: 96,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
-
-    // Border radius uniform buffer (80 bytes: 64 for matrix + 16 for params)
-    this.borderRadiusUniformBuffer = this.device.createBuffer({
-      label: "Border Radius Uniform Buffer",
-      size: 80,
-      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
+    // Transform / border-radius uniform buffers are allocated lazily per
+    // layer slot and cached, together with their bind groups and texture
+    // views, so steady-state compositing reuses every GPU object.
+    this.transformUniformBuffers = [];
+    this.transformUniformBindGroups = [];
+    this.borderRadiusUniformBuffers = [];
+    this.borderRadiusUniformBindGroups = [];
+    this.compositeUniformBindGroup = null;
+    this.textureViews = new WeakMap();
+    this.transformTextureBindGroups = new WeakMap();
+    this.borderRadiusTextureBindGroups = new WeakMap();
+    this.compositeTextureBindGroups = new WeakMap();
   }
 
   private createTextureSampler(): void {
@@ -560,13 +571,20 @@ export class WebGPURenderer implements Renderer {
     this.readbackBufferSize = 0;
     this.readbackBufferIndex = 0;
 
-    // Destroy uniform buffers
+    // Destroy uniform buffers and cached bind groups
     this.layerUniformBuffer?.destroy();
-    this.transformUniformBuffer?.destroy();
-    this.borderRadiusUniformBuffer?.destroy();
     this.layerUniformBuffer = null;
-    this.transformUniformBuffer = null;
-    this.borderRadiusUniformBuffer = null;
+    for (const buffer of this.transformUniformBuffers) buffer.destroy();
+    for (const buffer of this.borderRadiusUniformBuffers) buffer.destroy();
+    this.transformUniformBuffers = [];
+    this.transformUniformBindGroups = [];
+    this.borderRadiusUniformBuffers = [];
+    this.borderRadiusUniformBindGroups = [];
+    this.compositeUniformBindGroup = null;
+    this.textureViews = new WeakMap();
+    this.transformTextureBindGroups = new WeakMap();
+    this.borderRadiusTextureBindGroups = new WeakMap();
+    this.compositeTextureBindGroups = new WeakMap();
     this.compositePipeline = null;
     this.transformPipeline = null;
     this.borderRadiusPipeline = null;
@@ -727,9 +745,86 @@ export class WebGPURenderer implements Renderer {
     return buffer;
   }
 
+  /** Cache one GPUTextureView per sampled GPU texture (G1). */
+  private getTextureView(texture: GPUTexture): GPUTextureView {
+    let view = this.textureViews.get(texture);
+    if (!view) {
+      view = texture.createView();
+      this.textureViews.set(texture, view);
+    }
+    return view;
+  }
+
+  private getCachedTextureBindGroup(
+    cache: WeakMap<GPUTexture, GPUBindGroup>,
+    layout: GPUBindGroupLayout,
+    label: string,
+    texture: GPUTexture,
+  ): GPUBindGroup {
+    let bindGroup = cache.get(texture);
+    if (!bindGroup) {
+      bindGroup = this.device!.createBindGroup({
+        label,
+        layout,
+        entries: [
+          { binding: 0, resource: this.textureSampler! },
+          { binding: 1, resource: this.getTextureView(texture) },
+        ],
+      });
+      cache.set(texture, bindGroup);
+    }
+    return bindGroup;
+  }
+
+  /** Lazily allocate a per-layer slot (uniform buffer + bind group) and reuse it. */
+  private ensureLayerUniformSlot(
+    slot: number,
+    kind: "transform" | "borderRadius",
+  ): { buffer: GPUBuffer; bindGroup: GPUBindGroup } | null {
+    const layout =
+      kind === "transform"
+        ? this.transformUniformLayout
+        : this.borderRadiusUniformLayout;
+    if (!this.device || !layout) return null;
+    const buffers =
+      kind === "transform"
+        ? this.transformUniformBuffers
+        : this.borderRadiusUniformBuffers;
+    const bindGroups =
+      kind === "transform"
+        ? this.transformUniformBindGroups
+        : this.borderRadiusUniformBindGroups;
+    let buffer = buffers[slot];
+    if (!buffer) {
+      buffer = this.device.createBuffer({
+        label:
+          kind === "transform"
+            ? `Transform Uniform Buffer ${slot}`
+            : `Border Radius Uniform Buffer ${slot}`,
+        size: kind === "transform" ? 96 : 80,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      });
+      buffers[slot] = buffer;
+    }
+    let bindGroup = bindGroups[slot];
+    if (!bindGroup) {
+      bindGroup = this.device.createBindGroup({
+        label:
+          kind === "transform"
+            ? `Transform Uniform Bind Group ${slot}`
+            : `Border Radius Uniform Bind Group ${slot}`,
+        layout,
+        entries: [{ binding: 0, resource: { buffer } }],
+      });
+      bindGroups[slot] = bindGroup;
+    }
+    return { buffer, bindGroup };
+  }
+
   private renderLayersToPass(renderPass: GPURenderPassEncoder): void {
     if (!this.device || !this.textureSampler) return;
 
+    let slot = 0;
     for (const layer of this.layers) {
       // Skip if texture is not a GPUTexture
       if (!layer.texture || !("createView" in layer.texture)) {
@@ -748,9 +843,11 @@ export class WebGPURenderer implements Renderer {
 
       // Choose pipeline based on whether border radius is needed
       if (hasBorderRadius && this.borderRadiusPipeline) {
-        this.renderLayerWithBorderRadius(renderPass, processedTexture, layer);
+        this.renderLayerWithBorderRadius(renderPass, processedTexture, layer, slot);
+        slot += 1;
       } else if (this.transformPipeline) {
-        this.renderLayerWithTransform(renderPass, processedTexture, layer);
+        this.renderLayerWithTransform(renderPass, processedTexture, layer, slot);
+        slot += 1;
       }
     }
   }
@@ -759,17 +856,19 @@ export class WebGPURenderer implements Renderer {
     renderPass: GPURenderPassEncoder,
     texture: GPUTexture,
     layer: RenderLayer,
+    slot: number,
   ): void {
     if (
       !this.device ||
       !this.transformPipeline ||
-      !this.transformUniformBuffer ||
       !this.transformUniformLayout ||
       !this.transformTextureLayout ||
       !this.textureSampler
     ) {
       return;
     }
+    const uniformSlot = this.ensureLayerUniformSlot(slot, "transform");
+    if (!uniformSlot) return;
     const matrix = createTransformMatrix(
       layer.transform.position,
       layer.transform.scale,
@@ -785,28 +884,18 @@ export class WebGPURenderer implements Renderer {
       layer.transform.crop,
     );
     this.device.queue.writeBuffer(
-      this.transformUniformBuffer,
+      uniformSlot.buffer,
       0,
       uniformData.buffer as ArrayBuffer,
     );
-    const uniformBindGroup = this.device.createBindGroup({
-      label: "Transform Uniform Bind Group",
-      layout: this.transformUniformLayout,
-      entries: [
-        { binding: 0, resource: { buffer: this.transformUniformBuffer } },
-      ],
-    });
-
-    const textureBindGroup = this.device.createBindGroup({
-      label: "Transform Texture Bind Group",
-      layout: this.transformTextureLayout,
-      entries: [
-        { binding: 0, resource: this.textureSampler },
-        { binding: 1, resource: texture.createView() },
-      ],
-    });
+    const textureBindGroup = this.getCachedTextureBindGroup(
+      this.transformTextureBindGroups,
+      this.transformTextureLayout,
+      "Transform Texture Bind Group",
+      texture,
+    );
     renderPass.setPipeline(this.transformPipeline);
-    renderPass.setBindGroup(0, uniformBindGroup);
+    renderPass.setBindGroup(0, uniformSlot.bindGroup);
     renderPass.setBindGroup(1, textureBindGroup);
 
     // Draw quad (6 vertices for 2 triangles)
@@ -817,17 +906,19 @@ export class WebGPURenderer implements Renderer {
     renderPass: GPURenderPassEncoder,
     texture: GPUTexture,
     layer: RenderLayer,
+    slot: number,
   ): void {
     if (
       !this.device ||
       !this.borderRadiusPipeline ||
-      !this.borderRadiusUniformBuffer ||
       !this.borderRadiusUniformLayout ||
       !this.borderRadiusTextureLayout ||
       !this.textureSampler
     ) {
       return;
     }
+    const uniformSlot = this.ensureLayerUniformSlot(slot, "borderRadius");
+    if (!uniformSlot) return;
     const matrix = createTransformMatrix(
       layer.transform.position,
       layer.transform.scale,
@@ -845,28 +936,18 @@ export class WebGPURenderer implements Renderer {
     uniformData[19] = 0.01; // smoothness for anti-aliasing
 
     this.device.queue.writeBuffer(
-      this.borderRadiusUniformBuffer,
+      uniformSlot.buffer,
       0,
       uniformData.buffer as ArrayBuffer,
     );
-    const uniformBindGroup = this.device.createBindGroup({
-      label: "Border Radius Uniform Bind Group",
-      layout: this.borderRadiusUniformLayout,
-      entries: [
-        { binding: 0, resource: { buffer: this.borderRadiusUniformBuffer } },
-      ],
-    });
-
-    const textureBindGroup = this.device.createBindGroup({
-      label: "Border Radius Texture Bind Group",
-      layout: this.borderRadiusTextureLayout,
-      entries: [
-        { binding: 0, resource: this.textureSampler },
-        { binding: 1, resource: texture.createView() },
-      ],
-    });
+    const textureBindGroup = this.getCachedTextureBindGroup(
+      this.borderRadiusTextureBindGroups,
+      this.borderRadiusTextureLayout,
+      "Border Radius Texture Bind Group",
+      texture,
+    );
     renderPass.setPipeline(this.borderRadiusPipeline);
-    renderPass.setBindGroup(0, uniformBindGroup);
+    renderPass.setBindGroup(0, uniformSlot.bindGroup);
     renderPass.setBindGroup(1, textureBindGroup);
 
     // Draw quad (6 vertices for 2 triangles)
@@ -886,28 +967,29 @@ export class WebGPURenderer implements Renderer {
     }
 
     const frameBuffer = this.frameBuffers[this.currentFrameBuffer];
+    if (!frameBuffer) return;
     const uniformData = createLayerUniformsBuffer(1.0);
     this.device.queue.writeBuffer(
       this.layerUniformBuffer,
       0,
       uniformData.buffer as ArrayBuffer,
     );
-    const uniformBindGroup = this.device.createBindGroup({
-      label: "Composite Uniform Bind Group",
-      layout: this.compositeUniformLayout,
-      entries: [{ binding: 0, resource: { buffer: this.layerUniformBuffer } }],
-    });
+    if (!this.compositeUniformBindGroup) {
+      this.compositeUniformBindGroup = this.device.createBindGroup({
+        label: "Composite Uniform Bind Group",
+        layout: this.compositeUniformLayout,
+        entries: [{ binding: 0, resource: { buffer: this.layerUniformBuffer } }],
+      });
+    }
 
-    const textureBindGroup = this.device.createBindGroup({
-      label: "Composite Texture Bind Group",
-      layout: this.compositeTextureLayout,
-      entries: [
-        { binding: 0, resource: this.textureSampler },
-        { binding: 1, resource: frameBuffer.createView() },
-      ],
-    });
+    const textureBindGroup = this.getCachedTextureBindGroup(
+      this.compositeTextureBindGroups,
+      this.compositeTextureLayout,
+      "Composite Texture Bind Group",
+      frameBuffer,
+    );
     renderPass.setPipeline(this.compositePipeline);
-    renderPass.setBindGroup(0, uniformBindGroup);
+    renderPass.setBindGroup(0, this.compositeUniformBindGroup);
     renderPass.setBindGroup(1, textureBindGroup);
 
     // Draw full-screen triangle (3 vertices)

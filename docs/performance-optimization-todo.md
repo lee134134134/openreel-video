@@ -159,11 +159,17 @@
 
 ## P3 WebGPU / WebGL 热路径
 
-- [ ] **G1 WebGPU 合成器批处理**
+- [x] **G1 WebGPU 合成器批处理**
   - 路径：`video/gpu-compositor.ts`、`webgpu-renderer-impl.ts`。
   - 方案：复用 uniform buffer / bind group / render pass；合并同材质 draw call；
     每帧不新建 buffer；`texture-cache.ts` 的 LRU 与 GPU 内存预算联动。
   - 验收：合成 1080p 多图层帧耗时下降 ≥30%，GPU 资源数稳定不增长。
+  - 已实现（2026-12-25）：`webgpu-renderer-impl.ts` 移除每帧/每层 `createBindGroup` 与单一共享 `transformUniformBuffer`：
+    - 新增按图层槽位的 uniform 池 `transformUniformBuffers` / `borderRadiusUniformBuffers` 与对应 `*UniformBindGroups`，经 `ensureLayerUniformSlot(slot, kind)` 懒创建并跨帧复用；不同图层写各自槽位，顺带修复原先单 buffer 被最后一层 `writeBuffer` 覆盖的隐患。
+    - 纹理视图 `textureViews`、transform/border-radius/composite 纹理 bind group 按 `GPUTexture` 用 `WeakMap` 缓存（`getTextureView` / `getCachedTextureBindGroup`），纹理释放后自动可回收。
+    - composite uniform bind group 缓存到 `compositeUniformBindGroup`；`createUniformBuffers()` 初始化池结构，`destroy()` 销毁全部池 buffer 并重置缓存与 WeakMap。
+    - 验收注：自动化已覆盖稳态零新增 buffer/bindGroup/view 与多图层 uniform 槽位独立；1080p 多图层真实帧耗时 -30% 采样待浏览器压测，texture-cache LRU/预算联动已有 `TextureCache` 既有实现。
+  - 测试：`webgpu-renderer-lifecycle.test.ts` 新增 G1 用例（两层首帧建 2 个 96B uniform buffer / 4 个 bind group / 2 个 view，第二帧不再分配且两图层 writeBuffer 目标不同，destroy 释放全部）；`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts` → 6 tests passed，`pnpm -C packages/core typecheck` exit 0。
 
 - [x] **G2 导出 GPU 回读零停顿**
   - 方案：`copyTextureToBuffer` + 池化 staging buffer；`mapAsync` 双缓冲，避免每帧等待；

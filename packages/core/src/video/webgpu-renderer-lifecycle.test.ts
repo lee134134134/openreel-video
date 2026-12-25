@@ -170,6 +170,114 @@ describe("WebGPURenderer lifecycle", () => {
     }
   });
 
+  it("reuses per-layer uniform buffers, bind groups and texture views across frames (G1)", () => {
+    vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
+    vi.stubGlobal("GPUBufferUsage", { COPY_DST: 8, MAP_READ: 1, UNIFORM: 64 });
+    const buffers: Array<{ size: number; destroy: ReturnType<typeof vi.fn> }> = [];
+    const writeBuffer = vi.fn();
+    const device = {
+      lost: new Promise<GPUDeviceLostInfo>(() => undefined),
+      destroy: vi.fn(),
+      queue: { writeBuffer },
+      createBuffer: vi.fn((desc: { size: number }) => {
+        const buffer = { size: desc.size, destroy: vi.fn() };
+        buffers.push(buffer);
+        return buffer;
+      }),
+      createBindGroup: vi.fn((desc: { label: string }) => ({ label: desc.label })),
+    } as unknown as GPUDevice;
+    const renderer = new WebGPURenderer({
+      canvas: {} as HTMLCanvasElement,
+      width: 1280,
+      height: 720,
+    });
+    const makeTexture = () => ({ createView: vi.fn(() => ({})) });
+    const textureA = makeTexture();
+    const textureB = makeTexture();
+    const layers = [textureA, textureB].map((texture, index) => ({
+      texture,
+      transform: {
+        position: { x: index * 10, y: 0 },
+        scale: { x: 1, y: 1 },
+        rotation: 0,
+        anchor: { x: 0.5, y: 0.5 },
+        opacity: 1,
+      },
+      effects: [],
+      opacity: 1,
+      borderRadius: 0,
+    }));
+    const renderPass = {
+      setPipeline: vi.fn(),
+      setBindGroup: vi.fn(),
+      draw: vi.fn(),
+    };
+    const layerUniformBuffer = { size: 32, destroy: vi.fn() };
+    const frameBuffer = {
+      createView: vi.fn(() => ({})),
+      destroy: vi.fn(),
+    };
+    const internal = renderer as unknown as {
+      device: GPUDevice | null;
+      textureSampler: GPUSampler | null;
+      transformPipeline: GPURenderPipeline | null;
+      transformUniformLayout: GPUBindGroupLayout | null;
+      transformTextureLayout: GPUBindGroupLayout | null;
+      layerUniformBuffer: GPUBuffer | null;
+      frameBuffers: GPUTexture[];
+      currentFrameBuffer: number;
+      layers: unknown[];
+      transformUniformBuffers: GPUBuffer[];
+      transformUniformBindGroups: GPUBindGroup[];
+      renderLayersToPass: (pass: GPURenderPassEncoder) => void;
+    };
+    internal.device = device;
+    internal.textureSampler = {} as GPUSampler;
+    internal.transformPipeline = {} as GPURenderPipeline;
+    internal.transformUniformLayout = {} as GPUBindGroupLayout;
+    internal.transformTextureLayout = {} as GPUBindGroupLayout;
+    internal.layerUniformBuffer = layerUniformBuffer as unknown as GPUBuffer;
+    internal.frameBuffers = [frameBuffer as unknown as GPUTexture];
+    internal.currentFrameBuffer = 0;
+    internal.layers = layers;
+
+    internal.renderLayersToPass(renderPass as unknown as GPURenderPassEncoder);
+
+    // Two layers → two distinct 96-byte uniform slots, 4 bind groups, 2 views.
+    expect(device.createBuffer).toHaveBeenCalledTimes(2);
+    expect(buffers.map((buffer) => buffer.size)).toEqual([96, 96]);
+    expect(device.createBindGroup).toHaveBeenCalledTimes(4);
+    expect(textureA.createView).toHaveBeenCalledTimes(1);
+    expect(textureB.createView).toHaveBeenCalledTimes(1);
+    expect(writeBuffer).toHaveBeenCalledTimes(2);
+    expect(renderPass.draw).toHaveBeenCalledTimes(2);
+
+    vi.mocked(device.createBuffer).mockClear();
+    vi.mocked(device.createBindGroup).mockClear();
+    writeBuffer.mockClear();
+    renderPass.draw.mockClear();
+
+    internal.renderLayersToPass(renderPass as unknown as GPURenderPassEncoder);
+
+    // Steady-state frame allocates nothing; uniforms still written per layer.
+    expect(device.createBuffer).not.toHaveBeenCalled();
+    expect(device.createBindGroup).not.toHaveBeenCalled();
+    expect(textureA.createView).toHaveBeenCalledTimes(1);
+    expect(textureB.createView).toHaveBeenCalledTimes(1);
+    expect(writeBuffer).toHaveBeenCalledTimes(2);
+    expect(writeBuffer.mock.calls[0][0]).not.toBe(
+      writeBuffer.mock.calls[1][0],
+    );
+    expect(renderPass.draw).toHaveBeenCalledTimes(2);
+
+    renderer.destroy();
+    expect(buffers[0].destroy).toHaveBeenCalledOnce();
+    expect(buffers[1].destroy).toHaveBeenCalledOnce();
+    expect(layerUniformBuffer.destroy).toHaveBeenCalledOnce();
+    expect(internal.transformUniformBuffers).toEqual([]);
+    expect(internal.transformUniformBindGroups).toEqual([]);
+  });
+
   it("keeps device-lost listeners when recreating the device", async () => {
     vi.stubGlobal("OffscreenCanvas", TestOffscreenCanvas);
     const device = {
