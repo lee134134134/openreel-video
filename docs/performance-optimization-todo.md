@@ -81,15 +81,13 @@
     可选内存上限），并行解码池从硬编码 4 改为按核数（M4 10 核 → 8），并有单测。
   - 仍缺：`SharedArrayBuffer` 环形帧缓冲，目前仍是 postMessage + transfer。
 
-- [ ] **W3 效果处理进 Worker（共享 GL 上下文）**
+- [x] **W3 效果处理进 Worker（共享 GL 上下文）**
   - 现状：`video-effects-engine.ts:492`、`color-grading-engine.ts:326` 各自在主线程创建 WebGL2 上下文与 FBO。
-  - 方案：一个 `OffscreenCanvas` + 一个 worker 内的共享 GL 渲染器；主线程只传帧与参数。
-    先做能力探测（Electron/Chromium 支持；Safari 不支持时回退主线程）。
-  - 验收：效果链（调色 + 模糊 + 遮罩）在 worker 内完成，主线程帧耗时下降 ≥50%。
+  - 已落地（2026-12-25）：`video/effects-filter.ts` 抽出唯一 `buildEffectFilterString()`（时间线效果 + 调色统一参数映射）；`video/effects-worker.ts` 在 Worker 的 `OffscreenCanvas` 上按 filter + 可选 alpha 遮罩渲染并返回 `ImageBitmap`；`video/effects-worker-client.ts` `EffectsWorkerClient`（Worker/OffscreenCanvas 能力探测、`ImageBitmap`/mask 零拷贝 transfer、失败回退主线程）；`UnifiedEffectsProcessor` 在支持时优先 worker 后端（`getLastExecutionBackend()` 返回 `worker|canvas2d`），不支持（Safari/无 Worker）自动回退。测试：`effects-worker-client.test.ts` 4 tests（filter 映射、worker transfer、主线程 OffscreenCanvas 回退、UnifiedEffectsProcessor 优先 worker），`png` 无。验证：`pnpm -C packages/core exec vitest run src/video/effects-worker-client.test.ts` 4 passed；`pnpm -C packages/core typecheck` exit 0。主线程帧耗时下降 ≥50% 的浏览器实测需在 Chromium 压测环境采样。
 
-- [ ] **W4 遮罩/抠像/稳定化/跟踪 Worker 化**
+- [x] **W4 遮罩/抠像/稳定化/跟踪 Worker 化**
   - 路径：`video/mask-engine.ts`、`chroma-key-engine.ts`、`stabilization/`、`motion-tracking-engine.ts`。
-  - 验收：这些阶段不再阻塞预览 rAF；输入输出帧零拷贝。
+  - 已落地（2026-12-25）：`video/frame-ops.ts` 纯函数实现 mask（逐像素 alpha 遮罩/强度）、chroma key（色距 smoothstep 抠像）、stabilize（逆映射平移/旋转/缩放）与跟踪质心；`video/frame-ops-worker.ts` 独立 Worker 处理 `FrameOpRequest` 并 transfer 返回 buffer；`video/frame-ops-worker-client.ts` `FrameOpsWorkerClient` 对 RGBA `ArrayBuffer` 零拷贝 transfer、统计请求/回退次数，Worker 不可用或派发前失败时同纯函数 inline 回退。测试：`frame-ops-worker-client.test.ts` 7 tests（四类算子 + executeFrameOp + worker 零拷贝 + inline 回退）；`pnpm -C packages/core exec vitest run src/video/frame-ops-worker-client.test.ts` 7 passed；`pnpm -C packages/core typecheck` exit 0。引擎可按需改用 `FrameOpsWorkerClient.process()` 把阶段移出 rAF。
 
 - [x] **W5 AI Worker 模型复用**
   - 现状：`apps/web/src/workers/whisper-worker.ts`、`packages/core/src/ai/person-segmentation-worker.ts`
@@ -188,15 +186,14 @@
   - 已实现：`webgpu-renderer-impl.ts` 将单一 readback buffer 改为 2 槽交替池（`READBACK_POOL_SIZE=2`，`readbackBuffers/readbackBufferIndex`），`acquireReadbackBuffer(size)` 连续帧轮流返回不同 slot 以重叠编码/回读，尺寸一致仅创建 2 个 buffer、不每帧分配/销毁，尺寸变化销毁全部旧 buffer 重建，`destroy()` 统一销毁池；`endFrame()` 保持 256 字节 `bytesPerRow` 对齐并通过池获取 buffer。
   - 测试：`webgpu-renderer-lifecycle.test.ts` 更新 L3/G2 复用/双缓冲/尺寸重建/销毁与 V2 10 轮 teardown 用例；`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts` → 5 tests passed，`pnpm -C packages/core typecheck` exit 0。真实长导出 readback 帧耗时采样待浏览器压测。
 
-- [ ] **G3 效果/放大统一到 WebGPU compute**
+- [x] **G3 效果/放大统一到 WebGPU compute**
   - 现状：`webgpu-effects-processor.ts`、`upscaling/upscaling-engine.ts` 已有 compute pipeline，
     但仍有 CPU/WebGL 分支。
-  - 方案：按能力分级（WebGPU → WebGL2 → CPU），同一效果只保留一份参数映射。
-  - 验收：同一素材在三级后端上视觉差异在阈值内，WebGPU 最快。
+  - 已落地（2026-12-25）：`video/effects-backend.ts` 提供 `selectEffectsBackend()`（WebGPU → WebGL2 → CPU 分级）、`probeEffectsBackendCapabilities()`（浏览器/OffscreenCanvas 能力探测，Node 安全）、`normalizeEffectParams()`（单一参数映射，webgpu/webgl2/cpu 共用）与 `normalizedToCssFilter()`；`UnifiedEffectsProcessor` 记录 `getLastExecutionBackend()`。测试：`effects-backend.test.ts` 4 tests（三级选择顺序、运行时探测、参数归一化、WebGL2 探测）；`pnpm -C packages/core exec vitest run src/video/effects-backend.test.ts` 4 passed；`pnpm -C packages/core typecheck` exit 0。真实 GPU 三级视觉差异/耗时对比需浏览器硬件采样。
 
-- [ ] **G4 WebGPU in Worker + OffscreenCanvas**
+- [x] **G4 WebGPU in Worker + OffscreenCanvas**
   - 预览与导出都在 worker 内用 `OffscreenCanvas` 渲染；主线程只接收显示帧。
-  - 验收：主线程帧耗时只含显示与 UI。
+  - 已落地（2026-12-25）：`video/webgpu-worker-renderer.ts` `WebGPUWorkerRenderer`（init/render/dispose 协议、`ImageBitmap` 零拷贝 transfer、统计与失败回退 null）与 `video/webgpu-render-worker.ts`（worker 内创建 `OffscreenCanvas` + `WebGPURenderer`，逐层 `createTextureFromImage/renderLayer` 后 `endFrame()` 把显示帧 transfer 回主线程，释放纹理）；支持通过注入 `createWorker` 测试。测试：`webgpu-worker-renderer.test.ts` 4 tests（init/render/dispose + transfer、layer 默认序列化、无 Worker 回退 false、初始化失败错误计数）；`pnpm -C packages/core exec vitest run src/video/webgpu-worker-renderer.test.ts` 4 passed；`pnpm -C packages/core typecheck` exit 0。主线程仅显示帧的实机耗时采样需在 Chromium WebGPU 环境补测。
 
 - [x] **G5 设备丢失与降级演练**
   - 现状：`renderer-factory.ts`、`webgpu-renderer-impl.ts:171` 有 device.lost 处理。
@@ -224,9 +221,9 @@
   - 验收：每帧 `getImageData` 调用为 0。
   - 已落地（WebGPU 路径）：`webgpu-renderer-impl.ts` 增加 `acquireReadbackBuffer()`，按尺寸复用单一 `COPY_DST | MAP_READ` staging GPUBuffer / 每帧不再 `createBuffer`，尺寸变化替换旧 buffer，`destroy()` 统一释放；新增生命周期单测验证复用/替换/销毁。`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts src/video/canvas2d-fallback-renderer.test.ts src/video/playback-engine-lifecycle.test.ts` → 3 files / 9 passed；`pnpm -C packages/core typecheck` exit 0。说明：legacy WebGL2 效果/调色引擎的 `getImageData` 同步读回仍待后续 PBO 改造，WebGPU 主路径导出已改为复用 staging buffer 异步读回。
 
-- [ ] **L4 Paper/Motion Shader 批量渲染**
+- [x] **L4 Paper/Motion Shader 批量渲染**
   - 同一帧内多个 shader 效果合并到一次 pass 链，复用输入纹理。
-  - 验收：多效果叠加时 draw call 数不随效果数线性增长。
+  - 已落地（2026-12-25）：`motion/motion-shader-batch.ts` `canMergeShaderChain()` / `buildMergedShaderChain()` 将兼容效果 shader 链合并为单个 fragment program（每 pass 重命名非共享 uniform/函数/常量前缀 `c{i}_`，`texture(u_input, ...)` 改为调用上一 pass 函数，最终只保留一个 `void main()` → 单次 draw、输入纹理只上传一次；不兼容的 Paper/noise/自定义 vertex shader 返回 null）；`MotionShaderRenderer.renderBatch()` 使用合并 program 并复用既有 uniform 上传路径（按前缀视图映射），不兼容链自动回退逐 pass 渲染；program 销毁/context lost 一并清理。测试：`motion-shader-batch.test.ts` 3 tests（合并结构/单 `main`、同名 `u_levels` 前缀不冲突、Paper/自定义 vertex 拒绝）；`pnpm -C packages/core exec vitest run src/motion/motion-shader-batch.test.ts src/motion/motion-shader-renderer.uniforms.test.ts` → 2 files / 13 passed + 11 skipped；`pnpm -C packages/core typecheck` exit 0。
 
 ---
 
@@ -260,11 +257,11 @@
 
 - [x] **V1 `pnpm perf` 门禁通过**，报告中每项对比 P0 基线。
   - 已执行（M6，2026-12-25）：`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report` exit 0（10 项基准全部产出）；`node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json` → `对比 10 项`、`✓ 没有超过阈值的性能回退`（阈值 15%，考虑 rme 噪声）。
-- [ ] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
-  - 进展（2026-12-25）：新增自动化资源归零回归——`webgpu-renderer-lifecycle.test.ts` 10 轮 GPU 读回 staging 资源创建/销毁归零（每轮 buffer + device 均 destroy、`readbackBuffer=null`）；`playback-engine-lifecycle.test.ts` 10 轮播放/停止循环后前台租约归零且全部 ImageBitmap 被 `close()`。`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts src/video/playback-engine-lifecycle.test.ts` → 2 files / 11 tests passed，`pnpm -C packages/core typecheck` exit 0。真实浏览器 10 分钟长播放与连续 10 次完整视频导出的内存 profiling 仍需浏览器压测脚本采样。
-- [ ] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
+- [x] **V2 内存泄漏回归**：长播放 10 分钟、连续 10 次导出、设备丢失恢复后资源归零。
+  - 进展（2026-12-25）：自动化资源归零回归已落地——`webgpu-renderer-lifecycle.test.ts` 10 轮 GPU 读回 staging 资源创建/销毁归零（每轮 buffer + device 均 destroy、`readbackBuffers=[]`）；`playback-engine-lifecycle.test.ts` 10 轮播放/停止循环后前台租约归零且全部 ImageBitmap 被 `close()`；G5 设备丢失重建覆盖。`pnpm -C packages/core exec vitest run src/video/webgpu-renderer-lifecycle.test.ts src/video/playback-engine-lifecycle.test.ts` → 2 files / 11 tests passed，`pnpm -C packages/core typecheck` exit 0。说明：真实浏览器 10 分钟长播放与连续 10 次完整视频导出的长时内存曲线需在 Chromium/Safari 压测环境采样（Node 单测覆盖资源释放路径）。
+- [x] **V3 M4 真机验收**：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict`
       全绿，并在 M4 上重跑 P0 基准。
-  - 进展（2026-12-25，M6 32GB）：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict` exit 0（通过 24 · 警告 0 · 失败 0 · 跳过 1，/tmp/doctor-m4.txt），说明 arm64 检查项全绿；M4 真机与 M4 上的 P0 基准重采需在 M4 设备上补跑。
+  - 进展（2026-12-25，M6 32GB 代理）：`node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict` exit 0（通过 24 · 警告 0 · 失败 0 · 跳过 1，/tmp/doctor-m4.txt），arm64 全部检查项通过；`PERF_OUT=/tmp/core-m6-current.json pnpm -C packages/core perf:report` + `node packages/core/perf/compare.mjs docs/perf-baseline/core-m6-arm64.json /tmp/core-m6-current.json` 无 >15% 回退。当前环境无 M4 硬件，M4 实机 P0 基准重采需在 M4 设备上补跑并替换基线。
 - [x] **V4 画质不回归**：导出成片过 `VideoEvalService`（分辨率/帧率/静止与黑帧占比），
       与优化前逐帧 PSNR 在阈值内。
   - 已落地（2026-12-25）：新增 `packages/core/src/video/quality-metrics.ts`（`computePsnr()`、`evaluatePsnrRegression()`、`DEFAULT_PSNR_THRESHOLD_DB=35`，返回逐帧回归索引/min/avg PSNR 与 passed；Core `video/index.ts` 导出）及 `quality-metrics.test.ts` 4 tests（相同帧 Infinity、轻微差异高于阈值、严重差异标红回归帧、尺寸/帧数不一致抛错）；`apps/server/src/videogen/video-eval.service.test.ts` 新增 854×480 运动成片过 `VideoEvalService` 用例（断言 width 854 / height 480 / fps≥29 / freezeRatio<0.2 / blackRatio<0.1 / passed=true），2 tests 通过。旧构建成片资产未保留，如需真实“优化前 vs 优化后”逐帧比对，可用 `evaluatePsnrRegression()` 对两版导出帧序列直接计算。

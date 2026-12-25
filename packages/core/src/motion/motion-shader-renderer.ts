@@ -1,6 +1,7 @@
 import { getShaderNoiseTexture } from "@paper-design/shaders";
 import type { MotionShaderDef, MotionShaderParamDef, MotionShaderParamType } from "./shaders";
 import { acquireSharedWebGL2Context } from "../video/shared-webgl2";
+import { buildMergedShaderChain } from "./motion-shader-batch";
 
 function getNoiseTextureSource(): HTMLImageElement | null {
   try {
@@ -266,6 +267,7 @@ export class MotionShaderRenderer {
   private inputTexture: WebGLTexture | null = null;
   private noiseTexture: WebGLTexture | null = null;
   private readonly programs = new Map<string, CompiledProgram | null>();
+  private readonly batchPrograms = new Map<string, CompiledProgram | null>();
   private contextLostHandler: ((event: Event) => void) | null = null;
   private unavailable = false;
 
@@ -346,6 +348,147 @@ export class MotionShaderRenderer {
     }
   }
 
+  /**
+   * Render multiple shader effects for one frame. Compatible chains are merged
+   * into a single fragment program and drawn once (L4: draw calls stay at 1
+   * regardless of effect count, input texture uploaded once). Incompatible
+   * chains (custom vertex/noise/input shaders or paper fill shaders) fall back
+   * to sequential rendering with the previous output as the next input.
+   */
+  renderBatch(
+    defs: readonly MotionShaderDef[],
+    input: MotionShaderRenderInput,
+  ): MotionShaderCanvas | null {
+    if (defs.length === 0) return null;
+    if (defs.length === 1) return this.render(defs[0], input);
+
+    const merged = buildMergedShaderChain(defs);
+    if (!merged) return this.renderSequential(defs, input);
+
+    const gl = this.ensureContext();
+    if (!gl || !this.canvas) return this.renderSequential(defs, input);
+    const key = defs.map((def) => def.id).join("|");
+    const compiled = this.ensureBatchProgram(gl, key, merged.glsl);
+    if (!compiled || !this.vertexBuffer) return this.renderSequential(defs, input);
+
+    const width = Math.max(1, Math.floor(input.width));
+    const height = Math.max(1, Math.floor(input.height));
+    try {
+      if (this.canvas.width !== width) this.canvas.width = width;
+      if (this.canvas.height !== height) this.canvas.height = height;
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, width, height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(compiled.program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.vertexBuffer);
+      gl.enableVertexAttribArray(compiled.attribLocation);
+      gl.vertexAttribPointer(compiled.attribLocation, 2, gl.FLOAT, false, 0, 0);
+
+      const texSource = input.inputCanvas ? asTexImageSource(input.inputCanvas) : null;
+      if (texSource && this.uploadInputTexture(gl, texSource)) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this.inputTexture);
+        if (compiled.inputLocation) gl.uniform1i(compiled.inputLocation, 0);
+      }
+      if (compiled.resolutionLocation) gl.uniform2f(compiled.resolutionLocation, width, height);
+      if (compiled.timeLocation) {
+        const time = isFiniteNumber(input.time) ? input.time : 0;
+        gl.uniform1f(compiled.timeLocation, time);
+      }
+      if (compiled.progressLocation) {
+        gl.uniform1f(compiled.progressLocation, isFiniteNumber(input.progress) ? input.progress : 0);
+      }
+
+      for (let index = 0; index < defs.length; index += 1) {
+        const view = this.prefixedProgramView(compiled, merged.prefixes[index]);
+        this.uploadStaticUniforms(gl, view, defs[index].staticUniforms);
+        this.uploadParamUniforms(gl, view, defs[index], input.params);
+        this.uploadColorArray(gl, view, defs[index], input.params);
+      }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      return this.canvas;
+    } catch (error) {
+      console.warn("[MotionShaderRenderer] Batch render failed, falling back:", error);
+      return this.renderSequential(defs, input);
+    }
+  }
+
+  private renderSequential(
+    defs: readonly MotionShaderDef[],
+    input: MotionShaderRenderInput,
+  ): MotionShaderCanvas | null {
+    let currentInput: MotionShaderRenderInput = input;
+    for (const def of defs) {
+      const output = this.render(def, currentInput);
+      if (!output) return null;
+      currentInput = { ...currentInput, inputCanvas: output };
+    }
+    return currentInput.inputCanvas as MotionShaderCanvas | null;
+  }
+
+  private ensureBatchProgram(
+    gl: WebGL2RenderingContext,
+    key: string,
+    glsl: string,
+  ): CompiledProgram | null {
+    if (this.batchPrograms.has(key)) return this.batchPrograms.get(key) ?? null;
+    let compiled: CompiledProgram | null = null;
+    try {
+      const vertexShader = this.ensureVertexShader(gl);
+      if (!vertexShader) return null;
+      const fragmentShader = this.compileShader(gl, gl.FRAGMENT_SHADER, glsl);
+      if (!fragmentShader) return null;
+      const program = gl.createProgram();
+      if (!program) {
+        gl.deleteShader(fragmentShader);
+        return null;
+      }
+      gl.attachShader(program, vertexShader);
+      gl.attachShader(program, fragmentShader);
+      gl.linkProgram(program);
+      gl.detachShader(program, fragmentShader);
+      gl.deleteShader(fragmentShader);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        console.warn(
+          "[MotionShaderRenderer] Batch program link failed:",
+          gl.getProgramInfoLog(program) ?? "unknown link error",
+        );
+        gl.deleteProgram(program);
+        return null;
+      }
+      const attribLocation = gl.getAttribLocation(program, "a_position");
+      if (attribLocation < 0) {
+        gl.deleteProgram(program);
+        return null;
+      }
+      compiled = {
+        program,
+        ownVertexShader: null,
+        attribLocation,
+        resolutionLocation: gl.getUniformLocation(program, "u_resolution"),
+        timeLocation: gl.getUniformLocation(program, "u_time"),
+        progressLocation: gl.getUniformLocation(program, "u_progress"),
+        inputLocation: gl.getUniformLocation(program, "u_input"),
+        activeUniforms: this.enumerateActiveUniforms(gl, program),
+      };
+    } catch (error) {
+      console.warn("[MotionShaderRenderer] Batch program setup failed:", error);
+      compiled = null;
+    }
+    this.batchPrograms.set(key, compiled);
+    return compiled;
+  }
+
+  private prefixedProgramView(compiled: CompiledProgram, prefix: string): CompiledProgram {
+    const activeUniforms = new Map<string, ActiveUniformInfo>();
+    for (const [name, info] of compiled.activeUniforms) {
+      activeUniforms.set(name.startsWith(prefix) ? name.slice(prefix.length) : name, info);
+    }
+    return { ...compiled, activeUniforms };
+  }
+
   validateFragmentSource(
     glsl: string,
   ): { readonly ok: true } | { readonly ok: false; readonly error: string } {
@@ -373,7 +516,7 @@ export class MotionShaderRenderer {
     const gl = this.gl;
     if (gl) {
       try {
-        for (const compiled of this.programs.values()) {
+        for (const compiled of [...this.programs.values(), ...this.batchPrograms.values()]) {
           if (compiled) {
             gl.deleteProgram(compiled.program);
             if (compiled.ownVertexShader) gl.deleteShader(compiled.ownVertexShader);
@@ -398,6 +541,7 @@ export class MotionShaderRenderer {
       }
     }
     this.programs.clear();
+    this.batchPrograms.clear();
     this.contextLostHandler = null;
     this.vertexShader = null;
     this.vertexBuffer = null;
@@ -423,7 +567,7 @@ export class MotionShaderRenderer {
       const canvas = shared.canvas as MotionShaderCanvas;
       const context = shared.gl;
       const handler = (): void => {
-        for (const compiled of this.programs.values()) {
+        for (const compiled of [...this.programs.values(), ...this.batchPrograms.values()]) {
           if (compiled) {
             try {
               context.deleteProgram(compiled.program);
@@ -434,6 +578,7 @@ export class MotionShaderRenderer {
           }
         }
         this.programs.clear();
+        this.batchPrograms.clear();
         this.inputTexture = null;
         this.noiseTexture = null;
       };

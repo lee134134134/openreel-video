@@ -1,5 +1,7 @@
 import type { Effect } from "../types/timeline";
 import { isWebGPUSupported } from "./renderer-factory";
+import { EffectsWorkerClient } from "./effects-worker-client";
+import { buildEffectFilterString } from "./effects-filter";
 
 export interface ColorGradingParams {
   brightness?: number;
@@ -25,6 +27,8 @@ export class UnifiedEffectsProcessor {
   private initialized: boolean = false;
   private canvas: OffscreenCanvas | null = null;
   private ctx: OffscreenCanvasRenderingContext2D | null = null;
+  private workerClient: EffectsWorkerClient | null = null;
+  private lastExecutionBackend: "webgpu" | "worker" | "canvas2d" | "none" = "none";
 
   constructor(width: number = 1920, height: number = 1080) {
     this.width = width;
@@ -78,6 +82,28 @@ export class UnifiedEffectsProcessor {
       return { frame, processingTime: 0 };
     }
 
+    // W3: offload the effects chain to a Worker + OffscreenCanvas when the
+    // platform supports it; fall back to the main-thread path otherwise.
+    if (EffectsWorkerClient.isSupported()) {
+      try {
+        if (!this.workerClient) this.workerClient = new EffectsWorkerClient();
+        const workerResult = await this.workerClient.processFrame(
+          frame,
+          enabledEffects,
+          colorGrading,
+        );
+        if (workerResult.executedInWorker) {
+          this.lastExecutionBackend = "worker";
+          return {
+            frame: workerResult.frame,
+            processingTime: performance.now() - startTime,
+          };
+        }
+      } catch (error) {
+        console.warn("[UnifiedEffectsProcessor] Effects worker failed, falling back:", error);
+      }
+    }
+
     if (this.useGPU && this.device) {
       processedFrame = await this.processWithWebGPU(
         frame,
@@ -127,89 +153,14 @@ export class UnifiedEffectsProcessor {
       this.canvas.width = frame.width;
       this.canvas.height = frame.height;
     }
-    const filters = this.buildFilterString(effects, colorGrading);
+    const filters = buildEffectFilterString(effects, colorGrading);
+    this.lastExecutionBackend = "canvas2d";
     this.ctx.filter = filters || "none";
     this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.drawImage(frame, 0, 0);
     this.ctx.filter = "none";
 
     return createImageBitmap(this.canvas);
-  }
-
-  private buildFilterString(
-    effects: Effect[],
-    colorGrading?: ColorGradingParams,
-  ): string {
-    const filters: string[] = [];
-    for (const effect of effects) {
-      if (!effect.enabled) continue;
-
-      const params = effect.params as Record<string, number>;
-
-      switch (effect.type) {
-        case "brightness":
-          // Effect value typically -1 to 1, so map to 0 to 2
-          const brightness = 1 + (params.value ?? 0);
-          filters.push(`brightness(${brightness})`);
-          break;
-
-        case "contrast":
-          const contrast = 1 + (params.value ?? 0);
-          filters.push(`contrast(${contrast})`);
-          break;
-
-        case "saturation":
-          const saturation = 1 + (params.value ?? 0);
-          filters.push(`saturate(${saturation})`);
-          break;
-
-        case "blur":
-          const blur = params.radius ?? params.value ?? 0;
-          if (blur > 0) {
-            filters.push(`blur(${blur}px)`);
-          }
-          break;
-
-        case "hue":
-          const hue = params.value ?? 0;
-          filters.push(`hue-rotate(${hue * 360}deg)`);
-          break;
-
-        case "grayscale":
-          const grayscale = params.value ?? 1;
-          filters.push(`grayscale(${grayscale})`);
-          break;
-
-        case "sepia":
-          const sepia = params.value ?? 1;
-          filters.push(`sepia(${sepia})`);
-          break;
-
-        case "invert":
-          const invert = params.value ?? 1;
-          filters.push(`invert(${invert})`);
-          break;
-      }
-    }
-    if (colorGrading) {
-      if (
-        colorGrading.brightness !== undefined &&
-        colorGrading.brightness !== 0
-      ) {
-        filters.push(`brightness(${1 + colorGrading.brightness})`);
-      }
-      if (colorGrading.contrast !== undefined && colorGrading.contrast !== 1) {
-        filters.push(`contrast(${colorGrading.contrast})`);
-      }
-      if (
-        colorGrading.saturation !== undefined &&
-        colorGrading.saturation !== 1
-      ) {
-        filters.push(`saturate(${colorGrading.saturation})`);
-      }
-    }
-
-    return filters.join(" ");
   }
 
   async applyEffect(
@@ -240,7 +191,14 @@ export class UnifiedEffectsProcessor {
     return this.useGPU;
   }
 
+  /** Which backend handled the latest frame (W3/G3 diagnostics). */
+  getLastExecutionBackend(): "webgpu" | "worker" | "canvas2d" | "none" {
+    return this.lastExecutionBackend;
+  }
+
   dispose(): void {
+    this.workerClient?.dispose();
+    this.workerClient = null;
     this.device = null;
     this.canvas = null;
     this.ctx = null;

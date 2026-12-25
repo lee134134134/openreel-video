@@ -55,3 +55,9 @@ export * from "./quality-metrics";
 
 // Shared legacy WebGL2 context (L1)
 export * from "./shared-webgl2";
+export * from "./effects-filter";
+export * from "./effects-worker-client";
+export * from "./effects-backend";
+export * from "./webgpu-worker-renderer";
+export * from "./frame-ops";
+export * from "./frame-ops-worker-client";
