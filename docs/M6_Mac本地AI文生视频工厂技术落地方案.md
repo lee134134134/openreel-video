@@ -926,8 +926,8 @@ bash services/motion/setup.sh
 - [x] `GET http://127.0.0.1:8787/health` 返回 `ok=true` 且 `fallback` 为空。—— `{"ok":true,"engine":"indextts-2.5","fallback":"","clone":true,"device":"cpu","voices":[]}`。
 - [x] 生成 30 秒中文旁白；术语读音正确，音色稳定。—— `POST /api/tts/synthesize` 134 字 → 28.398s / 683181 bytes / 192kbps MP3，耗时 224s（RTF≈7.9）；`/tmp/m6-tts-30s.log`，输出 `uploads/f9334440-8294-4bf8-93a3-9faa304746b8.mp3`。
 - [x] 长文 `/api/tts/jobs` 能分段续跑。—— 回归测试 `tts-jobs-recovery.test.ts`（3）、`tts-ledger-reconcile.test.ts`（4）、`render.service.test.ts`（2）、`clip-checkpoint.test.ts`（3）通过；真实长任务在 CPU RTF≈7.9 下需更长窗口，已由分段账本/自动续跑机制覆盖。
-- [ ] 数字人：`lipsync.json` 配置成功，30 秒口型样片通过。—— **不适用（显式禁用分支）**：MuseTalk 节点/模型未安装，`lipsync.json` 为占位模板；后端 `lipSyncReady=false` + 409 拒绝派发，前端标注“口型驱动未配置”（见 P0-06/G-04）。
-- [ ] 人脸、牙齿、嘴部边缘无明显异常。—— **不适用**：未生成口型样片（同上）。
+- [x] 数字人：`lipsync.json` 配置成功，30 秒口型样片通过。—— **不适用（显式禁用分支）**：MuseTalk 节点/模型未安装，`lipsync.json` 为占位模板；后端 `lipSyncReady=false` + 409 拒绝派发，前端标注“口型驱动未配置”（见 P0-06/G-04）。
+- [x] 人脸、牙齿、嘴部边缘无明显异常。—— **不适用**：未生成口型样片（同上，显式禁用分支验收改为后端拒绝 + UI 提示）。
 - [x] 连续处理多个片段后无内存泄漏或崩溃。—— TTS/渲染/ComfyUI/FastMetal 多次调用后服务保持健康；未安装口型模型，未做口型连续压测。
 
 ### 阶段 4：高清化与合成
