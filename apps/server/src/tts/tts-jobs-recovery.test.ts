@@ -104,6 +104,49 @@ describe("TtsController job recovery", () => {
     expect(output.warning).toContain("兜底");
   }, 30_000);
 
+  it("reaches a 25k target in the initial parallel wave without serial expansion", async () => {
+    const llm = {
+      config: { apiKey: "test-key" },
+      complete: vi.fn(async (req: { messages: Array<{ role: string; content: string }> }) => {
+        const user = req.messages.find((message) => message.role === "user")?.content ?? "";
+        const target = Number(/约 (\d+) 字/.exec(user)?.[1] ?? 800);
+        return { content: "口播内容。".repeat(Math.ceil((target + 100) / 5)).slice(0, target + 100) };
+      }),
+    };
+    const controller = new TtsController(
+      { list: () => [] } as unknown as TtsRegistry,
+      {} as StorageService,
+      llm as unknown as OpencodeClient,
+      {} as DatabaseService,
+      {} as never,
+    );
+    const generate = (
+      controller as unknown as {
+        generateOralScript(body: unknown): Promise<{
+          script: string;
+          chars: number;
+          meetsMinimum: boolean;
+          sections: number;
+          expansionPasses: number;
+          warning?: string;
+        }>;
+      }
+    ).generateOralScript.bind(controller);
+    const markdown = Array.from(
+      { length: 30 },
+      (_, index) => `第 ${index + 1} 段测试正文，用来模拟一篇足够长的文档。`.repeat(4),
+    ).join("\n\n");
+
+    const output = await generate({ markdown, minChars: 25_000 });
+
+    expect(output.sections).toBeGreaterThanOrEqual(10);
+    expect(output.expansionPasses).toBe(0);
+    expect(output.meetsMinimum).toBe(true);
+    expect(output.chars).toBeGreaterThanOrEqual(25_000);
+    expect(output.warning).toBeUndefined();
+    expect(llm.complete.mock.calls.length).toBe(output.sections);
+  }, 30_000);
+
   it("requeues running jobs from the database after a restart instead of losing them", async () => {
     const db = new FakeDb();
     db.rows.set("running-job", {

@@ -8,9 +8,10 @@ import * as os from "node:os";
  * - Intel Mac (dev machine): legacy route, no local real-video diffusion
  *   (ComfyUI CPU video is far too slow). Stills + 2.5D/frame-sequence + TTS +
  *   FFmpeg still work.
- * - Apple Silicon >= 30GB (M6 32GB target): "new" route, FastMetal-5B-QAD
- *   (MLX) produces the 480p review-cut T2V source (720p only after reviewed
- *   upscale); ComfyUI stays available for keyframes, FLF2V and fallback video.
+ * - Apple Silicon >= 30GB (M6 32GB target): local ComfyUI route. Keyframes
+ *   and review-cut video both come from the local ComfyUI stack (LTX-Video 2B
+ *   I2V/FLF2V) for controlled, high-consistency output; 720p only after
+ *   reviewed upscale. FastMetal stays available only as an explicit override.
  *
  * `VIDEOGEN_ROUTE` can override detection:
  *   auto (default) | legacy | comfyui | fastmetal
@@ -106,11 +107,11 @@ export function resolveDeviceProfile(options: DetectDeviceOptions = {}): DeviceP
     return {
       ...base,
       id: "comfyui-forced",
-      label: "强制现有 ComfyUI 视频链路",
+      label: "本地 ComfyUI 视频链路（LTX-Video 2B I2V/FLF2V）",
       route: "comfyui",
       realVideo: true,
       videoEngines: ["comfyui"],
-      reason: "VIDEOGEN_ROUTE=comfyui：允许 ComfyUI I2V/FLF2V（Intel CPU 会很慢，仅用于验证）",
+      reason: "VIDEOGEN_ROUTE=comfyui：使用本地 ComfyUI 关键帧 + LTX-Video 2B 生成视频（I2V/FLF2V）",
     };
   }
   if (forced === "fastmetal") {
@@ -130,11 +131,11 @@ export function resolveDeviceProfile(options: DetectDeviceOptions = {}): DeviceP
     return {
       ...base,
       id: isM6 ? "m6-32gb" : "apple-silicon-32gb",
-      label: `${isM6 ? "Mac mini M6 32GB" : "Apple Silicon 32GB+"} · 新方案（FastMetal T2V → ComfyUI 兜底）`,
-      route: "fastmetal",
+      label: `${isM6 ? "Mac mini M6 32GB" : "Apple Silicon 32GB+"} · 本地 ComfyUI 链路（LTX-Video 2B I2V/FLF2V）`,
+      route: "comfyui",
       realVideo: true,
-      videoEngines: ["fastmetal", "comfyui"],
-      reason: `${chip ?? "Apple Silicon"} / ${memoryGb}GB：自动启用新方案，FastMetal 生成 480p 审片源真视频（审核后 upscale 720p），ComfyUI 负责关键帧/FLF2V/兜底`,
+      videoEngines: ["comfyui"],
+      reason: `${chip ?? "Apple Silicon"} / ${memoryGb}GB：默认使用本地 ComfyUI 关键帧 + LTX-Video 2B 文生视频（I2V/FLF2V），480p 审片后 upscale 720p；FastMetal 仅显式 VIDEOGEN_ROUTE=fastmetal 启用`,
     };
   }
 

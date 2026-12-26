@@ -16,6 +16,7 @@ import { normalizeMotionCamera } from "../motion/motion-camera";
 import { normalizeMotionLights } from "../motion/motion-lights";
 import { normalizeMotionTracks } from "../motion/motion-tracking";
 import { normalizeCreationState } from "../creation";
+import { PROJECT_DOCUMENT_VERSION, parseProjectDocumentJson } from "./project-document";
 import {
   UNIVERSAL_TRACKS_MIN_READER_VERSION,
   projectUsesUniversalTracks,
@@ -84,7 +85,7 @@ export interface ProjectFile {
   readonly project: Project;
 }
 
-export const SCHEMA_VERSION = "1.2.0";
+export const SCHEMA_VERSION = PROJECT_DOCUMENT_VERSION;
 
 function compareVersions(left: string, right: string): number {
   const parse = (value: string): number[] =>
@@ -245,7 +246,9 @@ export class ProjectSerializer {
   }
 
   importFromJson(json: string): Project {
-    const projectFile = JSON.parse(json) as ProjectFile;
+    const projectFile = parseProjectDocumentJson<ProjectFile>(json, {
+      label: "Project file",
+    });
     assertReaderCompatibility(projectFile);
 
     if (projectFile.version !== SCHEMA_VERSION) {

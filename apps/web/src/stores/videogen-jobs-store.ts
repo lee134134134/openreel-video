@@ -5,7 +5,8 @@ import {
   createVideogenJob,
   getVideogenJob,
   listVideogenJobs,
-  runVideogenJob,
+  retryVideogenJob,
+  cancelVideogenJob,
   subscribeVideogenEvents,
   updateVideogenScene,
   regenerateVideogenScene,
@@ -23,6 +24,7 @@ interface VideogenJobsState {
   loadJobs: (projectId?: string) => Promise<void>;
   startJob: (plan: VideogenPlan, planArtifactId?: string) => Promise<VideogenJobDTO>;
   retryJob: (jobId: string) => Promise<void>;
+  cancelJob: (jobId: string) => Promise<void>;
   updateScene: (jobId: string, sceneIndex: number, patch: Record<string, unknown>) => Promise<void>;
   regenerateScene: (jobId: string, sceneIndex: number, patch?: Record<string, unknown>) => Promise<void>;
   dismissJob: (jobId: string) => void;
@@ -89,9 +91,17 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
       },
       retryJob: async (jobId) => {
         try {
-          const job = await runVideogenJob(jobId);
+          const job = await retryVideogenJob(jobId);
           get().upsertJob(job);
           get().subscribe(jobId);
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+        }
+      },
+      cancelJob: async (jobId) => {
+        try {
+          const job = await cancelVideogenJob(jobId);
+          get().upsertJob(job);
         } catch (error) {
           set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
         }

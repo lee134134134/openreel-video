@@ -27,6 +27,7 @@ import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
 import { PptService } from "./ppt.service";
 import { VideoPostprocessService, type ExtractClipsInput } from "./video-postprocess.service";
+import { LookService } from "../render/look.service";
 import { KeyframeAnimationService } from "./keyframe-animation.service";
 import { ParallaxMotionService } from "./parallax-motion.service";
 import { RegistryModule, VideogenRegistry, TtsRegistry } from "../registry/registry.module";
@@ -266,6 +267,13 @@ export class VideogenController {
     return await this.videogen.retry(id);
   }
 
+  @Post("jobs/:id/cancel")
+  async cancel(@Param("id") id: string): Promise<unknown> {
+    const job = await this.videogen.get(id);
+    if (!job) throw new NotFoundException(`videogen job ${id} not found`);
+    return await this.videogen.cancel(id);
+  }
+
   /** 人工审核 480p 审片成片：通过后才解锁 720p 发布版。 */
   @Post("jobs/:id/review")
   async review(
@@ -290,10 +298,13 @@ export class VideogenController {
 
   /** 480p 审片（审核通过）→ 720p 发布版（ffmpeg lanczos 上采样 + H.264/AAC）。 */
   @Post("jobs/:id/upscale")
-  async upscale(@Param("id") id: string): Promise<unknown> {
+  async upscale(
+    @Param("id") id: string,
+    @Body() body?: { loudness?: import("@openreel/plugin-sdk").LoudnessSetting },
+  ): Promise<unknown> {
     const job = await this.videogen.get(id);
     if (!job) throw new NotFoundException(`videogen job ${id} not found`);
-    const rendition = await this.postprocess.upscaleTo720(job);
+    const rendition = await this.postprocess.upscaleTo720(job, { loudness: body?.loudness });
     await this.videogen.update(id, {
       publishVideoPath: rendition.url.replace(/^\/api\/files\//, ""),
       publishRendition: rendition,
@@ -765,6 +776,7 @@ export class VideogenModule implements OnModuleInit {
     private readonly scripts: ScriptService,
     private readonly comfyEnvironment: ComfyUiEnvironmentService,
     private readonly comfyInstaller: ComfyUiInstallerService,
+    private readonly look: LookService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -863,6 +875,30 @@ export class VideogenModule implements OnModuleInit {
         const report = await this.evaluator.evaluate(outputPath, job.plan, evalDir);
         await this.videogen.update(job.id, { eval: report, stage: `质量 ${report.score} 分${report.passed ? " · 通过" : " · 待优化"}` });
         return { jobId: job.id, eval: report };
+      },
+    });
+    this.tools.register({
+      name: "look_video",
+      description: "对已生成的视频做 Look 预检（联系表 + 白闪/重复帧/长静止/黑帧扫描 + EBU R128 响度报告），返回 sheetUrl、frameTimes、issues、checks 与 loudness",
+      parameters: {
+        type: "object",
+        properties: {
+          jobId: { type: "string", description: "videogen job id（需已有成片）" },
+          count: { type: "number", description: "联系表抽帧数，默认 12" },
+          times: { type: "array", items: { type: "number" }, description: "指定抽帧时间（秒）" },
+        },
+        required: ["jobId"],
+      },
+      execute: async (args) => {
+        const job = await this.videogen.get(String(args.jobId ?? ""));
+        if (!job) throw new Error("视频任务不存在");
+        if (!job.videoUrl) throw new Error("视频尚未生成完成，无法 Look");
+        const outputPath = path.join(this.storage.jobsDir(), path.basename(job.videoUrl));
+        const look = await this.look.lookVideo(outputPath, {
+          count: Number(args.count) || undefined,
+          timesSec: Array.isArray(args.times) ? args.times.map(Number) : undefined,
+        });
+        return { jobId: job.id, look };
       },
     });
     this.tools.register({

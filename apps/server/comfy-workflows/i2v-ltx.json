@@ -81,7 +81,7 @@
       "filename_prefix": "__PREFIX__",
       "codec": "vp9",
       "fps": "__FPS__",
-      "crf": 24
+      "crf": 16
     }
   }
 }

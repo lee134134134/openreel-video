@@ -1,0 +1,20 @@
+{
+  "1": {
+    "class_type": "IndexTTS2Synthesize",
+    "inputs": {
+      "text": "__TEXT__",
+      "reference_audio": "__REF_AUDIO__",
+      "emotion": "__EMOTION__",
+      "speed": "__SPEED__",
+      "output_format": "mp3",
+      "filename_prefix": "__PREFIX__"
+    }
+  },
+  "2": {
+    "class_type": "SaveAudio",
+    "inputs": {
+      "audio": ["1", 0],
+      "filename_prefix": "__PREFIX__"
+    }
+  }
+}

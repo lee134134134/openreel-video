@@ -28,6 +28,7 @@ import {
   buildOralizeMessages,
   mergeOralScript,
   normalizeMinChars,
+  oralizeSectionMaxChars,
   sectionTargets,
   splitMarkdownSections,
   splitScriptSlices,
@@ -174,6 +175,15 @@ function isTransientTtsError(message: string): boolean {
 
 /** One oralization call can take minutes; give it room and retry once. */
 const SCRIPT_TIMEOUT_MS = 300_000;
+/** Completion budget for one oralize call. Reasoning models spend part of the
+ * budget on reasoning_content, so 4096 tokens often returns finish=length with
+ * no answer text; 8192 leaves room for ~2.5k characters of speech. */
+const ORALIZE_MAX_TOKENS = 8_192;
+/** Longest single-section rewrite target; keeps one reply inside the budget. */
+const ORALIZE_SECTION_TARGET_CHARS = 2_400;
+/** Whole oralize job deadline. Past this, keep what we have and stop expanding
+ * instead of looping for hours on a degraded free pool. */
+const ORALIZE_BUDGET_MS = Math.max(60_000, Number(process.env.ORALIZE_BUDGET_MS ?? 20 * 60_000) || 20 * 60_000);
 
 
 function normalizeSpeakText(body: SpeakBody): string {
@@ -356,6 +366,21 @@ export class TtsController implements OnModuleInit {
     const job = await this.generationJobs.get(id);
     if (!job) throw new NotFoundException("口播稿任务不存在或已过期");
     return job;
+  }
+
+  /** Cancel a queued/running oral-script job. The background loop stops at the
+   * next section/pass boundary and never overwrites the cancelled status. */
+  @Delete("script/jobs/:id")
+  async cancelScriptJob(@Param("id") id: string): Promise<unknown> {
+    const job = await this.generationJobs.get(id);
+    if (!job) throw new NotFoundException("口播稿任务不存在或已过期");
+    if (job.status === "done" || job.status === "failed" || job.status === "cancelled") return job;
+    const updated = await this.generationJobs.update(id, {
+      status: "cancelled",
+      stage: "已取消",
+      error: "用户取消",
+    });
+    return updated ?? job;
   }
 
   /**
@@ -615,12 +640,33 @@ export class TtsController implements OnModuleInit {
       return existing.output;
     }
     await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
+    const isCancelled = async (): Promise<boolean> => {
+      const row = await this.generationJobs.get(jobId);
+      return row?.status === "cancelled";
+    };
     try {
-      const output = await this.generateOralScript(body);
+      const output = await this.generateOralScript(
+        body,
+        (progress, stage) => {
+          void (async () => {
+            if (await isCancelled()) return;
+            await this.generationJobs.update(jobId, {
+              status: "running",
+              stage: stage ?? "生成口播稿",
+              progress: Math.max(0.05, Math.min(0.98, progress)),
+            });
+          })().catch(() => undefined);
+        },
+        isCancelled,
+      );
+      // A user-cancelled job keeps its cancelled status and does not overwrite
+      // the saved draft.
+      if (await isCancelled()) return output;
       await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
       await this.persistOralizeDraft(jobId, body, output);
       return output;
     } catch (err) {
+      if (await isCancelled()) return existing?.output ?? null;
       await this.generationJobs.update(jobId, {
         status: "failed",
         stage: "失败",
@@ -670,14 +716,21 @@ export class TtsController implements OnModuleInit {
     }
   }
 
-  private async generateOralScript(body: ScriptBody): Promise<unknown> {
+  private async generateOralScript(
+    body: ScriptBody,
+    onProgress?: (progress: number, stage?: string) => void,
+    shouldStop?: () => Promise<boolean>,
+  ): Promise<unknown> {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
     if (!hasOpencodeCredentials(this.llm)) {
       throw new BadRequestException("未配置可用的大模型（OpenCode），无法生成口播稿");
     }
     const minChars = normalizeMinChars(body.minChars);
-    const sections = splitMarkdownSections(markdown);
+    const sections = splitMarkdownSections(
+      markdown,
+      oralizeSectionMaxChars(markdown, minChars, ORALIZE_SECTION_TARGET_CHARS),
+    );
     if (!sections.length) throw new BadRequestException("文档没有可朗读的内容");
     const workflowSkills = resolveWorkflowSkills({
       workflow: "tts",
@@ -686,23 +739,44 @@ export class TtsController implements OnModuleInit {
     }).skills;
     const workflowContract = resolveWorkflowContractText("tts");
     const targets = sectionTargets(sections.map((section) => section.length), minChars);
-    const concurrency = Math.max(1, Math.min(6, Math.round(Number(body.concurrency) || 3)));
+    // A long target is split into many sections: run more of them at once,
+    // otherwise 25k chars needs several serial expansion rounds.
+    const defaultConcurrency = minChars >= 10_000 ? 5 : 3;
+    const concurrency = Math.max(
+      1,
+      Math.min(6, Math.round(Number(body.concurrency) || defaultConcurrency)),
+    );
 
+    const startedAt = Date.now();
+    const budgetLeft = (): number => ORALIZE_BUDGET_MS - (Date.now() - startedAt);
     let fallbackSections = 0;
+    let finishedSections = 0;
+    const reportSectionDone = (value: string): string => {
+      finishedSections += 1;
+      onProgress?.(
+        0.05 + 0.2 * (finishedSections / sections.length),
+        `生成口播稿（初稿 ${finishedSections}/${sections.length} 段）`,
+      );
+      return value;
+    };
     const parts = await mapPool(sections, concurrency, async (section, index) => {
       try {
+        if ((shouldStop && (await shouldStop())) || budgetLeft() < 30_000) {
+          fallbackSections += 1;
+          return reportSectionDone(toSpokenNarration(section));
+        }
         const result = await this.complete({
           model: "",
-          maxTokens: 4_096,
+          maxTokens: ORALIZE_MAX_TOKENS,
           reasoningEffort: "low",
-          timeoutMs: SCRIPT_TIMEOUT_MS,
+          timeoutMs: Math.min(SCRIPT_TIMEOUT_MS, Math.max(30_000, budgetLeft())),
           messages: buildOralizeMessages({
             section,
             index,
             total: sections.length,
             // Keep one request inside the model output limit; the expansion
             // passes below take care of the remaining length.
-            targetChars: Math.min(targets[index], 3_500),
+            targetChars: Math.min(targets[index], ORALIZE_SECTION_TARGET_CHARS),
             style: body.style,
             skills: workflowSkills,
             contract: workflowContract,
@@ -714,54 +788,96 @@ export class TtsController implements OnModuleInit {
           // truncated). Keep the document flowing with the source text
           // instead of turning the whole script empty.
           fallbackSections += 1;
-          return toSpokenNarration(section);
+          return reportSectionDone(toSpokenNarration(section));
         }
-        return content;
+        return reportSectionDone(content);
       } catch (err) {
         // One bad section must not lose the whole document.
         fallbackSections += 1;
         console.warn(
           `[tts] oralize section ${index + 1}/${sections.length} failed: ${String((err as Error)?.message ?? err).slice(0, 200)}`,
         );
-        return toSpokenNarration(section);
+        return reportSectionDone(toSpokenNarration(section));
       }
     });
 
     let script = mergeOralScript(parts);
     if (!script) throw new BadRequestException("大模型没有返回口播稿，请重试");
+    onProgress?.(0.25, "生成口播稿（初稿完成）");
     let passes = 0;
+    let stoppedEarly = "";
     const MAX_PASSES = 10;
     while (spokenCharCount(script) < minChars && passes < MAX_PASSES) {
+      if (budgetLeft() < 60_000) {
+        stoppedEarly = "已到时间上限，提前结束扩写";
+        break;
+      }
+      if (shouldStop && (await shouldStop())) {
+        stoppedEarly = "已取消";
+        break;
+      }
       passes += 1;
+      const before = spokenCharCount(script);
       const slices = splitScriptSlices(script);
       if (!slices.length) break;
-      const gap = minChars - spokenCharCount(script);
+      const gap = minChars - before;
       const share = Math.ceil(gap / slices.length);
+      let finishedSlices = 0;
+      const reportSliceDone = (value: string): string => {
+        finishedSlices += 1;
+        onProgress?.(
+          0.25 + 0.65 * ((passes - 1 + finishedSlices / slices.length) / MAX_PASSES),
+          `生成口播稿（扩写第 ${passes} 轮 ${finishedSlices}/${slices.length} 段）`,
+        );
+        return value;
+      };
       const expanded = await mapPool(slices, concurrency, async (slice) => {
-        const target = Math.min(Math.round(slice.length * 2 + 400), slice.length + share + 500);
+        const target = Math.min(
+          Math.round(slice.length * 2 + 400),
+          slice.length + share + 500,
+          ORALIZE_SECTION_TARGET_CHARS * 2,
+        );
         try {
+          if ((shouldStop && (await shouldStop())) || budgetLeft() < 60_000) {
+            return reportSliceDone(slice);
+          }
           const result = await this.complete({
             model: "",
-            maxTokens: 4_096,
+            maxTokens: ORALIZE_MAX_TOKENS,
             reasoningEffort: "low",
-            timeoutMs: SCRIPT_TIMEOUT_MS,
+            timeoutMs: Math.min(SCRIPT_TIMEOUT_MS, Math.max(30_000, budgetLeft())),
             messages: buildExpandMessages({ script: slice, targetChars: target, style: body.style, skills: workflowSkills, contract: workflowContract }),
           });
           // Never let an expansion pass shrink the script.
           const content = String(result.content ?? "").trim();
-          return content.length >= slice.length ? content : slice;
+          return reportSliceDone(content.length >= slice.length ? content : slice);
         } catch (err) {
           fallbackSections += 1;
           console.warn(`[tts] oralize expansion failed: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
-          return slice;
+          return reportSliceDone(slice);
         }
       });
       script = mergeOralScript(expanded);
+      onProgress?.(
+        0.25 + 0.65 * (passes / MAX_PASSES),
+        `生成口播稿（扩写第 ${passes} 轮 · ${spokenCharCount(script)} 字）`,
+      );
+      // A pass that produced no growth means the model is failing or refusing
+      // to expand; repeating it nine more times only burns hours.
+      if (spokenCharCount(script) <= before + 50) {
+        stoppedEarly = "扩写没有进展，提前结束";
+        break;
+      }
     }
     // "Around 25k": allow a 20% overshoot, then cut at a sentence boundary.
     script = trimScriptTo(script, Math.round(minChars * 1.2));
+    onProgress?.(0.92, `生成口播稿（已生成 ${spokenCharCount(script)} 字）`);
 
     const chars = spokenCharCount(script);
+    const notes: string[] = [];
+    if (fallbackSections > 0) notes.push(`${fallbackSections} 个段落大模型生成失败，已用原文兜底`);
+    if (stoppedEarly) notes.push(stoppedEarly);
+    if (chars < minChars) notes.push(`当前 ${chars} 字，未达到 ${minChars} 字`);
     return {
       script,
       chars,
@@ -770,12 +886,7 @@ export class TtsController implements OnModuleInit {
       sections: sections.length,
       expansionPasses: passes,
       fallbackSections,
-      warning:
-        fallbackSections > 0
-          ? `${fallbackSections} 个段落大模型生成失败，已用原文兜底`
-          : chars < minChars
-            ? `大模型输出不足：当前 ${chars} 字，未达到 ${minChars} 字`
-            : undefined,
+      warning: notes.length ? notes.join("；") : undefined,
     };
   }
 

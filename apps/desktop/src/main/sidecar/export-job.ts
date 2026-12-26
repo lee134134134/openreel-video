@@ -15,6 +15,14 @@ export interface ExportArgs {
   audioWavPath: string;
   format: string;
   proresProfile?: "proxy" | "lt" | "standard" | "hq" | "4444" | "4444xq";
+  loudness?: "off" | "short-video" | "podcast";
+}
+
+/** EBU R128 target filter for the desktop ffmpeg export muxer. */
+export function loudnessFilter(preset: ExportArgs["loudness"]): string | undefined {
+  if (preset === "short-video") return "loudnorm=I=-14:TP=-1:LRA=11,aresample=48000";
+  if (preset === "podcast") return "loudnorm=I=-16:TP=-1:LRA=11,aresample=48000";
+  return undefined;
 }
 
 export function parseProgressBlock(block: string): { frame: number; done: boolean } | null {
@@ -24,6 +32,7 @@ export function parseProgressBlock(block: string): { frame: number; done: boolea
 }
 
 export function buildFfmpegArgs(a: ExportArgs): string[] {
+  const audioFilter = loudnessFilter(a.loudness);
   return [
     "-y",
     "-f", "rawvideo",
@@ -43,6 +52,7 @@ export function buildFfmpegArgs(a: ExportArgs): string[] {
       proresProfile: a.proresProfile,
     }),
     "-c:a", "aac",
+    ...(audioFilter ? ["-af", audioFilter] : []),
     "-progress", "pipe:2",
     a.outputPath,
   ];

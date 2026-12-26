@@ -19,7 +19,7 @@ import {
   type SkillDefinition,
 } from "@openreel/plugin-sdk";
 
-export type SkillSourceKind = "opencode" | "canonical" | "generated";
+export type SkillSourceKind = "opencode" | "canonical" | "generated" | "plugin";
 
 export interface LoadedSkill {
   readonly id: string;
@@ -279,6 +279,145 @@ function toGenerated(skill: SkillDefinition): LoadedSkill {
   };
 }
 
+/** Plugin-provided skills registered by PluginLoaderService (sourceKind "plugin"). */
+const pluginSkillRegistry = new Map<string, { skills: LoadedSkill[]; warnings: SkillLoadIssue[] }>();
+
+export function setPluginSkills(pluginId: string, skills: LoadedSkill[], warnings: SkillLoadIssue[] = []): void {
+  pluginSkillRegistry.set(pluginId, { skills, warnings });
+  clearSkillCatalogCache();
+}
+
+export function clearPluginSkills(pluginId?: string): void {
+  if (pluginId) pluginSkillRegistry.delete(pluginId);
+  else pluginSkillRegistry.clear();
+  clearSkillCatalogCache();
+}
+
+export function getPluginSkills(): Array<{ pluginId: string; skill: LoadedSkill }> {
+  const out: Array<{ pluginId: string; skill: LoadedSkill }> = [];
+  for (const [pluginId, entry] of [...pluginSkillRegistry.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    for (const skill of entry.skills) out.push({ pluginId, skill });
+  }
+  return out;
+}
+
+/**
+ * Parse a plugin's declared skills (`manifest.skills` or `skills/<name>/SKILL.md`).
+ * Failures become warnings so one broken plugin skill never blocks plugin load.
+ */
+export function loadPluginSkillFiles(
+  pluginDir: string,
+  pluginId: string,
+  declared?: string[],
+): { skills: LoadedSkill[]; warnings: SkillLoadIssue[] } {
+  const skills: LoadedSkill[] = [];
+  const warnings: SkillLoadIssue[] = [];
+  const files: Array<{ file: string; dirName?: string }> = [];
+
+  if (declared && declared.length) {
+    for (const entry of declared) {
+      if (!isSafeRelativePath(entry)) {
+        warnings.push({
+          code: "unreadable",
+          message: `插件 ${pluginId} 技能路径非法: ${String(entry)}`,
+          file: `plugin:${pluginId}/${String(entry)}`,
+        });
+        continue;
+      }
+      const absolute = path.resolve(pluginDir, entry);
+      if (!absolute.startsWith(path.resolve(pluginDir) + path.sep)) {
+        warnings.push({
+          code: "unreadable",
+          message: `插件 ${pluginId} 技能路径越界: ${entry}`,
+          file: `plugin:${pluginId}/${entry}`,
+        });
+        continue;
+      }
+      if (fs.existsSync(absolute) && fs.statSync(absolute).isDirectory()) {
+        files.push({ file: path.join(absolute, "SKILL.md"), dirName: path.basename(absolute) });
+      } else {
+        files.push({ file: absolute });
+      }
+    }
+  } else {
+    const baseDir = path.join(pluginDir, "skills");
+    if (!fs.existsSync(baseDir)) return { skills, warnings };
+    let entries: fs.Dirent[] = [];
+    try {
+      entries = fs.readdirSync(baseDir, { withFileTypes: true });
+    } catch (error) {
+      warnings.push({
+        code: "unreadable",
+        message: `无法读取插件技能目录 ${baseDir}: ${String((error as Error)?.message ?? error)}`,
+        file: `plugin:${pluginId}/skills`,
+      });
+      return { skills, warnings };
+    }
+    for (const entry of entries.filter((item) => item.isDirectory()).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (entry.name.startsWith(".")) continue;
+      files.push({ file: path.join(baseDir, entry.name, "SKILL.md"), dirName: entry.name });
+    }
+  }
+
+  const seen = new Set<string>();
+  for (const { file, dirName } of files) {
+    const relative = path.relative(pluginDir, file).split(path.sep).join("/");
+    const source = `plugin:${pluginId}/${relative}`;
+    if (!fs.existsSync(file)) {
+      warnings.push({ code: "unreadable", message: `${source}: 技能文件不存在`, file: source });
+      continue;
+    }
+    let raw: string;
+    try {
+      raw = fs.readFileSync(file, "utf8");
+    } catch (error) {
+      warnings.push({ code: "unreadable", message: `${source}: ${String((error as Error)?.message ?? error)}`, file: source });
+      continue;
+    }
+    const parsed = parseSkillFile(raw);
+    if (!parsed.name || !parsed.description) {
+      warnings.push({ code: "missing-frontmatter", message: `${source}: 缺少 name 或 description`, file: source });
+      continue;
+    }
+    if (!NAME_PATTERN.test(parsed.name)) {
+      warnings.push({ code: "invalid-name", message: `${source}: 技能名 "${parsed.name}" 不符合 ^[a-z0-9]+(-[a-z0-9]+)*$`, file: source });
+      continue;
+    }
+    if (dirName && dirName !== parsed.name) {
+      warnings.push({ code: "name-mismatch", message: `${source}: name "${parsed.name}" 必须与目录名 "${dirName}" 一致`, file: source });
+      continue;
+    }
+    if (!parsed.description.trim()) {
+      warnings.push({ code: "empty-description", message: `${source}: description 为空`, file: source });
+      continue;
+    }
+    if (!parsed.prompt) {
+      warnings.push({ code: "empty-body", message: `${source}: 技能正文为空`, file: source });
+      continue;
+    }
+    if (seen.has(parsed.name)) {
+      warnings.push({ code: "duplicate-skill", message: `${source}: 插件内重复技能 "${parsed.name}"`, file: source });
+      continue;
+    }
+    seen.add(parsed.name);
+    skills.push({
+      id: parsed.name,
+      name: parsed.name,
+      description: parsed.description,
+      prompt: parsed.prompt,
+      source,
+      sourceKind: "plugin",
+    });
+  }
+  return { skills, warnings };
+}
+
+function isSafeRelativePath(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  if (value.startsWith("/") || value.startsWith("\\") || /^[a-z]:/i.test(value)) return false;
+  return !value.split(/[\\/]/).includes("..");
+}
+
 function buildCatalog(root: string): SkillCatalog {
   const errors: SkillLoadIssue[] = [];
   const warnings: SkillLoadIssue[] = [];
@@ -325,6 +464,22 @@ function buildCatalog(root: string): SkillCatalog {
   const routing = loadRouting(root);
   warnings.push(...routing.warnings);
   errors.push(...routing.errors);
+
+  // Merge plugin-provided skills after project skills; failures stay warnings.
+  for (const [pluginId, entry] of [...pluginSkillRegistry.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    warnings.push(...entry.warnings);
+    for (const skill of entry.skills) {
+      if (merged.has(skill.id)) {
+        warnings.push({
+          code: "duplicate-skill",
+          message: `插件 ${pluginId} 技能 "${skill.id}" 与已有技能重名，已跳过`,
+          file: skill.source,
+        });
+        continue;
+      }
+      merged.set(skill.id, skill);
+    }
+  }
 
   const known = new Set<string>([
     ...merged.keys(),

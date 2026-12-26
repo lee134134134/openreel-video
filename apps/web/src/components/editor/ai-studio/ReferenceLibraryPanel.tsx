@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import type { VideogenPlan } from "@openreel/plugin-sdk";
 import { ChevronDown, Film, Loader2, RefreshCw, Search, Sparkles, Trash2, Wand2 } from "@/icons/lucide-compat";
 import { toast } from "../../../stores/notification-store";
@@ -10,6 +10,9 @@ import {
   remixReferencePlan,
   type ReferenceAnalysis,
 } from "../../../services/server-ai/reference";
+
+import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { RenderJobChip } from "./RenderJobChip";
 
 const inputClass =
   "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
@@ -38,6 +41,19 @@ export function ReferenceLibraryPanel(): JSX.Element {
   const [remixing, setRemixing] = useState(false);
   const [plan, setPlan] = useState<VideogenPlan | null>(null);
   const [queueing, setQueueing] = useState(false);
+  const [remixJobId, setRemixJobId] = useState<string | null>(null);
+  const remixJob = useVideogenJobsStore((s) => (remixJobId ? s.jobs[remixJobId] : undefined));
+
+  const analyzeAbortRef = useRef<{ aborted: boolean } | null>(null);
+  const remixAbortRef = useRef<{ aborted: boolean } | null>(null);
+  const [busyElapsedSec, setBusyElapsedSec] = useState(0);
+  const busy = analyzing || remixing;
+  useEffect(() => {
+    if (!busy) { setBusyElapsedSec(0); return; }
+    const started = Date.now();
+    const t = window.setInterval(() => setBusyElapsedSec(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(t);
+  }, [busy]);
 
   const reload = useCallback(async (q?: string) => {
     setLoading(true);
@@ -55,10 +71,12 @@ export function ReferenceLibraryPanel(): JSX.Element {
   }, [reload]);
 
   const handleAnalyze = async (): Promise<void> => {
+    if (analyzing) { if (analyzeAbortRef.current) analyzeAbortRef.current.aborted = true; setAnalyzing(false); toast.info("已中断拆解", "输入已保留，可修改后继续。"); return; }
     if (!text.trim() && !videoPath.trim()) {
       toast.warning("缺少参考内容", "请粘贴文案/转写，或填写本地参考视频路径。");
       return;
     }
+    const ticket = { aborted: false }; analyzeAbortRef.current = ticket;
     setAnalyzing(true);
     try {
       const analysis = await analyzeReference({
@@ -67,6 +85,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
         videoPath: videoPath.trim() || undefined,
         tags: tags.split(/[,，\s]+/).map((tag) => tag.trim()).filter(Boolean),
       });
+      if (ticket.aborted) return;
       setItems((prev) => [analysis, ...prev]);
       setSelected(analysis);
       setTitle("");
@@ -75,9 +94,10 @@ export function ReferenceLibraryPanel(): JSX.Element {
       setTags("");
       toast.success("爆款复刻拆解已入库", `${analysis.rhythm.length} 拍 · ${analysis.pacing} 节奏`);
     } catch (error) {
+      if (ticket.aborted) return;
       toast.error("爆款复刻拆解失败", error instanceof Error ? error.message : "未知错误");
     } finally {
-      setAnalyzing(false);
+      if (analyzeAbortRef.current === ticket) { analyzeAbortRef.current = null; setAnalyzing(false); }
     }
   };
 
@@ -92,17 +112,22 @@ export function ReferenceLibraryPanel(): JSX.Element {
   };
 
   const handleRemixPlan = async (): Promise<void> => {
+    if (remixing) { if (remixAbortRef.current) remixAbortRef.current.aborted = true; setRemixing(false); toast.info("已中断生成", "输入已保留，可修改后继续。"); return; }
     if (!selected || !topic.trim()) {
       toast.warning("缺少主题", "先选一条爆款复刻记录并填写新主题。");
       return;
     }
+    const ticket = { aborted: false }; remixAbortRef.current = ticket;
     setRemixing(true);
     try {
-      setPlan(await remixReferencePlan({ analysisId: selected.id, topic: topic.trim() }));
+      const next = await remixReferencePlan({ analysisId: selected.id, topic: topic.trim() });
+      if (ticket.aborted) return;
+      setPlan(next);
     } catch (error) {
+      if (ticket.aborted) return;
       toast.error("复刻失败", error instanceof Error ? error.message : "未知错误");
     } finally {
-      setRemixing(false);
+      if (remixAbortRef.current === ticket) { remixAbortRef.current = null; setRemixing(false); }
     }
   };
 
@@ -111,7 +136,10 @@ export function ReferenceLibraryPanel(): JSX.Element {
     setQueueing(true);
     try {
       const { job } = await remixReferenceJob({ analysisId: selected.id, topic: topic.trim() });
-      toast.success("已创建成片任务", `任务 ${job.id.slice(0, 8)} 已排队，可在视频创作页查看进度。`);
+      setRemixJobId(job.id);
+      useVideogenJobsStore.getState().upsertJob(job as never);
+      useVideogenJobsStore.getState().subscribe(job.id);
+      toast.success("已创建成片任务", `任务 ${job.id.slice(0, 8)} 已排队，可中断/继续，进度见下方。`);
     } catch (error) {
       toast.error("创建任务失败", error instanceof Error ? error.message : "未知错误");
     } finally {
@@ -158,10 +186,15 @@ export function ReferenceLibraryPanel(): JSX.Element {
           <input value={videoPath} onChange={(event) => setVideoPath(event.target.value)} placeholder="参考视频路径（可选，/api/files/... 或绝对路径）" className={`${inputClass} mb-1.5`} />
           <div className="flex items-center gap-1.5">
             <input value={tags} onChange={(event) => setTags(event.target.value)} placeholder="标签，空格分隔" className={inputClass} />
-            <button type="button" className={primaryButton} onClick={() => void handleAnalyze()} disabled={analyzing}>
-              {analyzing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />} 拆解入库
+            <button type="button" className={primaryButton} onClick={() => void handleAnalyze()}>
+              {analyzing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />} {analyzing ? "中断拆解（可恢复）" : "拆解入库"}
             </button>
           </div>
+          {busy && (
+            <div className="mt-2 rounded-md border border-accent/30 bg-accent-soft px-2 py-1.5 text-[10px] text-accent">
+              正在{analyzing ? "拆解" : "生成复刻计划"}… 已用 {Math.floor(busyElapsedSec / 60)}分{busyElapsedSec % 60}秒 · 可中断，输入已保留可继续修改后重试。
+            </div>
+          )}
         </section>
 
         {items.length === 0 && !loading && (
@@ -222,8 +255,8 @@ export function ReferenceLibraryPanel(): JSX.Element {
                       <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-fg"><Wand2 size={12} aria-hidden /> 一键复刻</div>
                       <input value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="新主题，例如：三分钟讲清 AI 剪辑" className={`${inputClass} mb-1.5`} />
                       <div className="flex items-center gap-1.5">
-                        <button type="button" className={ghostButton} onClick={() => void handleRemixPlan()} disabled={remixing || !topic.trim()}>
-                          {remixing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Wand2 size={12} aria-hidden />} 生成计划
+                        <button type="button" className={ghostButton} onClick={() => void handleRemixPlan()} disabled={!remixing && !topic.trim()}>
+                          {remixing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Wand2 size={12} aria-hidden />} {remixing ? "中断生成（可恢复）" : "生成计划"}
                         </button>
                         <button type="button" className={primaryButton} onClick={() => void handleRemixJob()} disabled={queueing || !topic.trim()}>
                           {queueing ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />} 直接出片
@@ -235,6 +268,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
                           <div>{plan.scenes.length} 个镜头 · 约 {Math.round(plan.estimatedDurationSec)}s · {plan.options.aspectRatio} · {plan.options.fps}fps</div>
                         </div>
                       )}
+                      {remixJob && <div className="mt-2"><RenderJobChip job={remixJob} /></div>}
                     </div>
 
                     <button

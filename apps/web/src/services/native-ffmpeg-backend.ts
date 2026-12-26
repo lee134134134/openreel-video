@@ -190,6 +190,7 @@ export class NativeFFmpegBackend implements EncoderBackend {
       encodeMode: settings.encodeMode ?? "balanced",
       quality: settings.quality,
       proresProfile: settings.proresProfile,
+      loudness: settings.loudness ?? "off",
     });
 
     const port = await portPromise;

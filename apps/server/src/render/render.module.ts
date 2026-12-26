@@ -1,8 +1,11 @@
 import { BadRequestException, Body, Controller, Get, Module, NotFoundException, Param, Post, Res } from "@nestjs/common";
 import type { Response } from "express";
+import * as fs from "node:fs";
+import * as path from "node:path";
 import type { AssemblyRequest } from "@openreel/plugin-sdk";
 import { RenderService } from "./render.service";
 import { RenderQueueService } from "./queue.service";
+import { LookService, checkPlanStructure } from "./look.service";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
 
@@ -13,6 +16,8 @@ interface TranscodeBody {
   scaleWidth?: number;
   scaleHeight?: number;
   fps?: number;
+  /** EBU R128 normalization: true/preset name or {targetLufs, truePeakDb}. */
+  loudness?: import("@openreel/plugin-sdk").LoudnessSetting;
 }
 
 @Controller("render")
@@ -21,6 +26,7 @@ export class RenderController {
     private readonly render: RenderService,
     private readonly queue: RenderQueueService,
     private readonly storage: StorageService,
+    private readonly lookService: LookService,
   ) {}
 
   @Get("jobs")
@@ -70,6 +76,7 @@ export class RenderController {
       preset: body.preset,
       scaleWidth: body.scaleWidth,
       fps: body.fps,
+      loudness: body.loudness,
     };
     return this.render.create("transcode", {
       input: upload.path,
@@ -100,6 +107,63 @@ export class RenderController {
     });
   }
 
+  /**
+   * "Look" preflight/self-check: contact sheet + defect scan + loudness for a
+   * finished video (render job output or a file under the data dir), or
+   * structural validation of a videogen plan when `plan` is supplied.
+   */
+  @Post("look")
+  async look(
+    @Body() body: {
+      jobId?: string;
+      videoPath?: string;
+      videoUrl?: string;
+      plan?: import("@openreel/plugin-sdk").VideogenPlan;
+      count?: number;
+      times?: number[];
+      range?: [number, number];
+      noSheet?: boolean;
+    },
+  ): Promise<unknown> {
+    if (body?.plan && !body.jobId && !body.videoPath && !body.videoUrl) {
+      const issues = checkPlanStructure(body.plan);
+      return { ok: issues.length === 0, issues, checks: [] };
+    }
+    let file: string | undefined;
+    if (body?.jobId) {
+      const job = await this.render.get(String(body.jobId));
+      if (!job) throw new NotFoundException(`render job ${body.jobId} not found`);
+      file = this.render.outputPath(job.id, job.outputFormat);
+      if (!fs.existsSync(file)) throw new BadRequestException(`render job ${job.id} 尚无成片文件`);
+    } else {
+      const raw = String(body?.videoPath ?? body?.videoUrl ?? "").trim();
+      if (!raw) throw new BadRequestException("需要 jobId、videoPath/videoUrl 或 plan");
+      const relative = raw.startsWith("/api/files/") ? raw.slice("/api/files/".length) : raw;
+      const candidates = [relative, path.basename(relative)];
+      for (const candidate of candidates) {
+        const resolved = this.storage.resolveDataFile(candidate.includes("/") || raw.startsWith("/api/files/") ? relative : candidate);
+        if (resolved && fs.existsSync(resolved)) {
+          file = resolved;
+          break;
+        }
+      }
+      if (!file) {
+        const absolute = path.resolve(raw);
+        const dataDir = path.dirname(this.storage.uploadDir());
+        if (absolute.startsWith(dataDir + path.sep) && fs.existsSync(absolute)) file = absolute;
+      }
+    }
+    if (!file) throw new NotFoundException("找不到要检查的视频文件");
+    return this.lookService.lookVideo(file, {
+      count: body.count,
+      timesSec: Array.isArray(body.times) ? body.times.map(Number) : undefined,
+      range: Array.isArray(body.range) && body.range.length === 2
+        ? [Number(body.range[0]), Number(body.range[1])]
+        : undefined,
+      noSheet: body.noSheet === true,
+    });
+  }
+
   @Post("jobs/:id/cancel")
   async cancel(@Param("id") id: string): Promise<unknown> {
     if (!(await this.queue.cancel(id))) throw new NotFoundException(`render job ${id} not found`);
@@ -120,7 +184,7 @@ export class RenderController {
 @Module({
   imports: [StorageModule],
   controllers: [RenderController],
-  providers: [RenderService, RenderQueueService],
-  exports: [RenderService],
+  providers: [RenderService, RenderQueueService, LookService],
+  exports: [RenderService, LookService],
 })
 export class RenderModule {}

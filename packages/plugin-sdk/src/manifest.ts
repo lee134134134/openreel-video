@@ -10,6 +10,31 @@
 
 export type PluginCapability = "llm" | "tts" | "videogen" | "publish";
 
+/** Permission strings a manifest may declare. Unknown entries are rejected. */
+export type PluginPermission =
+  | `net:${string}`
+  | "fs:project"
+  | "fs:scratch"
+  | "env:read"
+  | "publish:write";
+
+export interface PluginActionRun {
+  /** Relative script path inside the plugin directory. */
+  script?: string;
+  /** Server agent tool name to invoke. */
+  tool?: string;
+}
+
+export interface PluginAction {
+  id: string;
+  title: string;
+  description?: string;
+  /** Optional JSON schema for the action input, displayed by clients. */
+  inputSchema?: Record<string, unknown>;
+  effect?: "read" | "write";
+  run: PluginActionRun;
+}
+
 export interface PluginSettingField {
   key: string;
   label: string;
@@ -35,6 +60,16 @@ export interface PluginManifest {
   settings?: PluginSettingField[];
   homepage?: string;
   license?: string;
+  /** v2: declared capabilities (e.g. "net:api.example.com", "fs:project"). */
+  permissions?: PluginPermission[];
+  /** v2: declarative actions exposed by the plugin. */
+  actions?: PluginAction[];
+  /** v2: relative paths to plugin skills (`skills/<name>/SKILL.md`). */
+  skills?: string[];
+  /** v2: relative path to an MCP manifest (`mcp.json`). */
+  mcp?: string;
+  /** v2: UI/grouping tags for plugin catalogs. */
+  categories?: string[];
 }
 
 /** Thrown when a plugin manifest is invalid. */
@@ -72,8 +107,84 @@ export function validateManifest(value: unknown): PluginManifest {
       issues.push(`unknown capabilities: ${bad.join(",")}`);
     }
   }
+  validateExtendedFields(m, issues);
   if (issues.length) {
     throw new PluginManifestError(String(m.id ?? "?"), issues);
   }
   return value as PluginManifest;
+}
+
+const PERMISSION_PATTERN = /^net:[a-z0-9*][a-z0-9*.:-]*$/i;
+const FIXED_PERMISSIONS = new Set(["fs:project", "fs:scratch", "env:read", "publish:write"]);
+const SLUG_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
+
+function isRelativeSubpath(value: unknown): value is string {
+  if (typeof value !== "string" || !value.trim()) return false;
+  if (value.startsWith("/") || value.startsWith("\\") || /^[a-z]:/i.test(value)) return false;
+  return !value.split(/[\\/]/).includes("..");
+}
+
+function validateExtendedFields(m: Partial<PluginManifest>, issues: string[]): void {
+  if (m.permissions !== undefined) {
+    if (!Array.isArray(m.permissions)) {
+      issues.push("permissions must be an array");
+    } else {
+      const invalid = m.permissions.filter(
+        (item) => typeof item !== "string" || !(FIXED_PERMISSIONS.has(item) || PERMISSION_PATTERN.test(item)),
+      );
+      if (invalid.length) issues.push(`unknown permissions: ${invalid.map(String).join(",")}`);
+    }
+  }
+  if (m.categories !== undefined) {
+    if (!Array.isArray(m.categories) || m.categories.some((item) => typeof item !== "string" || !item.trim())) {
+      issues.push("categories must be an array of non-empty strings");
+    }
+  }
+  if (m.skills !== undefined) {
+    if (!Array.isArray(m.skills) || m.skills.some((item) => !isRelativeSubpath(item))) {
+      issues.push("skills must be an array of relative plugin paths (no absolute or .. segments)");
+    }
+  }
+  if (m.mcp !== undefined && !isRelativeSubpath(m.mcp)) {
+    issues.push("mcp must be a relative path inside the plugin directory");
+  }
+  if (m.actions !== undefined) {
+    if (!Array.isArray(m.actions)) {
+      issues.push("actions must be an array");
+      return;
+    }
+    const seen = new Set<string>();
+    for (const [index, raw] of m.actions.entries()) {
+      const action = (raw ?? {}) as Partial<PluginAction>;
+      const label = `actions[${index}]`;
+      if (typeof action.id !== "string" || !SLUG_PATTERN.test(action.id)) {
+        issues.push(`${label}.id must be a slug string`);
+      } else if (seen.has(action.id)) {
+        issues.push(`${label}.id duplicates "${action.id}"`);
+      } else {
+        seen.add(action.id);
+      }
+      if (typeof action.title !== "string" || !action.title.trim()) {
+        issues.push(`${label}.title is required`);
+      }
+      if (action.effect !== undefined && action.effect !== "read" && action.effect !== "write") {
+        issues.push(`${label}.effect must be "read" or "write"`);
+      }
+      if (action.inputSchema !== undefined && (typeof action.inputSchema !== "object" || action.inputSchema === null || Array.isArray(action.inputSchema))) {
+        issues.push(`${label}.inputSchema must be an object`);
+      }
+      if (action.description !== undefined && typeof action.description !== "string") {
+        issues.push(`${label}.description must be a string`);
+      }
+      const run = (action.run ?? {}) as Partial<PluginActionRun>;
+      const hasScript = typeof run.script === "string" && run.script.trim().length > 0;
+      const hasTool = typeof run.tool === "string" && run.tool.trim().length > 0;
+      if (!hasScript && !hasTool) {
+        issues.push(`${label}.run requires script or tool`);
+      }
+      if (run.script !== undefined && !isRelativeSubpath(run.script)) {
+        issues.push(`${label}.run.script must be a relative path inside the plugin directory`);
+      }
+    }
+  }
 }

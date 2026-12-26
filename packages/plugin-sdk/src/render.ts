@@ -13,6 +13,19 @@ export type RenderJobState = "queued" | "running" | "done" | "failed" | "cancell
 
 export type RenderOutputFormat = "mp4" | "webm";
 
+/** EBU R128 normalization target. `undefined`/false disables normalization. */
+export interface LoudnessTarget {
+  targetLufs: number;
+  truePeakDb: number;
+  /** Loudness range target in LU (default 11). */
+  lra?: number;
+}
+
+/** Preset names accepted anywhere a loudness target is accepted. */
+export type LoudnessPreset = "short-video" | "podcast" | "broadcast";
+
+export type LoudnessSetting = LoudnessTarget | LoudnessPreset | boolean;
+
 export interface RenderJobRequest {
   id: string;
   kind: RenderJobKind;
@@ -31,7 +44,10 @@ export interface RenderJobRequest {
     scaleWidth?: number;
     scaleHeight?: number;
     fps?: number;
+    loudness?: LoudnessSetting;
   };
+  /** Optional EBU R128 normalization for the final mux. */
+  loudness?: LoudnessSetting;
   videogenPlanId?: string;
   createdAt: string;
   updatedAt: string;
@@ -79,6 +95,8 @@ export interface AssemblyRequest {
   height: number;
   fps: number;
   outputFormat: RenderOutputFormat;
+  /** EBU R128 target for the final audio mix (preset name or `{targetLufs,truePeakDb}`). */
+  loudness?: LoudnessSetting;
 }
 
 export interface ComposeVideogenRequest {

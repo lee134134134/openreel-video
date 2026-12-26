@@ -145,11 +145,24 @@ async function waitForRetry(response: Response): Promise<void> {
 
 /** Errors that mean "this route cannot serve right now" — quota exhausted
  * (429), billing required (402), key rejected (401), missing subscription
- * (403), a model that no longer exists (404) or a completion with no content
- * at all (502, e.g. a reasoning model that burned its budget without answering).
- * All trigger a switch to the next free model/account instead of surfacing
- * the failure. */
-const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429, 502]);
+ * (403), a model that no longer exists (404), a completion with no content
+ * at all (502, e.g. a reasoning model that burned its budget without answering)
+ * or a request that timed out / lost the connection (504). All trigger a switch
+ * to the next free model/account instead of surfacing the failure. */
+const FAILOVER_STATUSES = new Set([401, 402, 403, 404, 429, 502, 504]);
+
+/** Map a thrown request error onto a failover status. Timeouts (AbortError /
+ * TimeoutError) and broken sockets are treated like a 504 so one unresponsive
+ * provider cannot wedge the whole pool. */
+function routeFailureStatus(error: unknown): number {
+  if (error instanceof LlmError) return error.status;
+  if (!error || typeof error !== "object") return 0;
+  const name = (error as { name?: string }).name;
+  if (name === "AbortError" || name === "TimeoutError") return 504;
+  const cause = (error as { cause?: { code?: string } }).cause;
+  const code = cause?.code ?? (error as { code?: string }).code;
+  return typeof code === "string" && /^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|EPIPE)/.test(code) ? 504 : 0;
+}
 
 /** Account-wide failures: every model on this account will fail the same way,
  * so cool the whole account instead of burning one request per model. */
@@ -339,8 +352,10 @@ export class OpencodeClient {
     req: LlmChatRequest,
     model: string,
   ): Promise<LlmChatResult> {
-    const body = this.requestBody(account, req, false, model);
+    let maxTokens = req.maxTokens;
+    let retriedReasoning = false;
     for (let attempt = 0; ; attempt++) {
+      const body = this.requestBody(account, { ...req, maxTokens }, false, model);
       const response = await this.post(account, "/chat/completions", body, req.timeoutMs);
       if (!response.ok) {
         const error = await responseError(response);
@@ -368,6 +383,20 @@ export class OpencodeClient {
       // instead of handing an empty string to the caller.
       if (!content.trim() && toolCalls.length === 0) {
         const reasoning = Boolean(choice?.message?.reasoning_content?.trim());
+        // A reasoning model can burn the whole completion budget on reasoning
+        // and return finish_reason=length with no answer text. Retry once on
+        // the same route with a bigger budget before rotating to the next one.
+        if (
+          reasoning &&
+          choice?.finish_reason === "length" &&
+          !retriedReasoning &&
+          maxTokens !== undefined &&
+          maxTokens < 16_384
+        ) {
+          retriedReasoning = true;
+          maxTokens = Math.min(16_384, Math.max(maxTokens * 2, 4_096));
+          continue;
+        }
         throw new LlmError(
           502,
           `LLM 返回空内容（model=${model}, finish=${choice?.finish_reason ?? "unknown"}${reasoning ? ", 只有推理内容" : ""}）；已自动切换下一个免费模型`,
@@ -591,10 +620,14 @@ export class OpencodeClient {
   /** Move past a failed route. Returns the next route index, or undefined when
    * the error is not failover-worthy or every route has been tried. */
   private advanceRoute(failedIndex: number, error: unknown): number | undefined {
-    const status = error instanceof LlmError ? error.status : 0;
+    const status = routeFailureStatus(error);
     if (!FAILOVER_STATUSES.has(status)) return undefined;
     const route = this.routes[failedIndex];
     if (!route) return undefined;
+    console.warn(
+      `[opencode] route failed: ${this.accounts[route.accountIndex]?.baseUrl ?? "?"} model=${route.model} ` +
+        `status=${status} err=${String((error as Error)?.message ?? error).slice(0, 160)}`,
+    );
 
     const now = Date.now();
     if (ACCOUNT_COOLDOWN_STATUSES.has(status)) {

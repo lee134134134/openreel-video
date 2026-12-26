@@ -2,13 +2,30 @@
   {
     "name": "storyboard-first-frame",
     "description": "高清分镜首帧文生图：从一句分镜提示词生成 1280x720 首帧图，适合作为 FastMetal I2V 的起点。",
-    "tags": ["分镜", "文生图", "首帧"],
+    "tags": [
+      "分镜",
+      "文生图",
+      "首帧"
+    ],
     "file": "workflows/storyboard-first-frame.json",
-    "requiredParams": ["PROMPT"],
-    "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "PREFIX"],
+    "requiredParams": [
+      "PROMPT"
+    ],
+    "optionalParams": [
+      "CHECKPOINT",
+      "NEGATIVE",
+      "WIDTH",
+      "HEIGHT",
+      "SEED",
+      "STEPS",
+      "CFG",
+      "PREFIX"
+    ],
     "availability": {
       "status": "available",
-      "requires": ["checkpoints/sd_xl_base_1.0.safetensors"],
+      "requires": [
+        "checkpoints/sd_xl_base_1.0.safetensors"
+      ],
       "note": "M6 默认支持：SDXL 分镜首帧/文生图（1280x720 以内）"
     },
     "createdAt": "2026-01-01T00:00:00.000Z",
@@ -17,10 +34,32 @@
   {
     "name": "storyboard-character-consistency",
     "description": "基于参考图的角色一致性分镜：IP-Adapter 锁定人物形象 + OpenPose/ControlNet 锁定姿态，REF_IMAGE_1 必填。",
-    "tags": ["分镜", "角色一致性", "IP-Adapter", "ControlNet"],
+    "tags": [
+      "分镜",
+      "角色一致性",
+      "IP-Adapter",
+      "ControlNet"
+    ],
     "file": "workflows/storyboard-character-consistency.json",
-    "requiredParams": ["PROMPT", "REF_IMAGE_1"],
-    "optionalParams": ["CHECKPOINT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "IPADAPTER_PRESET", "IPADAPTER_WEIGHT", "PREPROCESSOR_RESOLUTION", "CONTROLNET", "CONTROLNET_STRENGTH", "PREFIX"],
+    "requiredParams": [
+      "PROMPT",
+      "REF_IMAGE_1"
+    ],
+    "optionalParams": [
+      "CHECKPOINT",
+      "NEGATIVE",
+      "WIDTH",
+      "HEIGHT",
+      "SEED",
+      "STEPS",
+      "CFG",
+      "IPADAPTER_PRESET",
+      "IPADAPTER_WEIGHT",
+      "PREPROCESSOR_RESOLUTION",
+      "CONTROLNET",
+      "CONTROLNET_STRENGTH",
+      "PREFIX"
+    ],
     "availability": {
       "status": "unavailable",
       "requires": [
@@ -35,14 +74,64 @@
   {
     "name": "storyboard-upscale-detail",
     "description": "分镜图高清放大与细节修复：放大模型 4x + 低 denoise 重绘，输出 2560x1440 精修图。",
-    "tags": ["分镜", "超分", "细节修复"],
+    "tags": [
+      "分镜",
+      "超分",
+      "细节修复"
+    ],
     "file": "workflows/storyboard-upscale-detail.json",
-    "requiredParams": ["INPUT_IMAGE"],
-    "optionalParams": ["CHECKPOINT", "PROMPT", "NEGATIVE", "WIDTH", "HEIGHT", "SEED", "STEPS", "CFG", "DENOISE", "UPSCALE_MODEL", "PREFIX"],
+    "requiredParams": [
+      "INPUT_IMAGE"
+    ],
+    "optionalParams": [
+      "CHECKPOINT",
+      "PROMPT",
+      "NEGATIVE",
+      "WIDTH",
+      "HEIGHT",
+      "SEED",
+      "STEPS",
+      "CFG",
+      "DENOISE",
+      "UPSCALE_MODEL",
+      "PREFIX"
+    ],
     "availability": {
       "status": "unavailable",
-      "requires": ["upscale_models/4x-UltraSharp.pth"],
+      "requires": [
+        "upscale_models/4x-UltraSharp.pth"
+      ],
       "reason": "upscale_models/ 为空（缺 4x-UltraSharp.pth）；已下线 2x/4x 超分入口，接入放大模型并通过 comfy_validate_workflow 后再启用（成片 720p 发布由审核后的 ffmpeg upscale 阶段负责）"
+    },
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z"
+  },
+  {
+    "name": "tts-indextts2",
+    "description": "IndexTTS2 单段语音合成（ComfyUI 编排）：输入文本+参考音色，输出单段音频。长文本分段/质检/复验/合并仍由 NestJS TTS 侧负责。",
+    "tags": [
+      "tts",
+      "语音",
+      "indexTTS2",
+      "配音"
+    ],
+    "file": "workflows/tts-indextts2.json",
+    "requiredParams": [
+      "TEXT"
+    ],
+    "optionalParams": [
+      "REF_AUDIO",
+      "EMOTION",
+      "SPEED",
+      "PREFIX"
+    ],
+    "availability": {
+      "status": "unavailable",
+      "requires": [
+        "custom_nodes/ComfyUI-IndexTTS2 (or equivalent IndexTTS2 node)",
+        "IndexTTS2 service/model reachable"
+      ],
+      "reason": "当前 ComfyUI 未安装 IndexTTS2 节点；模板已就位。单段可在安装节点后由 comfy_compose_and_run 编排；长文默认仍走 HTTP+NestJS 分段/复验/ledger。"
     },
     "createdAt": "2026-01-01T00:00:00.000Z",
     "updatedAt": "2026-01-01T00:00:00.000Z"

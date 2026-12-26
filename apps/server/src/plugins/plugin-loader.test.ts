@@ -3,6 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { PluginLoaderService, type InstalledPluginInfo } from "./plugin-loader.service";
+import { clearPluginSkills, loadSkillCatalog } from "../llm/skill-loader";
+import { SkillsController } from "../llm/skills.controller";
+import { PluginsController } from "./plugins.module";
 import { PublishRegistry } from "../registry/registry.module";
 import type { DatabaseService } from "../database/database.module";
 import type { SettingsService } from "../config/settings.module";
@@ -48,6 +51,7 @@ describe("PluginLoaderService", () => {
   });
 
   afterEach(async () => {
+    clearPluginSkills();
     rmSync(tmpBase, { recursive: true, force: true });
     delete process.env.OPENREEL_TEST_PLUGIN_API_KEY;
     await db.onModuleDestroy();
@@ -102,6 +106,86 @@ describe("PluginLoaderService", () => {
       expect(connector).toBeTruthy();
       expect(connector?.auth).toBe("cookie");
     }
+  });
+
+  it("exposes manifest v2 fields and registers plugin skills as sourceKind=plugin", async () => {
+    root = path.join(tmpBase, "v2-case");
+    const dir = path.join(root, "publish-test");
+    mkdirSync(path.join(dir, "skills", "publish-test"), { recursive: true });
+    const manifest: PluginManifest = {
+      id: "publish-test",
+      name: "Test Connector",
+      version: "1.0.0",
+      description: "",
+      abi: "1.0",
+      capabilities: ["publish"],
+      permissions: ["net:api.example.com", "fs:project"],
+      categories: ["publish"],
+      skills: ["skills/publish-test/SKILL.md"],
+      mcp: "mcp.json",
+      actions: [{ id: "probe", title: "Probe", effect: "read", run: { tool: "get_publish_status" } }],
+    };
+    writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
+    writeFileSync(path.join(dir, "index.js"), PLUGIN_JS);
+    writeFileSync(
+      path.join(dir, "skills", "publish-test", "SKILL.md"),
+      "---\nname: publish-test\ndescription: Publish test skill.\n---\n\nConfirm before publishing.\n",
+    );
+    writeFileSync(path.join(dir, "mcp.json"), JSON.stringify({ mcpServers: { demo: { url: "http://127.0.0.1:1/mcp" } } }));
+
+    const { loader } = makeEnv(root);
+    const result = await loader.loadAll();
+    expect(result.failed).toEqual([]);
+    const listed = await loader.listInstalled();
+    expect(listed[0]).toMatchObject({
+      id: "publish-test",
+      permissions: ["net:api.example.com", "fs:project"],
+      categories: ["publish"],
+      skills: ["skills/publish-test/SKILL.md"],
+      mcp: { path: "mcp.json", valid: true },
+    });
+    expect(listed[0].mcp?.manifest).toMatchObject({ mcpServers: { demo: { url: "http://127.0.0.1:1/mcp" } } });
+    expect(listed[0].actions?.[0]).toMatchObject({ id: "probe", effect: "read" });
+
+    const catalog = loadSkillCatalog({ refresh: true });
+    const skill = catalog.skills.find((item) => item.id === "publish-test");
+    expect(skill?.sourceKind).toBe("plugin");
+    expect(skill?.source).toContain("plugin:publish-test/skills/publish-test/SKILL.md");
+    expect(catalog.errors).toEqual([]);
+
+    const skillsResponse = new SkillsController().list() as {
+      skills: Array<{ id: string; sourceKind: string }>;
+    };
+    expect(skillsResponse.skills).toContainEqual(
+      expect.objectContaining({ id: "publish-test", sourceKind: "plugin" }),
+    );
+    const pluginsResponse = (await new PluginsController(loader).list()) as InstalledPluginInfo[];
+    expect(pluginsResponse[0].permissions).toEqual(["net:api.example.com", "fs:project"]);
+
+    await loader.disable("publish-test");
+    expect(loadSkillCatalog({ refresh: true }).skills.some((item) => item.id === "publish-test")).toBe(false);
+  });
+
+  it("warns but still loads plugin when a plugin skill has invalid frontmatter", async () => {
+    root = path.join(tmpBase, "bad-skill-case");
+    const dir = path.join(root, "publish-test");
+    mkdirSync(path.join(dir, "skills", "publish-test"), { recursive: true });
+    const manifest: PluginManifest = {
+      id: "publish-test",
+      name: "Test Connector",
+      version: "1.0.0",
+      description: "",
+      abi: "1.0",
+      capabilities: ["publish"],
+    };
+    writeFileSync(path.join(dir, "manifest.json"), JSON.stringify(manifest));
+    writeFileSync(path.join(dir, "index.js"), PLUGIN_JS);
+    writeFileSync(path.join(dir, "skills", "publish-test", "SKILL.md"), "# missing frontmatter\n");
+    const { loader } = makeEnv(root);
+    const result = await loader.loadAll();
+    expect(result.loaded).toContain("publish-test");
+    const catalog = loadSkillCatalog({ refresh: true });
+    expect(catalog.warnings.some((warning) => warning.code === "missing-frontmatter")).toBe(true);
   });
 
   it("凭据从 plugin_state（含 connector: 行）与 env 兜底读取", async () => {

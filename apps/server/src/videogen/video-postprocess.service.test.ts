@@ -10,6 +10,7 @@ const probeMock = vi.hoisted(() => vi.fn());
 vi.mock("../render/ffmpeg.utils", () => ({
   run: runMock,
   probeVideoDurationUse: probeMock,
+  hasAudioStreamUse: vi.fn(async () => true),
 }));
 
 import { VideoPostprocessService } from "./video-postprocess.service";

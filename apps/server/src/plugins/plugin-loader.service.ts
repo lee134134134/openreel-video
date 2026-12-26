@@ -3,12 +3,20 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateManifest } from "@openreel/plugin-sdk";
-import type { OpenReelPlugin, PluginContext, PluginManifest } from "@openreel/plugin-sdk";
+import type { OpenReelPlugin, PluginAction, PluginContext, PluginManifest, PluginPermission } from "@openreel/plugin-sdk";
+import { loadPluginSkillFiles, setPluginSkills, clearPluginSkills } from "../llm/skill-loader";
 import { VideogenRegistry, PublishRegistry, TtsRegistry, type LocalVideogenAdapter } from "../registry/registry.module";
 import type { VideogenClip, VideogenScenePlan, VideogenInputValues } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
 import { decryptJsonSafe, encryptJson } from "../config/secret-box";
 import { DatabaseService } from "../database/database.module";
+
+export interface PluginMcpInfo {
+  path: string;
+  valid: boolean;
+  manifest?: unknown;
+  error?: string;
+}
 
 export interface InstalledPluginInfo {
   id: string;
@@ -16,6 +24,11 @@ export interface InstalledPluginInfo {
   version: string;
   description?: string;
   capabilities: string[];
+  permissions?: PluginPermission[];
+  categories?: string[];
+  actions?: PluginAction[];
+  skills?: string[];
+  mcp?: PluginMcpInfo;
   settings?: Array<{ key: string; label: string; type: string; required?: boolean; options?: Array<{ label: string; value: string }> }>;
   enabled: boolean;
   valid: boolean;
@@ -66,6 +79,11 @@ export class PluginLoaderService {
           version: manifest.version,
           description: manifest.description,
           capabilities: manifest.capabilities,
+          ...(manifest.permissions ? { permissions: manifest.permissions } : {}),
+          ...(manifest.categories ? { categories: manifest.categories } : {}),
+          ...(manifest.actions ? { actions: manifest.actions } : {}),
+          ...(manifest.skills ? { skills: manifest.skills } : {}),
+          ...(manifest.mcp ? { mcp: this.readMcpInfo(dir, manifest.mcp) } : {}),
           settings: manifest.settings?.map((s) => ({ key: s.key, label: s.label, type: s.type, required: s.required, options: s.options })),
           enabled: await this.isEnabled(manifest.id),
           valid: true,
@@ -89,6 +107,23 @@ export class PluginLoaderService {
   }
 
   private errors = new Map<string, string>();
+
+  /** Read a plugin's `mcp.json` for display only (no automatic connection). */
+  private readMcpInfo(pluginDir: string, relativePath: string): PluginMcpInfo {
+    const absolute = path.resolve(pluginDir, relativePath);
+    if (!absolute.startsWith(path.resolve(pluginDir) + path.sep)) {
+      return { path: relativePath, valid: false, error: "mcp 路径越界" };
+    }
+    if (!existsSync(absolute)) {
+      return { path: relativePath, valid: false, error: "mcp 清单文件不存在" };
+    }
+    try {
+      const manifest = JSON.parse(readFileSync(absolute, "utf8")) as unknown;
+      return { path: relativePath, valid: true, manifest };
+    } catch (err) {
+      return { path: relativePath, valid: false, error: String((err as Error)?.message ?? err) };
+    }
+  }
 
   async isEnabled(manifestId: string): Promise<boolean> {
     const row = await this.db.get<Record<string, unknown>>(
@@ -134,6 +169,11 @@ export class PluginLoaderService {
 
   async loadOne(pluginDir: string, enabledDefault = true): Promise<void> {
     const manifest = validateManifest(JSON.parse(readFileSync(path.join(pluginDir, "manifest.json"), "utf8")));
+    for (const action of manifest.actions ?? []) {
+      if (action.run?.script && !existsSync(path.resolve(pluginDir, action.run.script))) {
+        throw new Error(`action ${action.id} 脚本不存在: ${action.run.script}`);
+      }
+    }
     const entry = this.pickEntry(pluginDir);
     if (!entry) throw new Error(`缺少入口文件 index.cjs / index.js（目录 ${pluginDir}）`);
     let plugin: OpenReelPlugin | null;
@@ -167,6 +207,12 @@ export class PluginLoaderService {
         this.track(manifest.id, { manifestId: manifest.id, kind: "videogen", adapterId: "wrapped" });
       }
     }
+    if (enabled) {
+      const pluginSkills = loadPluginSkillFiles(pluginDir, manifest.id, manifest.skills);
+      setPluginSkills(manifest.id, pluginSkills.skills, pluginSkills.warnings);
+    } else {
+      clearPluginSkills(manifest.id);
+    }
     this.errors.delete(manifest.id);
     this.loaded.set(manifest.id, plugin);
     this.logger.log(`插件加载完成: ${manifest.id} (${manifest.capabilities.join(",")}) enabled=${enabled}`);
@@ -187,6 +233,7 @@ export class PluginLoaderService {
     }
     this.registrations.delete(manifestId);
     this.loaded.delete(manifestId);
+    clearPluginSkills(manifestId);
   }
 
   async disable(manifestId: string): Promise<void> {

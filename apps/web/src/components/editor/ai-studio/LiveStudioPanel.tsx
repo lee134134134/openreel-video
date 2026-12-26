@@ -5,6 +5,7 @@ import { apiRequest } from "../../../services/server-ai/api";
 import { uploadSourceFile } from "../../../services/server-ai/agents";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { useSkillsStore } from "../../../stores/skills-store";
+import { RenderJobChip } from "./RenderJobChip";
 
 interface PresetOption {
   id: string;
@@ -65,6 +66,8 @@ export function LiveStudioPanel(): JSX.Element {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [jobId, setJobId] = useState<string | null>(null);
+  const trackedJob = useVideogenJobsStore((s) => (jobId ? s.jobs[jobId] : undefined));
   const [lipSync, setLipSync] = useState<{ ready: boolean; reason?: string } | null>(null);
   const faceRef = useRef<HTMLInputElement>(null);
   const mdRef = useRef<HTMLInputElement>(null);
@@ -145,8 +148,10 @@ export function LiveStudioPanel(): JSX.Element {
           skills: useSkillsStore.getState().activeSkillInputs("oral"),
         }),
       });
-      setMsg(`已创建数字人口播任务：${job.id}（分段生成中，可在“视频创作”里查看进度/成片）`);
+      setJobId(job.id);
+      setMsg(`已创建数字人口播任务：${job.id.slice(0, 8)}…（可中断，已完成分段可继续生成）`);
       await loadJobs(projectId);
+      useVideogenJobsStore.getState().subscribe(job.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : "创建失败");
     } finally { setBusy(false); }
@@ -237,6 +242,7 @@ export function LiveStudioPanel(): JSX.Element {
 
       {error && <div className="rounded border border-status-error/30 bg-status-error/10 px-2 py-1 text-status-error">{error}</div>}
       {msg && <div className="rounded border border-accent/30 bg-accent-soft px-2 py-1 text-accent">{msg}</div>}
+      {trackedJob && <RenderJobChip job={trackedJob} />}
 
       <button type="button" disabled={busy} onClick={() => void generate()} className="inline-flex items-center gap-1 rounded-md bg-accent px-3 py-1.5 text-accent-fg disabled:opacity-50">
         {busy ? <Loader2 size={12} className="animate-spin" /> : <Radio size={12} />} 生成数字人口播视频

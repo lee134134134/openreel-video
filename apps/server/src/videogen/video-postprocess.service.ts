@@ -2,13 +2,15 @@ import { ConflictException, Injectable, Logger, NotFoundException } from "@nestj
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type {
+  LoudnessSetting,
   VideogenAspectRatio,
   VideogenClipRendition,
   VideogenJobDTO,
   VideogenUpscaleRendition,
 } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
-import { probeVideoDurationUse, run } from "../render/ffmpeg.utils";
+import { hasAudioStreamUse, probeVideoDurationUse, run } from "../render/ffmpeg.utils";
+import { buildLoudnormFilter, normalizeLoudnessTarget } from "../render/loudness.util";
 import { StorageService } from "../storage/storage.service";
 import { dimsFor } from "./videogen.service";
 
@@ -19,6 +21,11 @@ export interface ExtractClipsInput {
   targetDurationSec?: number;
   /** Output canvas of the cut-down clips (default 9:16 for short-video platforms). */
   aspectRatio?: VideogenAspectRatio;
+  /**
+   * EBU R128 normalization for the cut clips. Defaults to the short-video
+   * preset (-14 LUFS / -1 dBTP); pass `false` to keep the source loudness.
+   */
+  loudness?: LoudnessSetting;
 }
 
 export interface ExtractClipsResult {
@@ -53,8 +60,8 @@ export class VideoPostprocessService {
   ) {}
 
   /** 480p (or lower) review cut → 720p publish rendition. */
-  upscaleTo720(job: VideogenJobDTO): Promise<VideogenUpscaleRendition> {
-    return this.enqueue(() => this.runUpscale(job));
+  upscaleTo720(job: VideogenJobDTO, options: { loudness?: LoudnessSetting } = {}): Promise<VideogenUpscaleRendition> {
+    return this.enqueue(() => this.runUpscale(job, options));
   }
 
   /** Cut one or more 1–2 minute short clips out of a finished long video. */
@@ -68,7 +75,10 @@ export class VideoPostprocessService {
     return next;
   }
 
-  private async runUpscale(job: VideogenJobDTO): Promise<VideogenUpscaleRendition> {
+  private async runUpscale(
+    job: VideogenJobDTO,
+    options: { loudness?: LoudnessSetting } = {},
+  ): Promise<VideogenUpscaleRendition> {
     if (job.reviewStatus !== "approved") {
       const state = job.reviewStatus === "rejected" ? "已驳回" : "待审核";
       throw new ConflictException(`480p 审片成片审核通过后才能生成 720p 发布版（当前：${state}）`);
@@ -83,13 +93,22 @@ export class VideoPostprocessService {
     const base = path.basename(input, path.extname(input));
     const output = path.join(dir, `${base}-720p.mp4`);
     const filter = `scale=${width}:${height}:flags=lanczos:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2`;
+    const ffprobe = this.settings.settings.ffprobePath || "ffprobe";
+    // Publish renditions default to the short-video loudness target (-14 LUFS);
+    // pass `{loudness:false}` to keep the source mix untouched.
+    const loudness = normalizeLoudnessTarget(options.loudness ?? "short-video");
+    const normalizeAudio = Boolean(loudness) && (await hasAudioStreamUse(ffprobe, input));
     const started = Date.now();
+    const audioArgs = normalizeAudio && loudness
+      ? ["-af", `${buildLoudnormFilter(loudness)},aresample=48000`]
+      : [];
     const result = await run([
       "-y",
       "-i", input,
       "-vf", filter,
       "-map", "0:v:0",
       "-map", "0:a?",
+      ...audioArgs,
       "-c:v", "libx264",
       "-preset", "medium",
       "-crf", "20",
@@ -102,7 +121,7 @@ export class VideoPostprocessService {
     if (result.code !== 0 || !fs.existsSync(output) || fs.statSync(output).size === 0) {
       throw new Error(`720p 转码失败: ${result.stderr.slice(-400)}`);
     }
-    const outputDuration = await probeVideoDurationUse(this.settings.settings.ffprobePath || "ffprobe", output).catch(() => undefined);
+    const outputDuration = await probeVideoDurationUse(ffprobe, output).catch(() => undefined);
     const sourceDuration = Number(job.durationSec) || undefined;
     if (outputDuration && sourceDuration && Math.abs(outputDuration - sourceDuration) > 0.5) {
       this.logger.warn(`upscale duration drift: source=${sourceDuration}s output=${outputDuration}s job=${job.id}`);
@@ -136,6 +155,12 @@ export class VideoPostprocessService {
     const count = totalSec <= clipLength + 0.5 ? 1 : requestedCount;
     const { width, height } = this.clipDims(aspectRatio);
     const filter = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`;
+    const ffprobe = this.settings.settings.ffprobePath || "ffprobe";
+    const loudness = normalizeLoudnessTarget(input.loudness ?? "short-video");
+    const normalizeAudio = Boolean(loudness) && (await hasAudioStreamUse(ffprobe, source));
+    const audioArgs = normalizeAudio && loudness
+      ? ["-af", `${buildLoudnormFilter(loudness)},aresample=48000`]
+      : [];
     const boundaries = this.sceneBoundaries(job);
     const dir = path.dirname(source);
     const base = path.basename(source, path.extname(source));
@@ -156,6 +181,7 @@ export class VideoPostprocessService {
         "-t", durationSec.toFixed(1),
         "-i", source,
         "-vf", filter,
+        ...audioArgs,
         "-c:v", "libx264",
         "-preset", "medium",
         "-crf", "21",

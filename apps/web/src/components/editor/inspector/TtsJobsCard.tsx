@@ -13,12 +13,20 @@ function formatDuration(seconds: number): string {
   return m > 0 ? `${m}分${String(s).padStart(2, "0")}秒` : `${s}秒`;
 }
 
+function formatMinutesDetailed(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  if (m <= 0) return `${s} 秒`;
+  return `${m} 分 ${s} 秒`;
+}
+
 const STATUS_LABEL: Record<TtsJobSummary["status"], string> = {
   queued: "排队中",
   running: "配音进行中",
   done: "已完成",
   failed: "失败",
-  cancelled: "已中断",
+  cancelled: "已中断（可继续）",
 };
 
 /**
@@ -36,10 +44,17 @@ export const TtsJobsCard: React.FC<{
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [segmentsByJob, setSegmentsByJob] = useState<Record<string, TtsJobSegments>>({});
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const jobsKey = useMemo(
     () => jobs.map((job) => `${job.id}:${job.status}:${job.updatedAt}:${job.chunkDone ?? 0}`).join("|"),
     [jobs],
   );
+  const hasActive = jobs.some((job) => job.status === "running" || job.status === "queued");
+  useEffect(() => {
+    if (!hasActive) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasActive]);
 
   useEffect(() => {
     let cancelled = false;
@@ -130,8 +145,13 @@ export const TtsJobsCard: React.FC<{
         const failedSegments = (segments?.segments ?? []).filter((segment) => segment.status === "failed");
         const doneSegments = (segments?.segments ?? []).filter((segment) => segment.status === "done");
         const cacheHits = doneSegments.filter((segment) => segment.source === "cache").length;
+        // Live elapsed ticking while running so "used minutes" is observable between polls.
+        const elapsedTick = job.status === "running"
+          ? (job.elapsedSec ?? 0) + Math.max(0, Math.floor((nowMs - Math.max(job.updatedAt ?? nowMs, nowMs - 4000)) / 1000))
+          : (job.elapsedSec ?? 0);
+        const shownElapsedSec = job.status === "running" ? Math.max(job.elapsedSec ?? 0, elapsedTick) : (job.elapsedSec ?? 0);
         return (
-          <div key={job.id} className="space-y-1 rounded-md border border-border/60 bg-background-tertiary p-2">
+          <div key={job.id} className="space-y-2 rounded-md border border-border/60 bg-background-tertiary p-2.5">
             <div className="flex items-center gap-1.5">
               {failed || cancelled ? (
                 <AlertTriangle size={12} className={`shrink-0 ${cancelled ? "text-amber-400" : "text-red-400"}`} aria-hidden />
@@ -140,73 +160,92 @@ export const TtsJobsCard: React.FC<{
               ) : (
                 <Loader2 size={12} className="shrink-0 animate-spin text-primary" aria-hidden />
               )}
-              <Text type="supporting" className={`min-w-0 flex-1 truncate text-[10px] ${failed ? "text-red-400" : cancelled ? "text-amber-400" : "text-fg"}`}>
+              <Text type="supporting" className={`min-w-0 flex-1 truncate text-[11px] font-medium ${failed ? "text-red-400" : cancelled ? "text-amber-400" : "text-fg"}`}>
                 {STATUS_LABEL[job.status]}
                 {job.chunkDone !== undefined && job.chunkTotal ? ` · 第 ${job.chunkDone}/${job.chunkTotal} 段` : ""}
               </Text>
               {active && (
-                <Text type="supporting" className="shrink-0 text-[10px] tabular-nums text-fg-2">
-                  {job.status === "running" ? `${percent}%` : "…"}
+                <Text type="supporting" className="shrink-0 text-[12px] font-semibold tabular-nums text-primary">
+                  {job.status === "running" ? `${percent}%` : "排队中…"}
                 </Text>
               )}
             </div>
 
             {active && (
-              <div className="h-1.5 overflow-hidden rounded-full bg-bg-3" aria-label={`配音进度 ${percent}%`}>
-                <div
-                  className={`h-full rounded-full bg-accent transition-[width] ${percent === 0 ? "w-1/4 animate-pulse" : ""}`}
-                  style={percent > 0 ? { width: `${percent}%` } : undefined}
-                />
+              <div className="space-y-1.5 rounded-md border border-primary/20 bg-primary/5 p-2" aria-label={`配音进度 ${percent}%`}>
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="font-medium text-fg">生成进度（可中断后继续）</span>
+                  <span className="tabular-nums text-fg-2">{job.status === "running" ? `${percent}%` : "等待开始"}</span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-bg-3" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                  <div
+                    className={`h-full rounded-full bg-accent transition-[width] duration-500 ${percent === 0 ? "w-1/4 animate-pulse" : ""}`}
+                    style={percent > 0 ? { width: `${percent}%` } : undefined}
+                  />
+                </div>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] tabular-nums text-fg-2">
+                  <span>已用 <span className="font-medium text-fg">{formatMinutesDetailed(shownElapsedSec)}</span></span>
+                  {job.status === "running" && job.etaSec ? <span>预计剩余 <span className="font-medium text-fg">{formatMinutesDetailed(job.etaSec)}</span></span> : null}
+                  {job.chunkDone !== undefined && job.chunkTotal ? <span>分段 <span className="font-medium text-fg">{job.chunkDone}/{job.chunkTotal}</span></span> : null}
+                  <span>字数 <span className="font-medium text-fg">{job.chars.toLocaleString()}</span></span>
+                </div>
+                <Text type="supporting" color="secondary" className="block text-[9px]">
+                  切换页签/刷新页面不会丢进度；中断后已完成分段会缓存，可从断点继续。
+                </Text>
               </div>
             )}
 
             <div className="flex items-center justify-between gap-2">
-              <Text type="supporting" color="secondary" className="min-w-0 truncate text-[9px]">
-                {job.chars.toLocaleString()} 字 · 已用 {formatDuration(job.elapsedSec)}
-                {job.status === "running" && job.etaSec ? ` · 预计剩余 ${formatDuration(job.etaSec)}` : ""}
-                {job.durationSec ? ` · 成片 ${formatDuration(job.durationSec)}` : ""}
-                {job.attempts ? ` · 尝试 ${job.attempts}` : ""}
-                {job.lastEndpoint ? ` · 命中 ${job.lastEndpoint.replace(/^https?:\/\//, "")}` : job.endpoints?.length ? ` · ${job.endpoints.map((e) => e.replace(/^https?:\/\//, "")).join(" / ")}` : ""}
-              </Text>
-              {done && job.url && (
-                <Button
-                  label={loadingId === job.id ? "载入中…" : "载入结果"}
-                  icon={<Volume2 size={11} aria-hidden />}
-                  variant="secondary"
-                  size="sm"
-                  isLoading={loadingId === job.id}
-                  onClick={() => void handleLoad(job)}
-                  className="shrink-0 text-[9px]"
-                />
+              {!active && (
+                <Text type="supporting" color="secondary" className="min-w-0 truncate text-[9px]">
+                  {job.chars.toLocaleString()} 字 · 已用 {formatDuration(job.elapsedSec)}
+                  {job.durationSec ? ` · 成片 ${formatDuration(job.durationSec)}` : ""}
+                  {job.attempts ? ` · 尝试 ${job.attempts}` : ""}
+                  {job.lastEndpoint ? ` · 命中 ${job.lastEndpoint.replace(/^https?:\/\//, "")}` : job.endpoints?.length ? ` · ${job.endpoints.map((e) => e.replace(/^https?:\/\//, "")).join(" / ")}` : ""}
+                </Text>
               )}
-              {active && job.cancellable && (
-                <Button
-                  label={loadingId === job.id ? "中断中…" : "中断"}
-                  icon={<Square size={11} aria-hidden />}
-                  variant="secondary"
-                  size="sm"
-                  isLoading={loadingId === job.id}
-                  onClick={() => void handleCancel(job)}
-                  className="shrink-0 text-[9px]"
-                />
-              )}
-              {(failed || cancelled) && job.retryable && (
-                <Button
-                  label={
-                    loadingId === job.id
-                      ? "续跑中…"
-                      : failedSegments.length > 0
-                        ? "从失败分段重试"
-                        : cancelled ? "继续" : "重试"
-                  }
-                  icon={<RefreshCw size={11} aria-hidden />}
-                  variant="secondary"
-                  size="sm"
-                  isLoading={loadingId === job.id}
-                  onClick={() => void handleRetry(job, failedSegments[0]?.position)}
-                  className="shrink-0 text-[9px]"
-                />
-              )}
+              {active && <div className="min-w-0 flex-1" />}
+              <div className="flex shrink-0 items-center gap-1.5">
+                {done && job.url && (
+                  <Button
+                    label={loadingId === job.id ? "载入中…" : "载入结果"}
+                    icon={<Volume2 size={11} aria-hidden />}
+                    variant="secondary"
+                    size="sm"
+                    isLoading={loadingId === job.id}
+                    onClick={() => void handleLoad(job)}
+                    className="text-[9px]"
+                  />
+                )}
+                {active && job.cancellable && (
+                  <Button
+                    label={loadingId === job.id ? "中断中…" : "中断生成（可续跑）"}
+                    icon={<Square size={11} aria-hidden />}
+                    variant="secondary"
+                    size="sm"
+                    isLoading={loadingId === job.id}
+                    onClick={() => void handleCancel(job)}
+                    className="text-[9px]"
+                  />
+                )}
+                {(failed || cancelled) && job.retryable && (
+                  <Button
+                    label={
+                      loadingId === job.id
+                        ? "续跑中…"
+                        : failedSegments.length > 0
+                          ? "从失败分段继续"
+                          : cancelled ? "继续生成" : "重试"
+                    }
+                    icon={<RefreshCw size={11} aria-hidden />}
+                    variant={cancelled ? "primary" : "secondary"}
+                    size="sm"
+                    isLoading={loadingId === job.id}
+                    onClick={() => void handleRetry(job, failedSegments[0]?.position)}
+                    className="text-[9px]"
+                  />
+                )}
+              </div>
             </div>
 
             {segments && segments.summary.total > 0 && (

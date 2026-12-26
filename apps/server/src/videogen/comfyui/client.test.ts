@@ -124,6 +124,8 @@ describe("readComfyUiConfig", () => {
     expect(config!.steps).toBe(30);
     expect(config!.cfg).toBe(7.5);
     expect(config!.t2iWorkflow).toContain("t2i-sdxl.json");
+    expect(config!.i2vWorkflow).toContain("i2v-ltx.json");
+    expect(config!.flf2vWorkflow).toContain("flf2v-ltx.json");
   });
 });
 

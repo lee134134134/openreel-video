@@ -198,14 +198,14 @@ describe("TextToSpeechPanel", () => {
 
     render(<TextToSpeechPanel />);
 
-    // The restored document enables the generate button.
+    // The restored document enables the generate button (default: 10 分钟).
     const generateDefault = await screen.findByRole("button", {
-      name: "AI 生成口播稿（长文 2.5 万字）",
+      name: "AI 生成口播稿（10 分钟）",
     });
     await waitFor(() => expect(generateDefault).not.toBeDisabled());
 
     const tenMinutes = screen.getByRole("button", { name: "10 分钟" });
-    expect(tenMinutes).toHaveAttribute("aria-pressed", "false");
+    expect(tenMinutes).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(tenMinutes);
 
     expect(tenMinutes).toHaveAttribute("aria-pressed", "true");

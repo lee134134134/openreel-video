@@ -90,6 +90,11 @@ export class RenderQueueService implements OnModuleInit, OnModuleDestroy, Render
             void this.render.update(row.id, { progress: Math.max(0.01, Math.min(0.99, fraction)), stage: compose ? "FFmpeg 合成" : "FFmpeg 转码" });
           }
         },
+        onStage: (stage) => {
+          if (!controller.signal.aborted) {
+            void this.render.update(row.id, { stage });
+          }
+        },
       });
       if (controller.signal.aborted || (await this.render.get(row.id))?.state === "cancelled") return;
       await this.render.update(row.id, {

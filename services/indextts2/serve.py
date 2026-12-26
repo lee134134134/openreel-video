@@ -780,6 +780,16 @@ def tts(body: TtsBody):
         except Exception as e:  # noqa: BLE001
             return JSONResponse({"error": str(e)}, status_code=500)
         data = Path(out_wav).read_bytes()
+        # Free MPS/CUDA cache between requests to avoid OOM on 32GB M6.
+        try:
+            import gc, torch
+            gc.collect()
+            if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+                torch.mps.empty_cache()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
         return Response(
             content=data,
             media_type="audio/wav",

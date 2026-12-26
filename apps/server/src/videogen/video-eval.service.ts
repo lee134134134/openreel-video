@@ -5,6 +5,17 @@ import type { VideoEvalReport, VideogenPlan } from "@openreel/plugin-sdk";
 import { SettingsService } from "../config/settings.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { run } from "../render/ffmpeg.utils";
+import { hasAudioStreamUse } from "../render/ffmpeg.utils";
+import { DEFAULT_LOUDNESS_TARGET, measureLoudness } from "../render/loudness.util";
+import {
+  LOOK_THRESHOLDS,
+  buildContactSheet,
+  checkPlanStructure,
+  defaultSheetTimes,
+  parseBlackIntervals,
+  parseFreezeIntervals,
+  scanTemporalDefects,
+} from "../render/look.service";
 import { detectSubtitleConflicts } from "../render/subtitle-layout";
 
 /**
@@ -43,6 +54,8 @@ export class VideoEvalService {
 
     const motion = await this.detectFreezeAndBlack(ffmpeg, videoPath, durationSec).catch(() => ({
       freezeDuration: 0, blackDuration: 0, decodeOk: false,
+      freezeIntervals: [] as Array<{ startSec: number; endSec: number }>,
+      blackIntervals: [] as Array<{ startSec: number; endSec: number }>,
     }));
     const freezeRatio = durationSec > 0 ? Math.min(1, motion.freezeDuration / durationSec) : 1;
     const blackRatio = durationSec > 0 ? Math.min(1, motion.blackDuration / durationSec) : 1;
@@ -109,6 +122,110 @@ export class VideoEvalService {
     }
     if (!issues.length) suggestions.push("画面运动、清晰度与音画结构均达标，可直接交付");
 
+    // EBU R128 loudness check (post-render). Silent videos skip this check.
+    const loudnessTarget = DEFAULT_LOUDNESS_TARGET;
+    let loudness: VideoEvalReport["loudness"];
+    if (await hasAudioStreamUse(ffprobe, videoPath).catch(() => false)) {
+      const measured = await measureLoudness(videoPath, { ffmpegPath: ffmpeg, target: loudnessTarget }).catch(() => null);
+      if (measured) {
+        const withinTarget =
+          Math.abs(measured.integratedLufs - loudnessTarget.targetLufs) <= 3 &&
+          measured.truePeakDb <= -0.5;
+        loudness = {
+          ...measured,
+          targetLufs: loudnessTarget.targetLufs,
+          withinTarget,
+        };
+        checks.push({
+          name: "loudness",
+          passed: withinTarget,
+          detail: `integrated=${measured.integratedLufs.toFixed(1)} LUFS truePeak=${measured.truePeakDb.toFixed(1)} dBTP target=${loudnessTarget.targetLufs} LUFS`,
+        });
+        if (Math.abs(measured.integratedLufs - loudnessTarget.targetLufs) > 3) {
+          issues.push(
+            `响度偏离目标（${measured.integratedLufs.toFixed(1)} LUFS，目标 ${loudnessTarget.targetLufs} LUFS；建议增益 ${measured.suggestedGainDb >= 0 ? "+" : ""}${measured.suggestedGainDb.toFixed(1)} dB）`,
+          );
+          suggestions.push("开启响度标准化（-14 LUFS / -1 dBTP）重新导出，或在 render 请求传 loudness 预设");
+        }
+        if (measured.truePeakDb > -0.5) {
+          issues.push(`真峰值过高（${measured.truePeakDb.toFixed(1)} dBTP），存在削波风险`);
+          suggestions.push("用 loudnorm 限幅到 -1 dBTP 后再发布");
+        }
+      }
+    }
+
+    // ---- Look scans (shared with POST /api/render/look) ----
+    // White flash + duplicate frame temporal scans, long-still intervals from
+    // the freeze detection above, plan structural validation and a contact
+    // sheet the review UI can display.
+    const lookIssues: NonNullable<VideoEvalReport["look"]>["issues"] = [];
+    const stills = motion.freezeIntervals.filter(
+      (interval) => interval.endSec - interval.startSec >= LOOK_THRESHOLDS.stillMinSec,
+    );
+    for (const still of stills) {
+      lookIssues.push({
+        code: "long-still",
+        severity: "warning",
+        message: `检测到长时间静止 ${still.startSec.toFixed(1)}s–${still.endSec.toFixed(1)}s（≥${LOOK_THRESHOLDS.stillMinSec}s 画面冻结）`,
+        startSec: still.startSec,
+        endSec: still.endSec,
+      });
+    }
+    const structureIssues = checkPlanStructure(plan);
+    checks.push({
+      name: "plan_structure",
+      passed: structureIssues.length === 0,
+      detail: structureIssues.length ? structureIssues.slice(0, 3).map((issue) => issue.message).join("；") : "分镜结构完整",
+    });
+    const lookTimes = defaultSheetTimes(durationSec, 12);
+    let temporalChecks: Array<{ name: string; passed: boolean; detail?: string }> = [];
+    try {
+      const temporal = await scanTemporalDefects(videoPath, { ffmpegPath: ffmpeg, timeoutSec: 180 });
+      lookIssues.push(...temporal.issues);
+      temporalChecks = temporal.checks;
+    } catch (err) {
+      this.logger.warn(`look temporal scan skipped: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+    }
+    let sheetPath: string | undefined;
+    if (lookTimes.length) {
+      try {
+        sheetPath = await buildContactSheet(ffmpeg, videoPath, lookTimes, path.join(outDir, "look"), lookTimes.length === 1);
+      } catch (err) {
+        this.logger.warn(`look contact sheet skipped: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+        sheetPath = undefined;
+      }
+    }
+    let sheetUrl: string | undefined;
+    const dataDir = this.settings.settings.dataDir;
+    if (sheetPath && dataDir) {
+      const relative = path.relative(dataDir, sheetPath).split(path.sep).join("/");
+      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+        sheetUrl = `/api/files/${relative}`;
+      }
+    }
+    const lookChecks: Array<{ name: string; passed: boolean; detail?: string }> = [
+      {
+        name: "no_long_still",
+        passed: stills.length === 0,
+        detail: stills.length ? `stills=${stills.length}` : `no still ≥ ${LOOK_THRESHOLDS.stillMinSec}s`,
+      },
+      ...temporalChecks,
+    ];
+    for (const issue of lookIssues) {
+      if (!issues.includes(issue.message)) issues.push(issue.message);
+    }
+    checks.push(...lookChecks);
+    if (lookIssues.some((issue) => issue.code === "white-flash" || issue.code === "duplicate-frames" || issue.code === "long-still")) {
+      suggestions.push("按 Look 报告定位白闪/重复帧/长静止时间段，调整运镜或重新生成对应镜头");
+    }
+    const look: NonNullable<VideoEvalReport["look"]> = {
+      ...(sheetPath ? { sheetPath } : {}),
+      ...(sheetUrl ? { sheetUrl } : {}),
+      frameTimes: lookTimes.map((time) => Math.round(time * 100) / 100),
+      issues: lookIssues,
+      checks: lookChecks,
+    };
+
     const grade: VideoEvalReport["grade"] = score >= 85 ? "excellent" : score >= 70 ? "good" : score >= 55 ? "fair" : "poor";
     const report: VideoEvalReport = {
       score,
@@ -118,6 +235,8 @@ export class VideoEvalService {
       issues,
       suggestions,
       checks,
+      ...(loudness ? { loudness } : {}),
+      look,
       createdAt,
     };
 
@@ -178,7 +297,11 @@ export class VideoEvalService {
   }
 
   private async detectFreezeAndBlack(ffmpeg: string, videoPath: string, durationSec: number): Promise<{
-    freezeDuration: number; blackDuration: number; decodeOk: boolean;
+    freezeDuration: number;
+    blackDuration: number;
+    decodeOk: boolean;
+    freezeIntervals: Array<{ startSec: number; endSec: number }>;
+    blackIntervals: Array<{ startSec: number; endSec: number }>;
   }> {
     const result = await run([
       "-hide_banner", "-nostats", "-i", videoPath,
@@ -186,28 +309,19 @@ export class VideoEvalService {
       "-an", "-f", "null", "-",
     ], { command: ffmpeg, timeoutSec: 180 });
 
-    // ffmpeg logs freeze_start / freeze_duration / freeze_end per event, but
-    // when a freeze lasts until EOF it only logs freeze_start. Close that open
-    // interval against the probed duration so a fully frozen video is caught.
-    const measure = (prefix: "freeze" | "black"): number => {
-      const events = Array.from(
-        result.stderr.matchAll(new RegExp(`(${prefix}_start|${prefix}_end|${prefix}_duration):\\s*([0-9.]+)`, "g")),
-      ).map((match) => ({ name: match[1], value: Number(match[2]) }));
-      let total = 0;
-      let openStart: number | undefined;
-      for (const event of events) {
-        if (event.name.endsWith("_start")) openStart = event.value;
-        else if (event.name.endsWith("_duration")) total += event.value;
-        else if (event.name.endsWith("_end")) openStart = undefined;
-      }
-      if (openStart !== undefined) total += Math.max(0, durationSec - openStart);
-      return total;
-    };
+    // Shared interval parsers (also used by look.service) close EOF-open spans
+    // against the probed duration so a fully frozen video is caught.
+    const freezeIntervals = parseFreezeIntervals(result.stderr, durationSec);
+    const blackIntervals = parseBlackIntervals(result.stderr, durationSec);
+    const total = (intervals: Array<{ startSec: number; endSec: number }>): number =>
+      intervals.reduce((sum, interval) => sum + Math.max(0, interval.endSec - interval.startSec), 0);
 
     return {
-      freezeDuration: measure("freeze"),
-      blackDuration: measure("black"),
+      freezeDuration: total(freezeIntervals),
+      blackDuration: total(blackIntervals),
       decodeOk: !/error while decoding|invalid data|corrupt/i.test(result.stderr),
+      freezeIntervals,
+      blackIntervals,
     };
   }
 

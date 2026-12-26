@@ -16,6 +16,7 @@ import {
   validateMergedAudio,
   validateSegment,
 } from "./tts-quality";
+import { verifySegmentText } from "./tts-verify";
 import { ensureTerminalPunctuationForSpeech, validateSpokenTextIntegrity } from "./spoken-text";
 
 /**
@@ -999,47 +1000,68 @@ async function synthesizeChunk(
         continue;
       }
       if (check.ok) {
-        if (cacheEnabled() && cache) {
-          await cache.put({
-            key: cacheKey,
-            format: "mp3",
-            audio: fs.readFileSync(mp3Path),
-            durationSec: check.inspection.durationSec,
-            textChars: chunk.length,
-            meanVolumeDb: check.inspection.meanVolumeDb,
-            maxVolumeDb: check.inspection.maxVolumeDb,
-            checks: {
-              warnings: check.warnings,
-              integratedLufs: check.inspection.integratedLufs,
-              truePeakDb: check.inspection.truePeakDb,
-              loudnessRange: check.inspection.loudnessRange,
-              leadingSilenceSec: check.inspection.leadingSilenceSec,
-              trailingSilenceSec: check.inspection.trailingSilenceSec,
-            },
-          });
+        // Text-accuracy gate: transcribe generated audio and compare to expected text.
+        // Prevents "strange/wrong" speech from being cached or used as next segment base.
+        const verify = await verifySegmentText(mp3Path, speakChunk);
+        if (!verify.ok) {
+          lastIssues = verify.issues.join("; ");
+          console.warn(`[tts] segment ${tag} text-verify failed (attempt ${attempt + 1}/${retries + 1}, sim=${verify.similarity.toFixed(3)}, backend=${verify.backend ?? "none"}): ${lastIssues}`);
+          console.warn(`[tts] segment ${tag} expected: ${speakChunk.slice(0, 120)}`);
+          console.warn(`[tts] segment ${tag} transcript: ${(verify.transcript || "").slice(0, 120)}`);
+          fs.rmSync(mp3Path, { force: true });
+          if (attempt < retries) {
+            await sleepAbortable(500 * (attempt + 1), signal);
+            continue;
+          }
+          // retries exhausted: lastIssues already set, fall through to failure.
+        } else {
+          if (!verify.skipped) {
+            console.log(`[tts] segment ${tag} text-verify ok (sim=${verify.similarity.toFixed(3)}, backend=${verify.backend ?? "?"})`);
+          }
+          if (cacheEnabled() && cache) {
+            await cache.put({
+              key: cacheKey,
+              format: "mp3",
+              audio: fs.readFileSync(mp3Path),
+              durationSec: check.inspection.durationSec,
+              textChars: chunk.length,
+              meanVolumeDb: check.inspection.meanVolumeDb,
+              maxVolumeDb: check.inspection.maxVolumeDb,
+              checks: {
+                warnings: check.warnings,
+                integratedLufs: check.inspection.integratedLufs,
+                truePeakDb: check.inspection.truePeakDb,
+                loudnessRange: check.inspection.loudnessRange,
+                leadingSilenceSec: check.inspection.leadingSilenceSec,
+                trailingSilenceSec: check.inspection.trailingSilenceSec,
+                textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
+              },
+            });
+          }
+          if (state.ledger && state.jobId) {
+            await state.ledger.done(state.jobId, key, {
+              cacheKey,
+              durationSec: check.inspection.durationSec,
+              meanVolumeDb: check.inspection.meanVolumeDb,
+              maxVolumeDb: check.inspection.maxVolumeDb,
+              source: "synthesized",
+              issues: {
+                warnings: check.warnings,
+                integratedLufs: check.inspection.integratedLufs,
+                truePeakDb: check.inspection.truePeakDb,
+                leadingSilenceSec: check.inspection.leadingSilenceSec,
+                trailingSilenceSec: check.inspection.trailingSilenceSec,
+                textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
+              },
+            });
+          }
+          return { file: mp3Path, durationSec: check.inspection.durationSec, text: chunk };
         }
-        if (state.ledger && state.jobId) {
-          await state.ledger.done(state.jobId, key, {
-            cacheKey,
-            durationSec: check.inspection.durationSec,
-            meanVolumeDb: check.inspection.meanVolumeDb,
-            maxVolumeDb: check.inspection.maxVolumeDb,
-            source: "synthesized",
-            issues: {
-              warnings: check.warnings,
-              integratedLufs: check.inspection.integratedLufs,
-              truePeakDb: check.inspection.truePeakDb,
-              leadingSilenceSec: check.inspection.leadingSilenceSec,
-              trailingSilenceSec: check.inspection.trailingSilenceSec,
-            },
-          });
-        }
-        return { file: mp3Path, durationSec: check.inspection.durationSec, text: chunk };
+      } else {
+        lastIssues = describeIssues(check);
+        fs.rmSync(mp3Path, { force: true });
+        if (attempt < retries) await sleepAbortable(500 * (attempt + 1), signal);
       }
-
-      lastIssues = describeIssues(check);
-      fs.rmSync(mp3Path, { force: true });
-      if (attempt < retries) await sleepAbortable(500 * (attempt + 1), signal);
     }
   } catch (err) {
     if (!(err instanceof TtsAbortedError) && !signal?.aborted && state.ledger && state.jobId) {

@@ -23,6 +23,7 @@ export interface ExportStartArgs {
   encodeMode?: "fast" | "balanced" | "smallest";
   quality?: number;
   proresProfile?: "proxy" | "lt" | "standard" | "hq" | "4444" | "4444xq";
+  loudness?: "off" | "short-video" | "podcast";
 }
 
 const MAX_INITIAL_CREDITS = 10;
@@ -71,6 +72,7 @@ export function resolveExportArgs(
     audioWavPath,
     format: args.format,
     proresProfile: args.proresProfile,
+    loudness: args.loudness,
   };
 }
 

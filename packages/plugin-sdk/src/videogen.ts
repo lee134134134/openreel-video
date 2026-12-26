@@ -320,6 +320,32 @@ export interface VideoEvalReport {
   };
   /** Per-scene or pipeline checks (duration/audio sync/consistency hints). */
   checks?: Array<{ name: string; passed: boolean; detail?: string }>;
+  /** Integrated loudness of the finished mix (EBU R128), when it has audio. */
+  loudness?: {
+    integratedLufs: number;
+    truePeakDb: number;
+    lra: number;
+    suggestedGainDb: number;
+    targetLufs: number;
+    withinTarget: boolean;
+  };
+  /** Merged "Look" scan (contact sheet + temporal defects), shared with POST /api/render/look. */
+  look?: {
+    /** Absolute path to the generated contact sheet on the server. */
+    sheetPath?: string;
+    /** URL under /api/files/ when the sheet lives under DATA_DIR. */
+    sheetUrl?: string;
+    /** Sampled frame times (seconds) used for the contact sheet. */
+    frameTimes: number[];
+    issues: Array<{
+      code: "white-flash" | "duplicate-frames" | "long-still" | "black-frames" | "plan-structure" | "loudness";
+      severity: "warning" | "error";
+      message: string;
+      startSec?: number;
+      endSec?: number;
+    }>;
+    checks: Array<{ name: string; passed: boolean; detail?: string }>;
+  };
   createdAt: string;
 }
 

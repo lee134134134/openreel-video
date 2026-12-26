@@ -216,7 +216,24 @@ describe("RenderedVideoCard", () => {
     expect(await screen.findByLabelText("短视频切片")).toBeTruthy();
     expect(screen.getByText(/验证画面 · 切片 1 · 1:00/)).toBeTruthy();
     const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 2, targetDurationSec: 60, aspectRatio: "9:16" });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 2, targetDurationSec: 60, aspectRatio: "9:16", loudness: "short-video" });
+  });
+
+  it("passes loudness=false when the AI Studio loudness normalization toggle is off", async () => {
+    const fetchMock = mockFetch((url) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/clips")) {
+        return new Response(JSON.stringify({ clips: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return undefined;
+    });
+    render(<RenderedVideoCard job={job} />);
+    fireEvent.click(screen.getByLabelText("720p 与切片响度标准化"));
+    fireEvent.click(screen.getByText("切 1 分钟短视频"));
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post?.[1]?.body)).loudness).toBe(false);
+    });
   });
 
   it("inserts a finished video as separate caption, music and video layers", async () => {

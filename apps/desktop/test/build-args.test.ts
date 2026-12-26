@@ -36,5 +36,16 @@ describe("buildFfmpegArgs", () => {
     expect(a[a.indexOf("-pix_fmt", a.lastIndexOf("-i")) + 1]).toBe("yuv422p10le");
     expect(a).toContain("-c:a");
     expect(a[a.indexOf("-c:a") + 1]).toBe("aac");
+    expect(a).not.toContain("-af");
+  });
+
+  it("applies EBU R128 loudnorm audio filter only when a preset is enabled", () => {
+    const short = buildFfmpegArgs({ ...base, loudness: "short-video" });
+    expect(short).toContain("-af");
+    expect(short[short.indexOf("-af") + 1]).toBe("loudnorm=I=-14:TP=-1:LRA=11,aresample=48000");
+    const podcast = buildFfmpegArgs({ ...base, loudness: "podcast" });
+    expect(podcast[podcast.indexOf("-af") + 1]).toBe("loudnorm=I=-16:TP=-1:LRA=11,aresample=48000");
+    const off = buildFfmpegArgs({ ...base, loudness: "off" });
+    expect(off).not.toContain("-af");
   });
 });

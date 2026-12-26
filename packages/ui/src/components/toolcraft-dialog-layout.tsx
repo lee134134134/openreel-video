@@ -30,7 +30,7 @@ export function ToolcraftDialog({
       <DialogContent
         hideCloseButton
         className={cn(
-          "!p-0 gap-0 overflow-hidden border-border bg-bg-1 text-fg shadow-xl",
+          "flex max-h-[calc(100dvh-2rem)] flex-col !p-0 gap-0 overflow-hidden border-border bg-bg-1 text-fg shadow-xl",
           className,
         )}
         style={{
@@ -118,7 +118,7 @@ export function ToolcraftLayout({
   header,
 }: ToolcraftLayoutProps) {
   return (
-    <div className={cn("flex max-h-[90vh] min-h-0 flex-col", className)}>
+    <div className={cn("flex max-h-full min-h-0 flex-1 flex-col", className)}>
       {header}
       {content ?? children}
       {footer}

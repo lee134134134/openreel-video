@@ -204,6 +204,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     bitrateMode: "vbr",
     quality: 90,
     keyframeInterval: 60,
+    loudness: "off",
     audioSettings: {
       format: "aac",
       sampleRate: 48000,
@@ -483,6 +484,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
     const settings: VideoExportSettings = {
       ...chosen,
       encodeMode: customSettings.encodeMode ?? "balanced",
+      loudness: chosen.loudness ?? customSettings.loudness ?? "off",
     };
     onExport(applyExportSection(resolveBrowserSettings(settings)), delivery);
     onClose();
@@ -512,6 +514,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
       frameRate: sourceMatch.frameRate,
       bitrate: sourceMatch.bitrate,
       encodeMode: customSettings.encodeMode ?? "balanced",
+      loudness: customSettings.loudness ?? "off",
     };
     if (getExportValidationError(settings, duration)) return;
     onExport(applyExportSection(settings), delivery);
@@ -1319,6 +1322,31 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                         width="100%"
                       />
                     </div>
+                    <div className="mt-2 grid grid-cols-3 gap-2">
+                      <Selector
+                        label="响度标准化"
+                        value={customSettings.loudness ?? "off"}
+                        onChange={(value) =>
+                          setCustomSettings({
+                            ...customSettings,
+                            loudness: value as "off" | "short-video" | "podcast",
+                          })
+                        }
+                        options={[
+                          { value: "off", label: "关闭（保持原始响度）" },
+                          { value: "short-video", label: "短视频 · -14 LUFS / -1 dBTP" },
+                          { value: "podcast", label: "播客 · -16 LUFS / -1 dBTP" },
+                        ]}
+                        size="sm"
+                        width="100%"
+                        isDisabled={!isDesktop}
+                      />
+                    </div>
+                    {!isDesktop ? (
+                      <p className="mt-1 text-[10px] leading-relaxed text-fg-muted">
+                        响度标准化（EBU R128 loudnorm）需桌面端原生导出或服务端渲染；浏览器 WebCodecs 导出暂不改动响度。
+                      </p>
+                    ) : null}
                   </section>
 
                   <section className="rounded-[10px] border border-border bg-bg-1 p-4">

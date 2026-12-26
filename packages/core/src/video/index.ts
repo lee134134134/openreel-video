@@ -61,3 +61,4 @@ export * from "./effects-backend";
 export * from "./webgpu-worker-renderer";
 export * from "./frame-ops";
 export * from "./frame-ops-worker-client";
+export * from "./sample-frame";

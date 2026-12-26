@@ -5,10 +5,35 @@
   "description": "通过小红书 Web 创作服务（Cookie 会话）上传视频并创建笔记。",
   "author": "OpenReel",
   "abi": "1.0",
-  "capabilities": ["publish"],
+  "capabilities": [
+    "publish"
+  ],
   "homepage": "https://creator.xiaohongshu.com/",
   "license": "MIT",
   "settings": [
-    { "key": "cookie", "label": "登录 Cookie 字符串（需包含 web_session）", "type": "password", "required": true, "placeholder": "web_session=...; a1=...; webId=..." }
+    {
+      "key": "cookie",
+      "label": "登录 Cookie 字符串（需包含 web_session）",
+      "type": "password",
+      "required": true,
+      "placeholder": "web_session=...; a1=...; webId=..."
+    }
+  ],
+  "permissions": [
+    "net:creator.xiaohongshu.com",
+    "net:*.xiaohongshu.com",
+    "net:*.xhscdn.com",
+    "fs:project",
+    "fs:scratch",
+    "env:read",
+    "publish:write"
+  ],
+  "categories": [
+    "publish",
+    "video",
+    "china"
+  ],
+  "skills": [
+    "skills/publish-xiaohongshu/SKILL.md"
   ]
 }

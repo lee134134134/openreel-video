@@ -1,0 +1,153 @@
+import { describe, expect, it } from "vitest";
+import { BadRequestException, UnprocessableEntityException } from "@nestjs/common";
+import { ProjectsService } from "./projects.service";
+import type { DatabaseService } from "../database/database.module";
+
+function validProject() {
+  return {
+    version: "1.2.0",
+    project: {
+      id: "p1",
+      name: "Demo",
+      createdAt: 1,
+      modifiedAt: 2,
+      settings: { width: 1280, height: 720, frameRate: 30, sampleRate: 48000, channels: 2 },
+      mediaLibrary: {
+        items: [
+          {
+            id: "m1",
+            name: "clip.mp4",
+            type: "video",
+            metadata: { duration: 4, width: 1280, height: 720, frameRate: 30, codec: "h264", sampleRate: 48000, channels: 2, fileSize: 10 },
+          },
+        ],
+      },
+      timeline: {
+        duration: 2,
+        subtitles: [],
+        markers: [],
+        tracks: [
+          {
+            id: "t1",
+            name: "Video",
+            type: "video",
+            locked: false,
+            hidden: false,
+            muted: false,
+            solo: false,
+            clips: [
+              {
+                id: "c1",
+                mediaId: "m1",
+                trackId: "t1",
+                startTime: 0,
+                duration: 2,
+                inPoint: 0,
+                outPoint: 2,
+                volume: 1,
+                effects: [],
+                audioEffects: [],
+                keyframes: [],
+                transform: { position: { x: 0, y: 0 }, scale: { x: 1, y: 1 }, rotation: 0, anchor: { x: 0.5, y: 0.5 }, opacity: 1 },
+              },
+            ],
+            transitions: [],
+          },
+        ],
+      },
+      textClips: [],
+    },
+  };
+}
+
+function createDb(seed: Array<Record<string, unknown>>) {
+  const rows = new Map<string, Record<string, unknown>>(seed.map((row) => [String(row.id), { ...row }]));
+  const db = {
+    now: () => "2026-01-01T00:00:00.000Z",
+    query: async <T,>() => Array.from(rows.values()) as T[],
+    get: async <T,>(_sql: string, params?: unknown[]) =>
+      (params?.[0] !== undefined ? rows.get(String(params[0])) : undefined) as T | undefined,
+    run: async (sql: string, params: unknown[] = []) => {
+      if (sql.startsWith("INSERT")) {
+        const [id, title, data, created, updated] = params;
+        rows.set(String(id), { id, title, data, created_at: created, updated_at: updated });
+        return { changes: 1 };
+      }
+      if (sql.startsWith("UPDATE")) {
+        const [title, data, updated, id] = params;
+        const row = rows.get(String(id));
+        if (row) Object.assign(row, { title, data, updated_at: updated });
+        return { changes: row ? 1 : 0 };
+      }
+      if (sql.startsWith("DELETE")) {
+        return { changes: rows.delete(String(params[0])) ? 1 : 0 };
+      }
+      return { changes: 0 };
+    },
+  };
+  return { db: db as unknown as DatabaseService, rows };
+}
+
+function row(id: string, data: unknown, title = "Demo") {
+  return { id, title, data: typeof data === "string" ? data : JSON.stringify(data), created_at: "2026-01-01", updated_at: "2026-01-01" };
+}
+
+describe("ProjectsService strict project document validation", () => {
+  it("returns valid stored projects unchanged", async () => {
+    const { db } = createDb([row("p1", validProject())]);
+    const service = new ProjectsService(db);
+    const result = await service.get("p1");
+    expect(result?.id).toBe("p1");
+    expect(result?.validation).toBeUndefined();
+    expect((await service.list())[0].validation).toBeUndefined();
+  });
+
+  it("throws a diagnosable 422 for corrupt stored JSON and invalid fields", async () => {
+    const { db } = createDb([
+      row("broken-json", "{ not json"),
+      row("broken-fields", { version: "1.2.0", project: { id: "x", name: "X" } }),
+    ]);
+    const service = new ProjectsService(db);
+    await expect(service.get("broken-json")).rejects.toBeInstanceOf(UnprocessableEntityException);
+    try {
+      await service.get("broken-json");
+    } catch (error) {
+      const body = (error as UnprocessableEntityException).getResponse() as Record<string, unknown>;
+      expect(body.error).toBe("invalid_project_data");
+      expect(Array.isArray(body.issues)).toBe(true);
+      expect(String((body.errors as string[])[0])).toContain("$");
+    }
+    await expect(service.get("broken-fields")).rejects.toMatchObject({
+      response: expect.objectContaining({
+        error: "invalid_project_data",
+        errors: expect.arrayContaining([expect.stringContaining("$.project.settings")]),
+      }),
+    });
+  });
+
+  it("marks invalid rows in list() instead of presenting them as normal projects", async () => {
+    const { db } = createDb([row("p1", validProject()), row("bad", "{\"version\":\"1.2.0\",\"project\":{}}")]);
+    const service = new ProjectsService(db);
+    const rows = await service.list();
+    const bad = rows.find((item) => item.id === "bad");
+    expect(bad?.validation?.valid).toBe(false);
+    expect(bad?.validation?.errors.length).toBeGreaterThan(0);
+    expect(bad?.validation?.issues[0].path).toContain("$.project");
+  });
+
+  it("rejects invalid create/update payloads with 400 and path details", async () => {
+    const { db } = createDb([row("p1", validProject()), row("bad", "{}")]);
+    const service = new ProjectsService(db);
+    await expect(service.create({ title: "No data" })).rejects.toBeInstanceOf(BadRequestException);
+    await expect(service.create({ title: "Bad", data: { version: "1.2.0", project: { id: "x" } } })).rejects.toMatchObject({
+      response: expect.objectContaining({
+        error: "invalid_project_data",
+        errors: expect.arrayContaining([expect.stringContaining("$.project.name")]),
+      }),
+    });
+    await expect(service.update("p1", { data: { version: "1.2.0", project: {} } })).rejects.toBeInstanceOf(BadRequestException);
+    // A valid payload can repair a previously invalid stored row.
+    const repaired = await service.update("bad", { data: validProject() });
+    expect(repaired?.validation).toBeUndefined();
+  });
+});

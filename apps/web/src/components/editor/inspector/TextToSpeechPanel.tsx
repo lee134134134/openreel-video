@@ -48,21 +48,40 @@ import { useTtsAudioStore } from "../../../stores/tts-store";
 import { useUIStore } from "../../../stores/ui-store";
 import type { ElevenLabsVoice } from "./tts-types";
 
-/** Target spoken length for an oral script generated from a document. */
+/** Long-form target spoken length (2.5万字) for the optional long preset. */
 const MIN_ORAL_CHARS = 25_000;
+/** Default target: ~10 minutes of speech, a realistic length for a normal
+ * article. The 2.5万字 long preset stays available but is not the default. */
+const DEFAULT_ORAL_CHARS = 2_200;
 
 /**
  * Target-length presets for the oral script. The value is the minimum spoken
  * character count the server aims for (Chinese speech ≈ 220 chars/minute).
  */
 const ORAL_TARGET_PRESETS = [
-  { id: "60s", label: "短视频 60s", minChars: 220 },
+  { id: "60s", label: "短视频 1 分钟", minChars: 220 },
   { id: "3min", label: "3 分钟", minChars: 700 },
   { id: "10min", label: "10 分钟", minChars: 2_200 },
   { id: "long", label: "长文 2.5 万字", minChars: MIN_ORAL_CHARS },
 ] as const;
 
 type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
+
+/** Elapsed durations are shown in minutes (e.g. 12 分 30 秒) instead of raw `s`. */
+function formatMinutes(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return m > 0 ? `${m} 分 ${String(s).padStart(2, "0")} 秒` : `${s} 秒`;
+}
+
+/** Timestamp positions in mm:ss form. */
+function formatClock(seconds: number): string {
+  const safe = Math.max(0, Math.round(seconds));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 type OralMode = "audio" | "audio-bgm" | "digital";
 
@@ -108,8 +127,10 @@ export const TextToSpeechPanel: React.FC = () => {
   const [docSource, setDocSource] = useState("");
   const [isOralizing, setIsOralizing] = useState(false);
   const [oralizeElapsed, setOralizeElapsed] = useState(0);
+  const [oralizeStage, setOralizeStage] = useState<string | null>(null);
+  const [oralizeProgress, setOralizeProgress] = useState<number | null>(null);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
-  const [oralizeTarget, setOralizeTarget] = useState<number>(MIN_ORAL_CHARS);
+  const [oralizeTarget, setOralizeTarget] = useState<number>(DEFAULT_ORAL_CHARS);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
   const [oralMode, setOralMode] = useState<OralMode>("audio");
@@ -145,7 +166,7 @@ export const TextToSpeechPanel: React.FC = () => {
             (job.status === "queued" || job.status === "running"),
         );
         if (active) {
-          pollOralizeJob(active.id, MIN_ORAL_CHARS);
+          pollOralizeJob(active.id, DEFAULT_ORAL_CHARS);
         }
       })
       .catch(() => undefined);
@@ -423,6 +444,8 @@ export const TextToSpeechPanel: React.FC = () => {
     oralizeJobIdRef.current = jobId;
     oralizeInFlightRef.current = true;
     setIsOralizing(true);
+    setOralizeStage(null);
+    setOralizeProgress(null);
     setError(null);
 
     const tick = async (): Promise<void> => {
@@ -434,6 +457,8 @@ export const TextToSpeechPanel: React.FC = () => {
           oralizeInFlightRef.current = false;
           oralizeJobIdRef.current = null;
           setIsOralizing(false);
+          setOralizeStage(null);
+          setOralizeProgress(null);
           applyOralizeResult(job.output, job.output.minChars || targetMinChars);
           return;
         }
@@ -442,10 +467,14 @@ export const TextToSpeechPanel: React.FC = () => {
           oralizeInFlightRef.current = false;
           oralizeJobIdRef.current = null;
           setIsOralizing(false);
+          setOralizeStage(null);
+          setOralizeProgress(null);
           setError(job.error || "生成口播稿失败");
           return;
         }
-        // queued/running: keep polling
+        // queued/running: show the server-side stage and progress.
+        if (job.stage) setOralizeStage(job.stage);
+        if (typeof job.progress === "number") setOralizeProgress(job.progress);
       } catch {
         // transient network error: keep polling
       }
@@ -487,6 +516,8 @@ export const TextToSpeechPanel: React.FC = () => {
     }
     oralizeInFlightRef.current = true;
     setIsOralizing(true);
+    setOralizeStage(null);
+    setOralizeProgress(null);
     setError(null);
     setOralizeNote(null);
     try {
@@ -621,7 +652,7 @@ export const TextToSpeechPanel: React.FC = () => {
         </label>
         {lastCues.length > 0 && (
           <Text type="supporting" color="secondary" className="block text-[9px]">
-            最近一次旁白时间戳字幕：{lastCues.length} 条（{lastCues[0]?.startTime.toFixed(1)}s – {lastCues[lastCues.length - 1]?.endTime.toFixed(1)}s）
+            最近一次旁白时间戳字幕：{lastCues.length} 条（{formatClock(lastCues[0]?.startTime ?? 0)} – {formatClock(lastCues[lastCues.length - 1]?.endTime ?? 0)}）
           </Text>
         )}
       </Card>
@@ -702,7 +733,7 @@ export const TextToSpeechPanel: React.FC = () => {
         <Button
           label={
             isOralizing
-              ? `AI 改写中… ${oralizeElapsed}s`
+              ? `AI 改写中… ${formatMinutes(oralizeElapsed)}`
               : `AI 生成口播稿（${selectedOralPreset.label}）`
           }
           icon={
@@ -729,7 +760,10 @@ export const TextToSpeechPanel: React.FC = () => {
           <div className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 px-2 py-1.5">
             <Loader2 size={12} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />
             <Text type="supporting" className="text-[9px] leading-relaxed text-fg-2">
-              正在生成「{selectedOralPreset.label}」口播稿，已用时 {oralizeElapsed}s。
+              正在生成「{selectedOralPreset.label}」口播稿
+              {oralizeStage ? ` · ${oralizeStage}` : ""}
+              {oralizeProgress !== null ? `（${Math.round(oralizeProgress * 100)}%）` : ""}
+              ，已用时 {formatMinutes(oralizeElapsed)}。
               期间按钮不可重复点击，完成后会自动填入下方口播稿。
             </Text>
           </div>
@@ -766,12 +800,12 @@ export const TextToSpeechPanel: React.FC = () => {
       <div className="flex items-center justify-between">
         <Text
           type="supporting"
-          className={`text-[9px] ${spokenChars >= MIN_ORAL_CHARS ? "text-green-400" : "text-amber-400"}`}
+          className={`text-[9px] ${spokenChars >= oralizeTarget ? "text-green-400" : "text-amber-400"}`}
         >
-          {spokenChars.toLocaleString()} / {MIN_ORAL_CHARS.toLocaleString()} 字
+          {spokenChars.toLocaleString()} / {oralizeTarget.toLocaleString()} 字
         </Text>
         <Text type="supporting" color="secondary" className="text-[9px]">
-          {spokenChars >= MIN_ORAL_CHARS ? "已达到目标字数" : "低于目标字数，仍可生成"}
+          {spokenChars >= oralizeTarget ? "已达到目标字数" : "低于目标字数，仍可生成"}
         </Text>
       </div>
 
@@ -897,6 +931,31 @@ export const TextToSpeechPanel: React.FC = () => {
         />
       )}
 
+      {activeTtsJob && (
+        <Card variant="default" padding={2} className="space-y-1 border border-primary/25 bg-primary/5">
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="font-medium text-fg">配音生成进度（可观测）</span>
+            <span className="tabular-nums text-primary">
+              {activeTtsJob.status === "running" ? `${Math.max(0, Math.min(100, Math.round((activeTtsJob.progress ?? 0) * 100)))}%` : "排队中"}
+            </span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-bg-3" role="progressbar" aria-valuenow={Math.round((activeTtsJob.progress ?? 0) * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <div
+              className={`h-full rounded-full bg-accent transition-[width] duration-500 ${(activeTtsJob.progress ?? 0) <= 0 ? "w-1/4 animate-pulse" : ""}`}
+              style={(activeTtsJob.progress ?? 0) > 0 ? { width: `${Math.max(0, Math.min(100, Math.round((activeTtsJob.progress ?? 0) * 100)))}%` } : undefined}
+            />
+          </div>
+          <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] tabular-nums text-fg-2">
+            <span>已用 <span className="font-medium text-fg">{formatMinutes(activeTtsJob.elapsedSec ?? 0)}</span></span>
+            {activeTtsJob.status === "running" && activeTtsJob.etaSec ? <span>预计剩余 <span className="font-medium text-fg">{formatMinutes(activeTtsJob.etaSec)}</span></span> : null}
+            {activeTtsJob.chunkDone !== undefined && activeTtsJob.chunkTotal ? <span>分段 <span className="font-medium text-fg">{activeTtsJob.chunkDone}/{activeTtsJob.chunkTotal}</span></span> : null}
+          </div>
+          <Text type="supporting" color="secondary" className="block text-[9px]">
+            可在上方「后台配音任务」卡片中断；中断/刷新/服务重启后已完成分段会保留，可继续生成。
+          </Text>
+        </Card>
+      )}
+
       {hasUnsavedAudio && (
         <Card
           variant="yellow"
@@ -956,7 +1015,7 @@ export const TextToSpeechPanel: React.FC = () => {
           header={
             <DialogHeader
               title="口播稿"
-              subtitle={`${draftChars.toLocaleString()} 字 · 目标 ${MIN_ORAL_CHARS.toLocaleString()} 字`}
+              subtitle={`${draftChars.toLocaleString()} 字 · 目标 ${oralizeTarget.toLocaleString()} 字`}
               onOpenChange={(open) => {
                 if (!open) setScriptOpen(false);
               }}
@@ -971,11 +1030,11 @@ export const TextToSpeechPanel: React.FC = () => {
                 value={scriptDraft}
                 onChange={setScriptDraft}
                 placeholder="粘贴或编辑口播稿…"
-                rows={22}
+                rows={18}
                 width="100%"
                 inputClassName="resize-y border-border/80 bg-bg-1/80"
                 style={{
-                  minHeight: "58vh",
+                  minHeight: "min(44vh, 420px)",
                   padding: "16px",
                   fontSize: "17px",
                   lineHeight: 1.8,
@@ -1020,7 +1079,7 @@ export const TextToSpeechPanel: React.FC = () => {
           footer={
             <LayoutFooter hasDivider className="justify-between">
               <Text type="supporting" color="secondary" className="text-[11px]">
-                {draftChars.toLocaleString()} / {MIN_ORAL_CHARS.toLocaleString()} 字
+                {draftChars.toLocaleString()} / {oralizeTarget.toLocaleString()} 字
               </Text>
               <div className="flex items-center gap-2">
                 <Button label="取消" variant="secondary" size="sm" onClick={() => setScriptOpen(false)} />

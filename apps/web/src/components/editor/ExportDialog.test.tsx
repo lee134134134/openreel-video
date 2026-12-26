@@ -49,6 +49,7 @@ describe("ExportDialog", () => {
       screen.getByRole("heading", { name: "画质与编码" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "音频" })).toBeInTheDocument();
+    expect(screen.getByText("响度标准化")).toBeInTheDocument();
     expect(
       screen.getByRole("heading", { name: "画质增强" }),
     ).toBeInTheDocument();

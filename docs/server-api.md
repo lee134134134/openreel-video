@@ -39,8 +39,8 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/skills | 读取并校验项目技能：`{ok, source, routingSource, counts, skills[{id,name,description,source,sourceKind,promptChars}], workflows[{id,label,intents,skills,optionalSkills,inputContract,outputContract}], errors, warnings}` |
-| POST | /api/skills/reload | 清空缓存重新读取 `.opencode/skills`、规范目录与 `skills/skill-routing.json`，返回同上 |
+| GET | /api/skills | 读取并校验项目技能：`{ok, source, routingSource, counts, skills[{id,name,description,source,sourceKind,promptChars}], workflows[{id,label,intents,skills,optionalSkills,inputContract,outputContract}], errors, warnings}`；已启用插件声明的 `skills/*/SKILL.md` 也合并入内，条目 `sourceKind: "plugin"`、`source: "plugin:<pluginId>/<path>"`，frontmatter 非法只进 warnings 不中断加载 |
+| POST | /api/skills/reload | 清空缓存重新读取 `.opencode/skills`、规范目录、插件技能与 `skills/skill-routing.json`，返回同上 |
 
 运行时使用规则（`apps/server/src/llm/workflow-skills.ts`）：
 
@@ -63,6 +63,7 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | adapt_article_to_video | videogen | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?} | {script, plan} |
 | create_videogen_job | videogen | {plan, adapterId?} | VideogenJobDTO |
 | get_videogen_job | videogen | {jobId} | VideogenJobDTO |
+| look_video | videogen | {jobId, count?, times?} | {jobId, look: LookVideoResult}（联系表 + 白闪/重复帧/长静止/黑帧扫描 + EBU R128 响度） |
 | probe_comfyui_environment | videogen | {} | ComfyEnvironment（版本/Python/节点/custom_nodes/口型工作流） |
 | plan_comfyui_node_install | videogen | {nodeClasses? 或 workflowFile?} | ComfyInstallPlan（dry-run + 确认令牌，不执行安装） |
 | search_reference_library | reference | {query?} | ReferenceAnalysis[] |
@@ -89,8 +90,8 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | GET | /api/videogen/jobs/:id/assets | {characters:[{id,name,appearance,anchorUrl?}], stills:[{sceneIndex,url}], lastFrames:[{sceneIndex,url}]} |
 | POST | /api/videogen/jobs | {plan, adapterId?} → create + queue |
 | POST | /api/videogen/jobs/:id/run | Execute pipeline now |
-| POST | /api/videogen/jobs/:id/upscale | 480p 审片 → 720p 发布版：ffmpeg Lanczos 上采样 + libx264/yuv420p + AAC，输出 `<base>-720p.mp4`，返回 `{jobId,url,sourceUrl,resolution,width,height,aspectRatio,durationSec,codec}` |
-| POST | /api/videogen/jobs/:id/clips | {count?=2, targetDurationSec?=60, aspectRatio?="9:16"} → 从长成片均匀切 1–2 分钟短视频（对齐分镜边界，9:16 居中裁切），返回 `{jobId,sourceUrl,aspectRatio,targetDurationSec,clips[]}`；供快手/抖音/小红书发布 |
+| POST | /api/videogen/jobs/:id/upscale | `{loudness?}`（默认 `short-video` = -14 LUFS / -1 dBTP；传 `false` 关闭）。480p 审片 → 720p 发布版：ffmpeg Lanczos 上采样 + libx264/yuv420p + AAC，输出 `<base>-720p.mp4`，返回 `{jobId,url,sourceUrl,resolution,width,height,aspectRatio,durationSec,codec}` |
+| POST | /api/videogen/jobs/:id/clips | {count?=2, targetDurationSec?=60, aspectRatio?="9:16", loudness?}（默认 `short-video` 响度标准化；`false` 关闭）→ 从长成片均匀切 1–2 分钟短视频（对齐分镜边界，9:16 居中裁切），返回 `{jobId,sourceUrl,aspectRatio,targetDurationSec,clips[]}`；供快手/抖音/小红书发布 |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
 ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/installer.ts`）：
@@ -162,15 +163,32 @@ Long scripts are split into sentence-aligned chunks before synthesis. Each segme
 | GET | /api/render/jobs | list |
 | GET | /api/render/jobs/:id | detail |
 | GET | /api/render/jobs/:id/events | SSE: job row on every change, closes on done/failed/cancelled |
-| POST | /api/render/transcode | {uploadId, crfLevel?, preset?, scaleWidth?, fps?} |
-| POST | /api/render/assemble | {segments, audioTracks?, subtitles?, width, height, fps, outputFormat} (AssemblyRequest) |
+| POST | /api/render/transcode | {uploadId, crfLevel?, preset?, scaleWidth?, fps?, loudness?}；`loudness` 见下（单遍 `loudnorm` 在最终编码尾端，后接 `aresample=48000`） |
+| POST | /api/render/assemble | {segments, audioTracks?, subtitles?, width, height, fps, outputFormat, loudness?} (AssemblyRequest)；`loudness` 施加在最终混音 `[amixout]` 一次 |
+| POST | /api/render/look | Look 预检：`{jobId? | videoPath?/videoUrl? | plan?, count?, times?, range?, noSheet?}`。仅 `plan` 时返回结构检查 `{ok, issues, checks}`；否则返回 `LookVideoResult={ok,durationSec,width,height,fps,hasAudio,sheetPath?,sheetUrl?,frameTimes,frames,issues,checks,loudness?,generatedAt}`。联系表落在 `DATA_DIR/look/<uuid>/sheet.jpg`，可经 `/api/files/look/<uuid>/sheet.jpg` 访问 |
 | POST | /api/render/jobs/:id/cancel | cancel |
+
+`loudness` 取值（`LoudnessSetting`）：`"short-video"`（-14 LUFS / -1 dBTP / LRA 11，默认常用）、`"podcast"`（-16 LUFS / -1 dBTP / LRA 11）、`{targetLufs, truePeakDb, lra?}` 自定义，或 `false` 关闭。实现见 `apps/server/src/render/loudness.util.ts`；目标参数非法时会被忽略（不静默截断）。`POST /api/videogen/jobs/:id/eval` 的报告新增 `loudness`（integratedLufs/truePeakDb/LRA 与是否达标）与 `look`（`sheetPath?/sheetUrl?/frameTimes/issues/checks`：白闪、重复帧、长静止、黑帧、分镜结构）。
 
 Jobs output to DATA_DIR/jobs/<id>.mp4, served at `/api/files/jobs/<id>.mp4`.
 Concurrency is capped by `OPENREEL_RENDER_CONCURRENCY` (default 1). Subtitle burning probes the
 configured FFmpeg: `drawtext` when libfreetype exists, otherwise a generated ASS file through libass,
 otherwise captions are skipped and the render still succeeds. `FFMPEG_DRAWTEXT_FONT` overrides the
 caption font (default `PingFang SC` on macOS, `sans` elsewhere).
+
+Chunked resume (assembly / videogen-compose): render inputs are fingerprinted into a stable
+`render-chunk-v1` signature (kind + settings + sorted input files `{path,size,mtimeMs,sha256}`).
+Completed assembly chunks live in `DATA_DIR/jobs/<id>-chunks/` (`chunk-NNN.<ext>` + atomic
+`manifest.json`), each written to `chunk-NNN.<ext>.part.<ext>` and renamed on success; the manifest
+records `{signature, chunkSeconds, totalChunks, chunks[]}`. On restart/resume the queue keeps valid
+completed chunks when the signature matches (cleaning stray `.part`/obsolete chunks), otherwise the
+chunk directory is discarded and all chunks rerun. Segment boundaries are aggregated up to
+`OPENREEL_RENDER_CHUNK_SECONDS` (default 10) so a single shot is never split; subtitles are clipped
+per chunk, audio tracks are sliced with `seekSec`/`delaySec`, loudness is applied once after the
+final concat (`-f concat -safe 0 -i concat.txt -c copy`). Cancellation/failure preserves valid chunks
+and removes only the staging output; job `stage` reports `恢复渲染：复用 X/Y 分块` / `分块渲染 n/N 完成`.
+`POST /api/render/transcode` remains single-pass (documented: cross-cut loudness/scaling would break
+consistency).
 
 ## Uploads & files
 
@@ -204,11 +222,26 @@ Credentials from Plugin Center UI or env fallback `OPENREEL_PLUGIN_<ID>_<KEY>`.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/plugins | installed list (manifest + enabled) |
+| GET | /api/plugins | installed list；每项含 `{id,name,version,description,enabled,valid,error?,capabilities,permissions?,categories?,actions?,skills?,mcp?}`（`mcp` 仅读取并展示插件内 `mcp.json` 的 `{path,valid,manifest?,error?}`，不自动连接；`actions` 校验脚本文件存在） |
 | POST | /api/plugins/reload | re-read `OPENREEL_PLUGIN_DIR` from disk (after install/edit) |
-| POST | /api/plugins/:id/enable | enable |
-| POST | /api/plugins/:id/disable | disable |
+| POST | /api/plugins/:id/enable | enable（同时把插件技能注册到 skill-loader） |
+| POST | /api/plugins/:id/disable | disable（同时移除插件技能） |
 | PUT | /api/plugins/:id/credentials | settings form save |
+
+### Plugin manifest v2（向后兼容 `abi` / `capabilities`）
+
+`manifest.json` 在原有字段外支持可选字段（`packages/plugin-sdk/src/manifest.ts` `validateManifest` 校验）：
+
+- `permissions?: string[]`：`net:<host>`、`fs:project`、`fs:scratch`、`env:read`、`publish:write`；未知权限或非法 host 会被拒绝。
+- `actions?: Array<{id,title,description?,inputSchema?,effect?:"read"|"write",run:{script?|tool?}}>`：`id` 为 slug 且唯一；`title` 必填；`run` 必须且只能提供 `script`（插件目录内相对路径）或 `tool` 之一。
+- `skills?: string[]`：插件内 `skills/<name>/SKILL.md` 相对路径（默认扫描 `skills/*/SKILL.md`）；非法绝对路径/`..` 会被拒绝。
+- `mcp?: string`：插件内 `mcp.json` 相对路径；非法路径会被拒绝。
+- `categories?: string[]`：用于插件中心分类展示。
+
+旧 manifest 不填新字段仍可加载。8 个内置 `plugins/publish-*` 已补 `permissions` / `categories` / `skills` 与各自
+`skills/publish-<id>/SKILL.md`（发布前置条件、参数、人工确认点）。契约测试
+`apps/server/src/plugins/publish-contract.test.ts` 用本机 `127.0.0.1` 假平台 HTTP server 验证 OAuth、上传重试、
+发布与失败重试用例（不依赖真实密钥）。
 
 Connector credentials and tokens persisted by `ctx.store` live in `plugin_state.credentials` and are
 encrypted at rest with `OPENREEL_SECRET` (AES-256-GCM, `config/secret-box.ts`). Plaintext rows from
@@ -231,6 +264,8 @@ on Apple Silicon with ≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/F
 ## Projects
 
 CRUD at /api/projects (list/get/post/put/delete). OpenReel project JSON from the web editor can be saved here for server-side pipelines.
+
+Project `data` is validated by the shared strict core reader (`packages/core/src/storage/project-document.ts`, version `1.2.0`, backward migrations `1.0.0->1.1.0->1.2.0`): JSON syntax errors include line/column; schema errors include JSON path (`$.project.timeline.tracks[0].clips[0].transform`), duplicate-id / unknown-reference / out-of-range diagnostics. `POST/PUT` reject invalid `data` with `400 {error:"invalid_project_data", errors[], issues[]}`. `GET /api/projects/:id` rejects corrupted stored rows with `422` + same diagnostic shape (so bad data is not silently treated as normal). `list` keeps rows readable but marks invalid rows with `validation:{valid:false,errors,issues}`. `[redacted]-edit` v2 import and project JSON import use the same strict parser/validation helpers.
 
 ## Deprecated / compatibility routes
 

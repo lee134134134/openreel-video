@@ -24,9 +24,12 @@ const STAGES: Record<string, string> = {
 
 export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
   const retryJob = useVideogenJobsStore((state) => state.retryJob);
+  const cancelJob = useVideogenJobsStore((state) => state.cancelJob);
   const dismissJob = useVideogenJobsStore((state) => state.dismissJob);
   const streamError = useVideogenJobsStore((state) => state.errors[job.id]);
-  const failed = job.state === "failed" || job.state === "cancelled";
+  const cancelled = job.state === "cancelled";
+  const failed = job.state === "failed" || cancelled;
+  const running = job.state === "queued" || job.state === "running";
   const percent = Math.max(0, Math.min(100, Math.round(job.progress <= 1 ? job.progress * 100 : job.progress)));
   const stage = STAGES[job.stage ?? job.state] ?? job.stage ?? "生成镜头";
   const elapsed = Math.max(0, Date.now() - new Date(job.createdAt).getTime()) / 1000;
@@ -39,7 +42,9 @@ export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
         <div className="min-w-0 flex-1">
           <div className="truncate text-[11px] font-medium text-fg">{job.plan?.options?.title ?? `RunReel Video ${job.id.slice(0, 8)}`}</div>
           <div className={`mt-0.5 text-[10px] ${failed ? "text-status-error" : "text-fg-muted"}`}>
-            {failed ? `生成失败 · ${stage}` : `${stage} · ${percent}%${remaining !== null ? ` · 预计 ${formatEta(remaining)}` : ""}`}
+            {failed
+              ? `${cancelled ? "已中断（可继续）" : "生成失败"} · ${stage}`
+              : `${stage} · ${percent}% · 已用 ${formatEta(Math.round(elapsed))}${remaining !== null ? ` · 预计剩余 ${formatEta(remaining)}` : ""}`}
           </div>
         </div>
         {!failed && <span className="text-[11px] tabular-nums text-fg-2">{percent}%</span>}
@@ -49,12 +54,18 @@ export function RenderJobChip({ job }: { job: VideogenJobDTO }): JSX.Element {
           <div className="h-full rounded-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
         </div>
       )}
+      {!failed && <p className="mt-1.5 text-[10px] text-fg-muted">生成中可中断；中断后会保留已完成镜头/分段，可点“继续生成”从断点恢复。</p>}
       {failed && <p className="mt-2 break-words text-[10px] leading-relaxed text-status-error">{job.error || streamError || "服务器未返回错误详情"}</p>}
       {!failed && streamError && <p className="mt-2 text-[10px] text-status-warning">{streamError}，正在等待重连。</p>}
+      {running && (
+        <div className="mt-2 flex justify-end gap-2">
+          <Button label="中断生成" size="sm" variant="secondary" onClick={() => void cancelJob(job.id)} icon={<X size={12} aria-hidden />} />
+        </div>
+      )}
       {failed && (
         <div className="mt-2 flex justify-end gap-2">
           <Button label="放弃" size="sm" variant="ghost" onClick={() => dismissJob(job.id)} icon={<X size={12} aria-hidden />} />
-          <Button label="重试" size="sm" variant="secondary" onClick={() => void retryJob(job.id)} icon={<RefreshCw size={12} aria-hidden />} />
+          <Button label={cancelled ? "继续生成" : "重试"} size="sm" variant="secondary" onClick={() => void retryJob(job.id)} icon={<RefreshCw size={12} aria-hidden />} />
         </div>
       )}
     </div>

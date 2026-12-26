@@ -2,6 +2,7 @@ import type { Project, MediaItem } from "../types/project";
 import { TRANSITION_TYPES, AUDIO_EFFECT_TYPES } from "../types/effects";
 import { EASING_TYPES } from "../types/timeline";
 import { editObject as obj, editArray as arr, editEnum as en, editId as id, editString as str, editNumber as num, editTime as time, editBoolean as bool, validateEditJSON, type EditSchema } from "./safe-json";
+import { parseProjectDocumentJson } from "../storage/project-document";
 
 export const EDIT_FORMAT = "openreel-edit";
 export const EDIT_VERSION = 2;
@@ -88,8 +89,10 @@ export function validatePortableEdit(doc: unknown): asserts doc is PortableEdit 
 }
 
 export function parsePortableEdit(json: string): PortableEdit {
-  if (json.length > 5_000_000) throw new Error("Edit JSON exceeds the 5 MB limit");
-  const doc = JSON.parse(json) as PortableEdit & { project: PortableEdit["project"] & { assets?: PortableEdit["project"]["media"] } };
+  const doc = parseProjectDocumentJson<PortableEdit & { project: PortableEdit["project"] & { assets?: PortableEdit["project"]["media"] } }>(json, {
+    maxBytes: 5_000_000,
+    label: "Edit JSON",
+  });
   // v1 named the local media references `assets`. No instructions are migrated.
   if (doc?.format === EDIT_FORMAT && (doc.version as number) === 1 && doc.project?.assets) {
     doc.project.media = doc.project.assets;

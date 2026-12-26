@@ -2057,3 +2057,16 @@ The agent exposes **303 tools** spanning read/observe, project, track, clip, tra
   }
 }
 ```
+
+## Plugin manifest v2 (non-tool extension surface)
+
+Plugin manifests (`plugins/*/manifest.json`, types in `packages/plugin-sdk/src/manifest.ts`) may declare the
+following optional fields in addition to `abi` / `capabilities`:
+
+- `permissions`: array of `net:<host>`, `fs:project`, `fs:scratch`, `env:read`, `publish:write` (unknown entries rejected).
+- `actions`: `{ id, title, description?, inputSchema?, effect?: "read" | "write", run: { script? | tool? } }` entries
+  (slug + unique id, exactly one of script/tool; scripts are plugin-relative and must exist).
+- `skills`: plugin-relative `SKILL.md` paths (default scan `skills/*/SKILL.md`); loaded into the skill catalog with
+  `sourceKind: "plugin"` and shown by `GET /api/skills`; frontmatter warnings do not block the plugin.
+- `mcp`: plugin-relative `mcp.json` path; parsed and displayed via `GET /api/plugins` only (not auto-connected).
+- `categories`: string array for Plugin Center grouping.

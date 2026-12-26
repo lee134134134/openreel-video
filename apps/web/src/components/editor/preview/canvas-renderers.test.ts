@@ -5,7 +5,7 @@ import {
   renderTextClipToCanvas,
 } from "./canvas-renderers";
 import { DEFAULT_TRANSFORM, type ClipTransform } from "./types";
-import { titleEngine, type Keyframe, type TextClip } from "@openreel/core";
+import { titleEngine, sampleClipTransform, sampleFrame, type Keyframe, type TextClip } from "@openreel/core";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -63,6 +63,49 @@ describe("getAnimatedTransform", () => {
       const result = getAnimatedTransform(customTransform, [], time);
       expect(result.position.x).toBe(200);
       expect(result.position.y).toBe(150);
+    }
+  });
+});
+
+
+describe("sampleFrame parity (preview vs export contract)", () => {
+  it("preview getAnimatedTransform matches sampleFrame clip transform at t=0/mid/end", () => {
+    const keyframes: Keyframe[] = [
+      { id: "k1", property: "position.x", time: 0, value: -50, easing: "linear" },
+      { id: "k2", property: "position.x", time: 2, value: 50, easing: "ease-in-out" },
+      { id: "k3", property: "opacity", time: 0, value: 0.2, easing: "linear" },
+      { id: "k4", property: "opacity", time: 2, value: 1, easing: "linear" },
+      { id: "k5", property: "scale.y", time: 0, value: 0.5, easing: "linear" },
+      { id: "k6", property: "scale.y", time: 2, value: 1.5, easing: "linear" },
+    ];
+    const base: ClipTransform = {
+      position: { x: 0, y: 0 },
+      scale: { x: 1, y: 1 },
+      rotation: 0,
+      opacity: 1,
+      anchor: { x: 0.5, y: 0.5 },
+    };
+    const project = {
+      settings: { width: 640, height: 360, frameRate: 30, sampleRate: 48000, channels: 2 },
+      timeline: {
+        duration: 2,
+        subtitles: [],
+        markers: [],
+        tracks: [{
+          id: "t1", name: "Video", type: "video" as const, locked: false, hidden: false, muted: false, solo: false,
+          transitions: [],
+          clips: [{
+            id: "c1", mediaId: "m1", trackId: "t1", startTime: 0, duration: 2, inPoint: 0, outPoint: 2,
+            effects: [], audioEffects: [], transform: base, volume: 1, keyframes,
+          }],
+        }],
+      },
+    };
+    for (const time of [0, 1, 2 - 1 / 30]) {
+      const preview = getAnimatedTransform(base, keyframes, time);
+      const sampled = sampleFrame(project as never, time).clips[0].transform;
+      expect(preview).toEqual(sampled);
+      expect(preview).toEqual(sampleClipTransform(base, keyframes, time));
     }
   });
 });

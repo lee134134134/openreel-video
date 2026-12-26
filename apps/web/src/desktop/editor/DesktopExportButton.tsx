@@ -34,6 +34,9 @@ function shouldUseWebCodecs(settings: VideoExportSettings): boolean {
     typeof (globalThis as { VideoEncoder?: unknown }).VideoEncoder !==
     "undefined";
   const mode = settings.encodeMode ?? "balanced";
+  // Loudness normalization runs in the native ffmpeg muxer; keep those
+  // exports on the native backend so -af loudnorm is applied.
+  if (settings.loudness && settings.loudness !== "off") return false;
   return (
     hasWebCodecs &&
     (settings.codec === "h264" || settings.codec === "h265") &&

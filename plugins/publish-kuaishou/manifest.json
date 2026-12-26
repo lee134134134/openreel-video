@@ -5,7 +5,9 @@
   "description": "通过快手创作服务平台（Cookie 会话）上传视频并发布作品。",
   "author": "OpenReel",
   "abi": "1.0",
-  "capabilities": ["publish"],
+  "capabilities": [
+    "publish"
+  ],
   "homepage": "https://cp.kuaishou.com/",
   "license": "MIT",
   "settings": [
@@ -16,5 +18,22 @@
       "required": true,
       "placeholder": "userId=...; passToken=...; kpf=PC_WEB; clientid=3"
     }
+  ],
+  "permissions": [
+    "net:cp.kuaishou.com",
+    "net:*.kuaishou.com",
+    "net:*.kwaipublish.com",
+    "fs:project",
+    "fs:scratch",
+    "env:read",
+    "publish:write"
+  ],
+  "categories": [
+    "publish",
+    "video",
+    "china"
+  ],
+  "skills": [
+    "skills/publish-kuaishou/SKILL.md"
   ]
 }

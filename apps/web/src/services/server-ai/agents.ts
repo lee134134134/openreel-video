@@ -91,6 +91,14 @@ export function runVideogenJob(jobId: string): Promise<VideogenJobDTO> {
   return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/run`, jsonPost({}));
 }
 
+export function retryVideogenJob(jobId: string): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/retry`, jsonPost({}));
+}
+
+export function cancelVideogenJob(jobId: string): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/cancel`, jsonPost({}));
+}
+
 export function updateVideogenScene(
   jobId: string,
   sceneIndex: number,

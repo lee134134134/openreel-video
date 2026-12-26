@@ -68,7 +68,7 @@ function splitLongBlock(block: string, maxChars: number): string[] {
 export function splitMarkdownSections(markdown: string, maxChars = SECTION_CHARS): string[] {
   const text = cleanMarkdownForSpeech(markdown);
   if (!text) return [];
-  const limit = Math.max(400, Math.floor(maxChars));
+  const limit = Math.max(200, Math.floor(maxChars));
   const blocks = text
     .split(/\n{2,}/)
     .flatMap((block) => (block.length <= limit ? [block.trim()] : splitLongBlock(block, limit)))
@@ -88,6 +88,22 @@ export function splitMarkdownSections(markdown: string, maxChars = SECTION_CHARS
   }
   if (current) sections.push(current);
   return sections;
+}
+
+/** Pick a source-section size so the initial parallel rewrite can already
+ * reach `minChars` without waiting for serial expansion passes. A 25k-char
+ * target over a short document becomes ~11 sections of ~2.4k target each. */
+export function oralizeSectionMaxChars(
+  markdown: string,
+  minChars: number,
+  targetChars = 2_400,
+): number {
+  const sourceChars = cleanMarkdownForSpeech(markdown).length;
+  if (!sourceChars) return SECTION_CHARS;
+  const perSectionTarget = Math.max(400, Math.floor(targetChars));
+  const desiredSections = Math.max(1, Math.ceil(Math.max(0, minChars) / perSectionTarget));
+  const perSectionSource = Math.floor(sourceChars / desiredSections);
+  return Math.max(200, Math.min(SECTION_CHARS, perSectionSource));
 }
 
 /** Distribute the requested minimum across sections by source length, with a

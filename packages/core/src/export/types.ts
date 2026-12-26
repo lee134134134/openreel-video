@@ -12,6 +12,8 @@ export const DEFAULT_UPSCALING_SETTINGS: UpscalingSettings = {
   sharpening: 0.3,
 };
 
+export type ExportLoudnessPreset = "off" | "short-video" | "podcast";
+
 export interface VideoExportSettings {
   format: "mp4" | "webm" | "mov";
   codec: "h264" | "h265" | "vp8" | "vp9" | "av1" | "prores";
@@ -28,6 +30,8 @@ export interface VideoExportSettings {
   colorDepth?: 8 | 10 | 12;
   pixelFormat?: "yuv420" | "yuv422" | "yuv444" | "rgb";
   upscaling?: UpscalingSettings;
+  /** EBU R128 loudness normalization (off by default; short-video=-14 LUFS, podcast=-16 LUFS). */
+  loudness?: ExportLoudnessPreset;
   /** Timeline seconds; the Out point is exclusive. Omit to export everything. */
   range?: { startTime: number; endTime: number };
   /** Opt-in segmented export with resumable per-segment checkpoints. */

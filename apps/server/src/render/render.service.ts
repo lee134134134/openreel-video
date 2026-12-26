@@ -158,8 +158,32 @@ export class RenderService {
       return;
     }
     for (const row of rows) {
-      if (row.id) this.queue?.cancel?.(String(row.id));
+      if (row.id) await this.queue?.cancel?.(String(row.id));
     }
+  }
+
+  /** Cancel queued/running render jobs owned by a videogen job (used for user interrupt). */
+  async cancelByVideogenJob(videogenJobId: string): Promise<number> {
+    let rows: Array<{ id?: string }> = [];
+    try {
+      rows = await this.db.query<{ id?: string }>(
+        "SELECT id FROM render_jobs WHERE videogen_job_id = ? AND state IN ('queued', 'running')",
+        [videogenJobId],
+      );
+    } catch {
+      return 0;
+    }
+    let cancelled = 0;
+    for (const row of rows) {
+      if (!row.id) continue;
+      try {
+        const ok = await this.queue?.cancel?.(String(row.id));
+        if (ok !== false) cancelled += 1;
+      } catch {
+        // best-effort: DB state will still be reconciled by queue/render update
+      }
+    }
+    return cancelled;
   }
 
   async update(

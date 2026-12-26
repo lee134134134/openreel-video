@@ -2,9 +2,20 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-sdk";
 import type { RenderJobRow } from "./render.service";
-import { buildAssembleArgs, buildTranscodeArgs, collectSubtitleSpans, type AssembleSegment } from "./args";
+import { buildAssembleArgs, buildTranscodeArgs, collectSubtitleSpans, type AssembleSegment, type AssembleArgsInput } from "./args";
 import { buildSubtitleAss, detectSubtitleSupport } from "./subtitles";
 import { defaultDrawtextFont, hasAudioStreamUse, hasVideoStreamUse, probeVideoDurationUse, run } from "./ffmpeg.utils";
+import { buildLoudnormFilter, normalizeLoudnessTarget, type LoudnessTarget } from "./loudness.util";
+import {
+  chunkPaths,
+  cleanChunkDirectory,
+  computeChunkSignature,
+  isUsableChunkFile,
+  readChunkManifest,
+  writeChunkManifest,
+  type RenderChunkManifest,
+  type RenderChunkRecord,
+} from "./chunk-signature";
 
 export interface RenderExecutionOptions {
   jobsDir: string;
@@ -12,6 +23,10 @@ export interface RenderExecutionOptions {
   ffprobePath: string;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
+  /** Optional stage text (chunk resume/build progress) for queue status rows. */
+  onStage?: (stage: string) => void;
+  /** Seconds per assembly chunk; defaults to OPENREEL_RENDER_CHUNK_SECONDS or 10. */
+  chunkSeconds?: number;
 }
 
 export interface RenderExecutionResult {
@@ -19,7 +34,19 @@ export interface RenderExecutionResult {
   outputUrl: string;
   /** Non-fatal notices, e.g. captions skipped because ffmpeg lacks drawtext/libass. */
   warnings: string[];
+  /** Chunk accounting for resumable assembly renders. */
+  chunks?: { total: number; reused: number };
 }
+
+interface ChunkPlan {
+  index: number;
+  startSec: number;
+  endSec: number;
+  durationSec: number;
+  segments: AssembleSegment[];
+}
+
+type ChunkAudioTrack = AssemblyAudioTrack & { seekSec?: number };
 
 export function generateOutputPath(jobsDir: string, id: string, format: string): string {
   return path.join(jobsDir, `${id}.${format === "webm" ? "webm" : "mp4"}`);
@@ -68,6 +95,99 @@ function progressReader(total: number | undefined, report: (fraction: number) =>
   };
 }
 
+function resolveChunkSeconds(options: RenderExecutionOptions): number {
+  const raw = options.chunkSeconds ?? Number(process.env.OPENREEL_RENDER_CHUNK_SECONDS ?? 10);
+  return Number.isFinite(raw) && raw > 0 ? raw : 10;
+}
+
+function segmentDurationSec(segment: AssembleSegment): number {
+  if (segment.durationSec && segment.durationSec > 0) return segment.durationSec;
+  if (segment.endSec !== undefined) return Math.max(0, segment.endSec - (segment.startSec ?? 0));
+  return 0;
+}
+
+/** Partition segments at segment boundaries so chunks can resume independently. */
+function partitionSegments(segments: AssembleSegment[], chunkSeconds: number): ChunkPlan[] {
+  const plans: ChunkPlan[] = [];
+  let chunkStart = 0;
+  let current: AssembleSegment[] = [];
+  let currentDuration = 0;
+  const flush = (): void => {
+    if (!current.length) return;
+    plans.push({
+      index: plans.length,
+      startSec: chunkStart,
+      endSec: chunkStart + currentDuration,
+      durationSec: currentDuration,
+      segments: current,
+    });
+    chunkStart += currentDuration;
+    current = [];
+    currentDuration = 0;
+  };
+  for (const segment of segments) {
+    current.push(segment);
+    currentDuration += segmentDurationSec(segment);
+    if (currentDuration >= chunkSeconds) flush();
+  }
+  flush();
+  if (!plans.length) {
+    plans.push({ index: 0, startSec: 0, endSec: 0, durationSec: 0, segments });
+  }
+  return plans;
+}
+
+function chunkFileName(index: number, ext: string): string {
+  return `chunk-${String(index).padStart(3, "0")}.${ext}`;
+}
+
+function sliceSubtitleSpans(spans: AssemblySubtitleSpan[], startSec: number, endSec: number): AssemblySubtitleSpan[] {
+  const sliced: AssemblySubtitleSpan[] = [];
+  for (const span of spans) {
+    const start = Math.max(span.startSec, startSec);
+    const end = Math.min(span.endSec, endSec);
+    if (end <= start) continue;
+    sliced.push({
+      text: span.text,
+      startSec: Math.max(0, start - startSec),
+      endSec: Math.max(0, end - startSec),
+    });
+  }
+  return sliced;
+}
+
+function chunkAudioTracks(
+  tracks: AssemblyAudioTrack[],
+  durations: Map<string, number | undefined>,
+  startSec: number,
+  endSec: number,
+): ChunkAudioTrack[] {
+  const result: ChunkAudioTrack[] = [];
+  for (const track of tracks) {
+    const delay = Math.max(0, Number(track.delaySec ?? 0) || 0);
+    const knownDuration = track.loop ? undefined : durations.get(track.fileRef);
+    const trackEnd = knownDuration !== undefined ? delay + knownDuration : Number.POSITIVE_INFINITY;
+    if (delay >= endSec - 0.001) continue;
+    if (!track.loop && Number.isFinite(trackEnd) && trackEnd <= startSec + 0.001) continue;
+    result.push({
+      ...track,
+      delaySec: Math.max(0, delay - startSec),
+      seekSec: Math.max(0, startSec - delay),
+    });
+  }
+  return result;
+}
+
+function segmentInputFiles(segment: AssembleSegment): string[] {
+  const files: string[] = [];
+  const media = segment.path ?? segment.fileRef;
+  if (media) files.push(media);
+  if (segment.audioPath) files.push(segment.audioPath);
+  if (segment.still) files.push(segment.still);
+  for (const frame of segment.frames ?? []) files.push(frame);
+  return files;
+}
+
 async function normalizeSegments(raw: unknown, ffprobePath: string): Promise<AssembleSegment[]> {
   if (!Array.isArray(raw) || !raw.length) throw new Error("渲染任务缺少 segments/clips");
   const segments: AssembleSegment[] = [];
@@ -113,16 +233,21 @@ export async function executeRenderJob(
   // the next resume would mistake for a finished render.
   const encodeTarget = partPath(output);
   fs.rmSync(encodeTarget, { force: true });
-  let args: string[];
-  let totalDuration: number | undefined;
+  const report = options.onProgress ?? (() => undefined);
   const warnings: string[] = [];
+  let totalDuration: number | undefined;
+  let renderAndFinalize: () => Promise<{ chunks?: { total: number; reused: number } } | void>;
+
   if (job.kind === "transcode") {
+    // Single-pass transcode: chunking would duplicate output-side filtering
+    // (`loudnorm`, scaling) at every cut. The `.part` rename guarantees atomic
+    // output; a restarted transcode simply re-encodes the single input.
     const inputFiles = Array.isArray(payload.inputFiles) ? payload.inputFiles as Array<Record<string, unknown>> : [];
     const input = String(payload.input ?? inputFiles[0]?.path ?? "");
     if (!input) throw new Error("转码任务缺少输入文件");
     try { totalDuration = await probeVideoDurationUse(options.ffprobePath, input); } catch { totalDuration = undefined; }
     const transcode = (payload.transcodeOptions ?? payload) as Record<string, unknown>;
-    args = buildTranscodeArgs({
+    const args = buildTranscodeArgs({
       input,
       output: encodeTarget,
       crf: numberValue(transcode.crfLevel ?? transcode.crf),
@@ -130,7 +255,20 @@ export async function executeRenderJob(
       scaleWidth: numberValue(transcode.scaleWidth),
       scaleHeight: numberValue(transcode.scaleHeight),
       fps: numberValue(transcode.fps),
+      loudness: normalizeLoudnessTarget(transcode.loudness ?? payload.loudness),
     });
+    renderAndFinalize = async () => {
+      const result = await run(["-progress", "pipe:2", "-nostats", ...args], {
+        command: options.ffmpegPath,
+        signal: options.signal,
+        timeoutSec: Math.max(120, (totalDuration ?? 60) * 20),
+        onStderr: progressReader(totalDuration, report),
+      });
+      if (result.code !== 0 || !fs.existsSync(encodeTarget)) {
+        throw new Error(`FFmpeg 渲染失败 (code ${result.code}): ${result.stderr.slice(-1800)}`);
+      }
+      fs.renameSync(encodeTarget, output);
+    };
   } else if (job.kind === "assembly" || job.kind === "videogen-compose") {
     const segments = await normalizeSegments(job.kind === "videogen-compose" ? payload.clips : payload.segments, options.ffprobePath);
     // Drop segment audio that is missing/no-audio to avoid ffmpeg "[N:a] matches no streams".
@@ -171,15 +309,21 @@ export async function executeRenderJob(
       if (!fs.existsSync(fileRef) || !(await hasAudioStreamUse(options.ffprobePath, fileRef))) continue;
       audioTracks.push(track);
     }
-    totalDuration = segments.reduce((sum, segment) => sum + (segment.durationSec ?? (segment.endSec ?? 0) - (segment.startSec ?? 0)), 0);
-    const assembleInput = {
+    totalDuration = segments.reduce((sum, segment) => sum + segmentDurationSec(segment), 0);
+    const width = numberValue(payload.width) ?? 1280;
+    const height = numberValue(payload.height) ?? 720;
+    const fps = numberValue(payload.fps) ?? 30;
+    const loudnessTarget = normalizeLoudnessTarget(payload.loudness);
+    const explicitSubtitles = (payload.subtitles ?? []) as AssemblySubtitleSpan[];
+    const assembleBase: AssembleArgsInput = {
       output: encodeTarget,
       segments,
       audioTracks,
-      subtitles: (payload.subtitles ?? []) as AssemblySubtitleSpan[],
-      width: numberValue(payload.width) ?? 1280,
-      height: numberValue(payload.height) ?? 720,
-      fps: numberValue(payload.fps) ?? 30,
+      subtitles: explicitSubtitles,
+      width,
+      height,
+      fps,
+      loudness: loudnessTarget,
     };
     // Choose the subtitle filter the local FFmpeg actually supports: drawtext
     // needs libfreetype, many builds only ship libass. When neither exists we
@@ -187,52 +331,257 @@ export async function executeRenderJob(
     // render job and copied into the videogen job) instead of silently dropping
     // captions.
     const support = await detectSubtitleSupport(options.ffmpegPath);
-    const subtitleSpans = collectSubtitleSpans(assembleInput).spans;
-    let subtitleFilter: "drawtext" | "ass" | "none" = "none";
-    if (support === "drawtext") {
-      subtitleFilter = subtitleSpans.length ? "drawtext" : "none";
-      args = buildAssembleArgs({ ...assembleInput, subtitleMode: subtitleFilter });
-    } else if (support === "ass" && subtitleSpans.length) {
-      const assFile = path.join(options.jobsDir, `${job.id}-subs.ass`);
-      fs.writeFileSync(
-        assFile,
-        buildSubtitleAss(subtitleSpans, assembleInput.width, assembleInput.height, defaultDrawtextFont()),
-      );
-      subtitleFilter = "ass";
-      args = buildAssembleArgs({ ...assembleInput, subtitleMode: "ass", subtitleFile: assFile });
-    } else if (subtitleSpans.length) {
+    const subtitleSpans = collectSubtitleSpans(assembleBase).spans;
+    if (!subtitleSpans.length) {
+      // no captions to burn
+    } else if (support === "none") {
       warnings.push(
         `当前 FFmpeg 不支持 drawtext/subtitles 字幕滤镜（${options.ffmpegPath}），已跳过 ${subtitleSpans.length} 条字幕烧录；请安装带 libfreetype/libass 的 FFmpeg 并设置 FFMPEG_PATH`,
       );
-      args = buildAssembleArgs({ ...assembleInput, subtitleMode: "none" });
     } else {
-      args = buildAssembleArgs({ ...assembleInput, subtitleMode: "none" });
-    }
-    if (subtitleSpans.length) {
       console.info(
-        `[render] job=${job.id} subtitles=${subtitleSpans.length} filter=${subtitleFilter} ffmpeg=${options.ffmpegPath}`,
+        `[render] job=${job.id} subtitles=${subtitleSpans.length} filter=${support} ffmpeg=${options.ffmpegPath}`,
       );
     }
+    const font = defaultDrawtextFont();
+    const chunkSeconds = resolveChunkSeconds(options);
+    const plans = partitionSegments(segments, chunkSeconds);
+    const extension = output.endsWith(".webm") ? "webm" : "mp4";
+    const hasAudio = audioTracks.length > 0 || segments.some((segment) => Boolean(segment.audioPath));
+    const inputFiles = new Set<string>();
+    for (const segment of segments) for (const file of segmentInputFiles(segment)) inputFiles.add(file);
+    for (const track of audioTracks) inputFiles.add(track.fileRef);
+    const signatureSettings = {
+      kind: job.kind,
+      format: job.outputFormat,
+      width,
+      height,
+      fps,
+      loudness: loudnessTarget ?? null,
+      segments,
+      audioTracks,
+      subtitles: explicitSubtitles,
+      subtitleSupport: support,
+      chunkSeconds,
+    };
+    const signature = await computeChunkSignature(job.kind, signatureSettings as Record<string, unknown>, [...inputFiles]);
+    const paths = chunkPaths(options.jobsDir, job.id);
+    let manifest: RenderChunkManifest;
+    const completed = new Map<number, string>();
+    const existing = readChunkManifest(paths.dir);
+    if (
+      existing &&
+      existing.signature === signature.signature &&
+      existing.totalChunks === plans.length &&
+      existing.chunkSeconds === chunkSeconds &&
+      existing.kind === job.kind
+    ) {
+      const keep = new Set<string>();
+      const valid: RenderChunkRecord[] = [];
+      for (const record of existing.chunks) {
+        const plan = plans[record.index];
+        if (!plan || record.status !== "done") continue;
+        const expected = chunkFileName(record.index, extension);
+        if (record.file !== expected) continue;
+        if (!isUsableChunkFile(path.join(paths.dir, record.file))) continue;
+        valid.push({ ...record, file: expected });
+        keep.add(expected);
+        completed.set(record.index, expected);
+      }
+      fs.mkdirSync(paths.dir, { recursive: true });
+      cleanChunkDirectory(paths.dir, keep);
+      manifest = {
+        version: 1,
+        jobId: job.id,
+        kind: job.kind,
+        signature: signature.signature,
+        chunkSeconds,
+        totalChunks: plans.length,
+        chunks: valid.sort((a, b) => a.index - b.index),
+      };
+      writeChunkManifest(paths.dir, manifest);
+    } else {
+      // Settings or input changed: stale chunks must never be stitched into
+      // the new output.
+      fs.rmSync(paths.dir, { recursive: true, force: true });
+      fs.mkdirSync(paths.dir, { recursive: true });
+      manifest = {
+        version: 1,
+        jobId: job.id,
+        kind: job.kind,
+        signature: signature.signature,
+        chunkSeconds,
+        totalChunks: plans.length,
+        chunks: [],
+      };
+      writeChunkManifest(paths.dir, manifest);
+    }
+    const reused = completed.size;
+    options.onStage?.(
+      reused > 0
+        ? `恢复渲染：复用 ${reused}/${plans.length} 分块`
+        : `分块渲染：共 ${plans.length} 块`,
+    );
+
+    const trackDurations = new Map<string, number | undefined>();
+    for (const track of audioTracks) {
+      if (trackDurations.has(track.fileRef)) continue;
+      trackDurations.set(
+        track.fileRef,
+        await probeVideoDurationUse(options.ffprobePath, track.fileRef).catch(() => undefined),
+      );
+    }
+    const allSubtitleSpans = subtitleSpans;
+    const setTimeoutFor = (seconds: number): number => Math.max(120, seconds * 20);
+    const runFfmpeg = async (
+      args: string[],
+      timeoutSec: number,
+      onStderr?: (chunk: string) => void,
+    ): Promise<void> => {
+      const result = await run(args, {
+        command: options.ffmpegPath,
+        signal: options.signal,
+        timeoutSec,
+        onStderr,
+      });
+      if (result.code !== 0) {
+        throw new Error(`FFmpeg 渲染失败 (code ${result.code}): ${result.stderr.slice(-1800)}`);
+      }
+    };
+
+    renderAndFinalize = async () => {
+      for (const plan of plans) {
+        const fileName = chunkFileName(plan.index, extension);
+        const chunkFile = path.join(paths.dir, fileName);
+        if (!completed.has(plan.index)) {
+          if (options.signal?.aborted) throw new Error("渲染已取消");
+          const partFile = path.join(paths.dir, `${fileName}.part.${extension}`);
+          fs.rmSync(partFile, { force: true });
+          const chunkSegments = plan.segments.map((segment) => ({ ...segment, subtitle: undefined }));
+          const chunkSubtitles = sliceSubtitleSpans(allSubtitleSpans, plan.startSec, plan.endSec);
+          const chunkInput: AssembleArgsInput = {
+            ...assembleBase,
+            output: partFile,
+            segments: chunkSegments,
+            audioTracks: chunkAudioTracks(audioTracks, trackDurations, plan.startSec, plan.endSec),
+            subtitles: chunkSubtitles,
+            // Loudness is normalized once after concatenation so chunk seams
+            // do not get independent gain changes.
+            loudness: undefined,
+          };
+          let chunkArgs: string[];
+          if (support === "drawtext" && chunkSubtitles.length) {
+            chunkArgs = buildAssembleArgs({ ...chunkInput, subtitleMode: "drawtext" });
+          } else if (support === "ass" && chunkSubtitles.length) {
+            const assFile = path.join(paths.dir, `chunk-${String(plan.index).padStart(3, "0")}.ass`);
+            fs.writeFileSync(assFile, buildSubtitleAss(chunkSubtitles, width, height, font));
+            chunkArgs = buildAssembleArgs({ ...chunkInput, subtitleMode: "ass", subtitleFile: assFile });
+          } else {
+            chunkArgs = buildAssembleArgs({ ...chunkInput, subtitleMode: "none" });
+          }
+          const chunkReport = (fraction: number): void => {
+            report(0.02 + ((plan.index + fraction) / plans.length) * 0.9);
+          };
+          await runFfmpeg(
+            ["-progress", "pipe:2", "-nostats", ...chunkArgs],
+            setTimeoutFor(plan.durationSec || (totalDuration ?? 60)),
+            progressReader(plan.durationSec || totalDuration, chunkReport),
+          );
+          if (!fs.existsSync(partFile) || !isUsableChunkFile(partFile)) {
+            throw new Error(`FFmpeg 分块 ${plan.index + 1}/${plans.length} 未产出有效文件`);
+          }
+          fs.renameSync(partFile, chunkFile);
+          completed.set(plan.index, fileName);
+          manifest.chunks = [
+            ...manifest.chunks.filter((record) => record.index !== plan.index),
+            {
+              index: plan.index,
+              startSec: plan.startSec,
+              endSec: plan.endSec,
+              file: fileName,
+              status: "done" as const,
+              durationSec: plan.durationSec,
+            },
+          ].sort((a, b) => a.index - b.index);
+          manifest = { ...manifest, chunks: manifest.chunks };
+          writeChunkManifest(paths.dir, manifest);
+          options.onStage?.(`分块渲染 ${plan.index + 1}/${plans.length} 完成`);
+        }
+        report(((plan.index + 1) / plans.length) * 0.92);
+      }
+      const chunkFiles = plans.map((plan) => {
+        const file = completed.get(plan.index);
+        if (!file) throw new Error(`分块 ${plan.index + 1}/${plans.length} 缺失`);
+        return path.join(paths.dir, file);
+      });
+      const needsLoudness = Boolean(loudnessTarget && hasAudio);
+      const totalTimeout = setTimeoutFor(totalDuration ?? 60);
+      if (plans.length === 1) {
+        if (needsLoudness && loudnessTarget) {
+          await runFfmpeg([
+            "-y", "-i", chunkFiles[0], "-map", "0:v:0", "-map", "0:a:0?",
+            "-c:v", "copy",
+            "-af", `${buildLoudnormFilter(loudnessTarget)},aresample=48000`,
+            "-c:a", "aac",
+            ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
+            encodeTarget,
+          ], totalTimeout);
+        } else if (extension === "webm" || extension === "mp4") {
+          fs.copyFileSync(chunkFiles[0], encodeTarget);
+        }
+      } else {
+        const listFile = path.join(paths.dir, "concat.txt");
+        const list = plans.map((plan) => `file '${chunkFileName(plan.index, extension)}'`).join("\n");
+        fs.writeFileSync(listFile, `${list}\n`);
+        if (needsLoudness && loudnessTarget) {
+          const concatTemp = path.join(options.jobsDir, `${job.id}-concat.tmp.${extension}`);
+          fs.rmSync(concatTemp, { force: true });
+          try {
+            await runFfmpeg([
+              "-y", "-f", "concat", "-safe", "0", "-i", listFile,
+              "-c", "copy", concatTemp,
+            ], totalTimeout);
+            await runFfmpeg([
+              "-y", "-i", concatTemp, "-map", "0:v:0", "-map", "0:a:0?",
+              "-c:v", "copy",
+              "-af", `${buildLoudnormFilter(loudnessTarget)},aresample=48000`,
+              "-c:a", "aac",
+              ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
+              encodeTarget,
+            ], totalTimeout);
+          } finally {
+            fs.rmSync(concatTemp, { force: true });
+          }
+        } else {
+          await runFfmpeg([
+            "-y", "-f", "concat", "-safe", "0", "-i", listFile,
+            "-c", "copy",
+            ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
+            encodeTarget,
+          ], totalTimeout);
+        }
+      }
+      if (!fs.existsSync(encodeTarget) || !isUsableChunkFile(encodeTarget)) {
+        throw new Error("FFmpeg 合成未产出有效输出文件");
+      }
+      fs.renameSync(encodeTarget, output);
+      return { chunks: { total: plans.length, reused } };
+    };
   } else {
     throw new Error(`未知渲染任务类型: ${job.kind}`);
   }
-  const report = options.onProgress ?? (() => undefined);
-  let result: Awaited<ReturnType<typeof run>>;
+
   try {
-    result = await run(["-progress", "pipe:2", "-nostats", ...args], {
-      command: options.ffmpegPath,
-      signal: options.signal,
-      timeoutSec: Math.max(120, (totalDuration ?? 60) * 20),
-      onStderr: progressReader(totalDuration, report),
-    });
-    if (result.code !== 0 || !fs.existsSync(encodeTarget)) {
-      throw new Error(`FFmpeg 渲染失败 (code ${result.code}): ${result.stderr.slice(-1800)}`);
-    }
-    fs.renameSync(encodeTarget, output);
+    const outcome = await renderAndFinalize();
+    report(0.99);
+    return {
+      outputPath: output,
+      outputUrl: `/api/files/jobs/${path.basename(output)}`,
+      warnings,
+      ...(outcome?.chunks ? { chunks: outcome.chunks } : {}),
+    };
   } catch (error) {
     fs.rmSync(encodeTarget, { force: true });
     throw error;
   }
-  report(0.99);
-  return { outputPath: output, outputUrl: `/api/files/jobs/${path.basename(output)}`, warnings };
 }

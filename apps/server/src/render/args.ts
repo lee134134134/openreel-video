@@ -2,6 +2,7 @@ import * as path from "node:path";
 import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-sdk";
 import { defaultDrawtextFont } from "./ffmpeg.utils";
 import { escapeFilterPath } from "./subtitles";
+import { buildLoudnormFilter, type LoudnessTarget } from "./loudness.util";
 
 export type SubtitleRenderMode = "drawtext" | "ass" | "none";
 
@@ -13,6 +14,8 @@ export interface TranscodeArgsInput {
   scaleWidth?: number;
   scaleHeight?: number;
   fps?: number;
+  /** EBU R128 normalization applied to the audio stream. */
+  loudness?: LoudnessTarget;
 }
 
 export interface AssembleSegment {
@@ -107,6 +110,8 @@ export interface AssembleArgsInput {
   subtitleMode?: SubtitleRenderMode;
   /** Path to a generated .ass file, required when subtitleMode === "ass". */
   subtitleFile?: string;
+  /** EBU R128 target for the final audio mix (applied once at the end of the chain). */
+  loudness?: LoudnessTarget;
 }
 
 export function buildTranscodeArgs(input: TranscodeArgsInput): string[] {
@@ -118,6 +123,7 @@ export function buildTranscodeArgs(input: TranscodeArgsInput): string[] {
     args.push("-vf", `scale=${width}:${height}`);
   }
   if (input.fps) args.push("-r", String(input.fps));
+  if (input.loudness) args.push("-af", `${buildLoudnormFilter(input.loudness)},aresample=48000`);
   args.push("-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", input.output);
   return args;
 }
@@ -289,9 +295,17 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   const otherLabels: string[] = [];
   let audioInputIndex = nextInputIndex;
   let audioSeq = 0;
-  const addAudio = (filePath: string, volume: number, delaySec: number, loop: boolean, role: "narration" | "bgm" | "sfx"): string => {
+  const addAudio = (
+    filePath: string,
+    volume: number,
+    delaySec: number,
+    loop: boolean,
+    role: "narration" | "bgm" | "sfx",
+    seekSec = 0,
+  ): string => {
     const index = audioInputIndex++;
     if (loop) args.push("-stream_loop", "-1");
+    if (seekSec > 0) args.push("-ss", String(Math.round(seekSec * 1000) / 1000));
     args.push("-i", filePath);
     const label = `a${audioSeq++}`;
     const delay = Math.max(0, Math.round(delaySec * 1000));
@@ -309,7 +323,10 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   });
   (input.audioTracks ?? []).forEach((track) => {
     const role = track.role ?? (track.loop && (track.volume ?? 1) <= 0.4 ? "bgm" : "sfx");
-    addAudio(track.fileRef, track.volume ?? 1, track.delaySec ?? 0, track.loop ?? false, role);
+    // `seekSec` is an internal extension used by the chunked renderer: it
+    // starts this chunk's slice of a longer track at the right offset.
+    const seekSec = Math.max(0, Number((track as AssemblyAudioTrack & { seekSec?: number }).seekSec ?? 0));
+    addAudio(track.fileRef, track.volume ?? 1, track.delaySec ?? 0, track.loop ?? false, role, seekSec);
   });
 
   const mixLabels: string[] = [];
@@ -350,10 +367,16 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   }
   const audioLabels = mixLabels;
   if (audioLabels.length) {
+    const mixed = input.loudness ? "amixout" : "aout";
     if (audioLabels.length === 1) {
-      filters.push(`[${audioLabels[0]}]anull[aout]`);
+      filters.push(`[${audioLabels[0]}]anull[${mixed}]`);
     } else {
-      filters.push(`${audioLabels.map((label) => `[${label}]`).join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[aout]`);
+      filters.push(`${audioLabels.map((label) => `[${label}]`).join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[${mixed}]`);
+    }
+    if (input.loudness) {
+      // Normalize once, after every narration/BGM/SFX source is mixed, so
+      // per-clip volumes and ducking are preserved and gain is not applied twice.
+      filters.push(`[${mixed}]${buildLoudnormFilter(input.loudness)},aresample=48000[aout]`);
     }
   }
   if (filters.length) args.push("-filter_complex", filters.join(";"));
@@ -363,7 +386,7 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   if (input.output.endsWith(".webm")) {
     args.push("-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0");
   } else {
-    args.push("-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart");
+    args.push("-c:v", "libx264", "-preset", "medium", "-crf", "18", "-movflags", "+faststart");
   }
   args.push("-r", String(fps), "-pix_fmt", "yuv420p", input.output);
   return args;

@@ -1,0 +1,7 @@
+{
+  "TEXT": "你好，这是 IndexTTS2 在 ComfyUI 中的单段配音测试。",
+  "REF_AUDIO": "",
+  "EMOTION": "warm",
+  "SPEED": 0.86,
+  "PREFIX": "tts/indextts2"
+}

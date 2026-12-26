@@ -62,6 +62,7 @@ function isTransientVideogenError(message: string): boolean {
 @Injectable()
 export class VideogenService {
   private readonly active = new Set<string>();
+  private readonly cancelled = new Set<string>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -164,12 +165,38 @@ export class VideogenService {
     const job = await this.get(id);
     if (!job) throw new Error(`videogen job not found: ${id}`);
     if (this.active.has(id)) return job;
+    this.cancelled.delete(id);
     await this.db.run("UPDATE videogen_jobs SET attempts = 0 WHERE id = ?", [id]);
+    // Retrying a failed job re-enters execute(), which restores every valid
+    // clip from clips.json (clip-checkpoint) and only regenerates the FAILED /
+    // missing scenes; previously completed scenes are reused instead of rerun.
     await this.update(id, { state: "queued", stage: "重新排队", progress: 0, error: "" });
     void this.execute(id).catch((err) => {
       void this.update(id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
     return (await this.get(id))!;
+  }
+
+  async cancel(id: string): Promise<VideogenJobDTO> {
+    const job = await this.get(id);
+    if (!job) throw new Error(`videogen job not found: ${id}`);
+    if (["done", "failed", "cancelled"].includes(job.state)) return job;
+    this.cancelled.add(id);
+    // Best-effort: terminate active ffmpeg render subprocess so interruption is immediate.
+    try {
+      await this.render.cancelByVideogenJob(id);
+    } catch {
+      // ignore; execute() will still observe cancelled state at next checkpoint
+    }
+    await this.update(id, { state: "cancelled", stage: "已中断（可继续）", error: "用户已中断生成" });
+    return (await this.get(id))!;
+  }
+
+  private assertNotCancelled(id: string): void {
+    if (!this.cancelled.has(id)) return;
+    const err = new Error("用户已中断生成");
+    (err as Error & { cancelled?: boolean }).cancelled = true;
+    throw err;
   }
 
   async update(
@@ -408,6 +435,7 @@ export class VideogenService {
       const checkpointPath = path.join(outDir, "clips.json");
       const checkpoint = readClipCheckpoint(checkpointPath);
       for (let index = 0; index < count; index += 1) {
+        this.assertNotCancelled(jobId);
         const scene = initial.plan.scenes[index];
         const key = String(scene.index ?? index);
         const cached = checkpoint[key];
@@ -443,6 +471,7 @@ export class VideogenService {
         sceneStatus[index] = { index, state: "done" };
         await this.update(jobId, { progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
       }
+      this.assertNotCancelled(jobId);
       await this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
       const audioTracks = await this.resolveBgmTracks(initial.plan.options, outDir);
       const composeClips = clips.map((clip, index) => ({
@@ -502,13 +531,24 @@ export class VideogenService {
         // A re-generated scene changes the inputs; stop the previous encode.
         await this.render.supersedeVideogenComposes(jobId, render.id);
       }
+      this.assertNotCancelled(jobId);
       for (;;) {
+        if (this.cancelled.has(jobId)) {
+          try { await this.render.cancelByVideogenJob(jobId); } catch { /* best-effort */ }
+          this.assertNotCancelled(jobId);
+        }
         await new Promise((resolve) => setTimeout(resolve, 400));
         const row = await this.render.get(render.id);
         if (!row) throw new Error(`合成任务丢失: ${render.id}`);
-        if (row.state === "failed" || row.state === "cancelled") throw new Error(row.error || "FFmpeg 合成失败");
+        if (this.cancelled.has(jobId) || row.state === "cancelled") {
+          try { await this.render.cancelByVideogenJob(jobId); } catch { /* best-effort */ }
+          this.assertNotCancelled(jobId);
+          throw new Error(row.error || "用户已中断生成");
+        }
+        if (row.state === "failed") throw new Error(row.error || "FFmpeg 合成失败");
         await this.update(jobId, { stage: "合成电影成片", progress: Math.min(0.98, 0.5 + row.progress * 0.48) });
         if (row.state === "done") {
+          this.assertNotCancelled(jobId);
           if (!row.outputUrl) throw new Error("合成完成但缺少输出地址");
           const filename = path.basename(row.outputUrl);
           const outputPath = path.join(this.storage.jobsDir(), filename);
@@ -579,9 +619,16 @@ export class VideogenService {
           break;
         }
       }
+      this.cancelled.delete(jobId);
       return await this.get(jobId);
     } catch (err) {
       const msg = String((err as Error)?.message ?? err);
+      const isCancelled = this.cancelled.has(jobId) || (err as { cancelled?: boolean })?.cancelled === true || /用户已中断生成/.test(msg);
+      if (isCancelled) {
+        this.cancelled.delete(jobId);
+        await this.update(jobId, { state: "cancelled", stage: "已中断（可继续）", error: "用户已中断生成" }).catch(() => undefined);
+        return (await this.get(jobId)) ?? undefined;
+      }
       const job = await this.get(jobId);
       const ss = (job?.sceneStatus ?? []).map((s) => s.state === "running" ? { ...s, state: "failed" as const, message: msg.slice(0, 200) } : s);
       if (isTransientVideogenError(msg) && attempt < MAX_VIDEO_AUTO_RESUME) {

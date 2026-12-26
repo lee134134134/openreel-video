@@ -75,8 +75,10 @@ export function readComfyUiConfig(
     refWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_REF_WORKFLOW, "t2i-ref-ipadapter.json"),
     // Core-node image-to-image reference path: works without the IPAdapter plugin.
     img2imgWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_IMG2IMG_WORKFLOW, "t2i-img2img.json"),
-    i2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_I2V_WORKFLOW, "i2v-wan.json"),
-    flf2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_FLF2V_WORKFLOW, "flf2v-wan.json"),
+    // Prefer the local LTX-Video templates: they run on the installed local
+    // checkpoint without requiring Wan weights. Wan remains an explicit override.
+    i2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_I2V_WORKFLOW, "i2v-ltx.json"),
+    flf2vWorkflow: optionalWorkflow(workflowDir, env.COMFYUI_FLF2V_WORKFLOW, "flf2v-ltx.json"),
     timeoutMs: clamp(Number(env.COMFYUI_TIMEOUT_MS) || 1_200_000, 10_000, 7_200_000),
     pollIntervalMs: clamp(Number(env.COMFYUI_POLL_INTERVAL_MS) || 1_500, 250, 30_000),
     steps: clamp(Number(env.COMFYUI_STEPS) || 24, 1, 150),

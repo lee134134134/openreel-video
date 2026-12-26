@@ -1,4 +1,4 @@
-import { useRef, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { FileText, Film, ImagePlus, Loader2, Sparkles, Upload, X } from "@/icons/lucide-compat";
 import { useProjectStore } from "../../../stores/project-store";
 import { useSkillsStore } from "../../../stores/skills-store";
@@ -6,6 +6,7 @@ import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { toast } from "../../../stores/notification-store";
 import { createVideogenJob, uploadSourceFile } from "../../../services/server-ai/agents";
 import { generatePptPlan, type PptDeck, type PptPresenterPosition } from "../../../services/server-ai/ppt";
+import { RenderJobChip } from "./RenderJobChip";
 
 const inputClass =
   "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
@@ -43,11 +44,20 @@ export function PptStudioPanel(): JSX.Element {
   const [face, setFace] = useState<{ name: string; url: string } | null>(null);
   const [uploadingFace, setUploadingFace] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const generateAbortRef = useRef<{ aborted: boolean } | null>(null);
+  const [genElapsedSec, setGenElapsedSec] = useState(0);
+  useEffect(() => {
+    if (!generating) { setGenElapsedSec(0); return; }
+    const started = Date.now();
+    const t = window.setInterval(() => setGenElapsedSec(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(t);
+  }, [generating]);
   const [queueing, setQueueing] = useState(false);
   const [deck, setDeck] = useState<PptDeck | null>(null);
   const [plan, setPlan] = useState<Awaited<ReturnType<typeof generatePptPlan>>["plan"] | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const trackedJob = useVideogenJobsStore((s) => (jobId ? s.jobs[jobId] : undefined));
 
   const presenterLabel = PRESENTER_POSITIONS.find((item) => item.value === presenterPosition)?.label ?? presenterPosition;
 
@@ -88,6 +98,14 @@ export function PptStudioPanel(): JSX.Element {
       toast.warning("先上传或粘贴 Markdown 文档", "PPT 数字人需要一篇 MD 文档作为母本。");
       return;
     }
+    if (generating) {
+      if (generateAbortRef.current) generateAbortRef.current.aborted = true;
+      setGenerating(false);
+      toast.info("已中断生成", "输入内容已保留，可修改后重新生成。");
+      return;
+    }
+    const ticket = { aborted: false };
+    generateAbortRef.current = ticket;
     setGenerating(true);
     setWarning(null);
     setJobId(null);
@@ -104,14 +122,19 @@ export function PptStudioPanel(): JSX.Element {
         skills,
         ...(presenter ? { presenter } : {}),
       });
+      if (ticket.aborted) return;
       setDeck(result.deck);
       setPlan(result.plan);
       setWarning(result.warning ?? null);
       toast.success("已生成 PPT 数字人方案", `${result.deck.slides.length} 页 · 约 ${Math.round(result.plan.estimatedDurationSec)} 秒`);
     } catch (error) {
+      if (ticket.aborted) return;
       toast.error("生成 PPT 方案失败", error instanceof Error ? error.message : undefined);
     } finally {
-      setGenerating(false);
+      if (generateAbortRef.current === ticket) {
+        generateAbortRef.current = null;
+        setGenerating(false);
+      }
     }
   };
 
@@ -210,9 +233,9 @@ export function PptStudioPanel(): JSX.Element {
                 ))}
               </select>
             </label>
-            <button type="button" className={`${primaryButton} ml-auto`} onClick={() => void handleGenerate()} disabled={generating}>
+            <button type="button" className={`${primaryButton} ml-auto`} onClick={() => void handleGenerate()}>
               {generating ? <Loader2 size={12} className="animate-spin" aria-hidden /> : <Sparkles size={12} aria-hidden />}
-              生成 PPT 数字人方案
+              {generating ? "中断生成（可恢复）" : "生成 PPT 数字人方案"}
             </button>
           </div>
           {presenterPosition !== "none" && (
@@ -248,6 +271,11 @@ export function PptStudioPanel(): JSX.Element {
               )}
             </div>
           )}
+          {generating && (
+            <div className="mt-2 rounded-md border border-accent/30 bg-accent-soft px-2 py-1.5 text-[10px] text-accent">
+              正在生成 PPT 方案… 已用 {Math.floor(genElapsedSec / 60)}分{genElapsedSec % 60}秒 · 可点击“中断生成（可恢复）”，输入内容已保留可继续修改后重试。
+            </div>
+          )}
           <p className="text-[10px] leading-relaxed text-fg-muted">
             使用当前启用的创作技能（AI FDE Hub 视频剧本 / 导演技能）拆页并写口播稿；数字人只占画面一小角，PPT 背景随讲解换页；不编造事实，画面提示词不含文字与水印。
           </p>
@@ -275,11 +303,12 @@ export function PptStudioPanel(): JSX.Element {
                   创建成片任务
                 </button>
               </div>
-              {jobId && (
+              {jobId && !trackedJob && (
                 <div className="mt-2 rounded-md border border-green-500/30 bg-green-500/10 px-2 py-1.5 text-[10px] text-green-400">
                   任务 {jobId.slice(0, 8)} 已排队，可在「视频生成」页签查看进度与成片。
                 </div>
               )}
+              {trackedJob && <div className="mt-2"><RenderJobChip job={trackedJob} /></div>}
             </section>
 
             <ol className="space-y-1.5">

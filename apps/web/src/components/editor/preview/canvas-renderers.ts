@@ -9,7 +9,7 @@ import {
   renderAnimatedCaption,
   type WordSegment,
   getBackgroundRemovalEngine,
-  AnimationEngine,
+  sampleClipTransform,
   type Keyframe,
   type EmphasisAnimation,
   isNeutralColorGrading,
@@ -28,7 +28,6 @@ import { ThreeJSLayerRenderer } from "./threejs-layer-renderer";
 
 let lastEffectsLogTime = 0;
 let threeJSRenderer: ThreeJSLayerRenderer | null = null;
-const animationEngine = new AnimationEngine();
 
 interface EmphasisState {
   opacity: number;
@@ -463,83 +462,7 @@ export const getAnimatedTransform = (
   keyframes: Keyframe[] | undefined,
   clipLocalTime: number,
 ): ClipTransform => {
-  if (!keyframes || keyframes.length === 0) {
-    return baseTransform;
-  }
-
-  const result: ClipTransform = { ...baseTransform };
-
-  // Group keyframes by property to efficiently interpolate each transform component
-  const posXKeyframes = keyframes.filter((kf) => kf.property === "position.x");
-  const posYKeyframes = keyframes.filter((kf) => kf.property === "position.y");
-  const scaleXKeyframes = keyframes.filter((kf) => kf.property === "scale.x");
-  const scaleYKeyframes = keyframes.filter((kf) => kf.property === "scale.y");
-  const rotationKeyframes = keyframes.filter(
-    (kf) => kf.property === "rotation",
-  );
-  const opacityKeyframes = keyframes.filter((kf) => kf.property === "opacity");
-
-  if (posXKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      posXKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.position = { ...result.position, x: value };
-    }
-  }
-
-  if (posYKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      posYKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.position = { ...result.position, y: value };
-    }
-  }
-
-  if (scaleXKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      scaleXKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.scale = { ...result.scale, x: value };
-    }
-  }
-
-  if (scaleYKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      scaleYKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.scale = { ...result.scale, y: value };
-    }
-  }
-
-  if (rotationKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      rotationKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.rotation = value;
-    }
-  }
-
-  if (opacityKeyframes.length > 0) {
-    const { value } = animationEngine.getValueAtTime(
-      opacityKeyframes,
-      clipLocalTime,
-    );
-    if (typeof value === "number") {
-      result.opacity = value;
-    }
-  }
-
-  return result;
+  return sampleClipTransform(baseTransform, keyframes, clipLocalTime);
 };
 
 export const renderTextClipToCanvas = (

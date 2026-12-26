@@ -5,7 +5,9 @@
   "description": "通过喜马拉雅创作者平台（Cookie 会话）上传口播音频/视频并发布声音。",
   "author": "OpenReel",
   "abi": "1.0",
-  "capabilities": ["publish"],
+  "capabilities": [
+    "publish"
+  ],
   "homepage": "https://www.ximalaya.com/creator/",
   "license": "MIT",
   "settings": [
@@ -22,5 +24,21 @@
       "type": "text",
       "required": false
     }
+  ],
+  "permissions": [
+    "net:www.ximalaya.com",
+    "net:*.ximalaya.com",
+    "fs:project",
+    "fs:scratch",
+    "env:read",
+    "publish:write"
+  ],
+  "categories": [
+    "publish",
+    "audio",
+    "china"
+  ],
+  "skills": [
+    "skills/publish-ximalaya/SKILL.md"
   ]
 }

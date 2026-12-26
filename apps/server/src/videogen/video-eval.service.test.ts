@@ -72,4 +72,26 @@ describe("video quality self-check", () => {
     expect(movingReport.issues.join(" ")).not.toMatch(/几乎静止|缺少电影运镜/);
     expect(movingReport.score).toBeGreaterThan(stillReport.score);
   }, 30_000);
+
+  it("merges Look scan results (white flash, contact sheet) into the eval report", async () => {
+    process.env.VIDEO_EVAL_VISION = "0";
+    const flash = path.join(dir, "flash-eval.mp4");
+    const result = await run([
+      "-y",
+      "-f", "lavfi", "-i", "color=c=0x334455:s=640x360:r=30:d=1",
+      "-f", "lavfi", "-i", "color=white:s=640x360:r=30:d=0.5",
+      "-f", "lavfi", "-i", "color=c=0x334455:s=640x360:r=30:d=1",
+      "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1[v]", "-map", "[v]",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", flash,
+    ], { command: "ffmpeg", timeoutSec: 30 });
+    expect(result.code, result.stderr.slice(-400)).toBe(0);
+
+    const report = await service().evaluate(flash, plan, path.join(dir, "flash-out"));
+    expect(report.look).toBeTruthy();
+    expect(report.look?.issues.map((issue) => issue.code)).toContain("white-flash");
+    expect(report.look?.checks.find((check) => check.name === "no_white_flash")?.passed).toBe(false);
+    expect(report.look?.frameTimes).toHaveLength(12);
+    expect(report.look?.sheetPath && fs.existsSync(report.look.sheetPath)).toBe(true);
+    expect(report.issues.some((issue) => issue.includes("白闪"))).toBe(true);
+  }, 30_000);
 });

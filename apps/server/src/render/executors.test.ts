@@ -5,6 +5,7 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { executeRenderJob } from "./executors";
 import { probeVideoDuration, run } from "./ffmpeg.utils";
+import { chunkPaths, readChunkManifest } from "./chunk-signature";
 import type { RenderJobRow } from "./render.service";
 
 const ffmpegReady = spawnSync(process.env.FFMPEG_PATH || "ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
@@ -93,4 +94,92 @@ describe("assembly executor clip validation", () => {
     expect(fs.existsSync(result.outputPath)).toBe(true);
     expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
   }, 30000);
+});
+
+describe("assembly chunk resume", () => {
+  async function still(dir: string, name: string, color: string): Promise<string> {
+    const file = path.join(dir, name);
+    const made = await run([
+      "-y", "-f", "lavfi", "-i", `color=c=${color}:s=320x240`, "-frames:v", "1", "-update", "1", file,
+    ]);
+    expect(made.code, made.stderr.slice(-300)).toBe(0);
+    return file;
+  }
+
+  function assemblyRow(): RenderJobRow {
+    return {
+      id: crypto.randomUUID(), kind: "assembly", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+  }
+
+  it.skipIf(!ffmpegReady)("resumes after interruption reusing completed chunks and cleaning stale parts", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-resume-"));
+    temporary.push(dir);
+    const segments = [
+      { path: await still(dir, "a.png", "0x334455"), durationSec: 1 },
+      { path: await still(dir, "b.png", "0x556677"), durationSec: 1 },
+      { path: await still(dir, "c.png", "0x778899"), durationSec: 1 },
+    ];
+    const row = assemblyRow();
+    const payload = { segments, width: 320, height: 240, fps: 12 };
+    const options = { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe", chunkSeconds: 1 };
+    const controller = new AbortController();
+    let aborted = false;
+    await expect(executeRenderJob(row, payload, {
+      ...options,
+      signal: controller.signal,
+      onStage: (stage) => {
+        if (!aborted && stage.includes("1/3")) {
+          aborted = true;
+          controller.abort();
+        }
+      },
+    })).rejects.toThrow(/渲染已取消/);
+
+    const paths = chunkPaths(dir, row.id);
+    const partial = readChunkManifest(paths.dir);
+    expect(partial?.chunks).toHaveLength(1);
+    expect(fs.existsSync(path.join(dir, `${row.id}.mp4`))).toBe(false);
+
+    // Simulate a crashed chunk and a stale extra chunk file.
+    const badPart = path.join(paths.dir, "chunk-001.mp4.part.mp4");
+    const stale = path.join(paths.dir, "chunk-099.mp4");
+    fs.writeFileSync(badPart, "bad");
+    fs.writeFileSync(stale, "stale");
+
+    const resumed = await executeRenderJob(row, payload, options);
+    expect(resumed.chunks).toEqual({ total: 3, reused: 1 });
+    expect(fs.existsSync(badPart)).toBe(false);
+    expect(fs.existsSync(stale)).toBe(false);
+    expect(fs.existsSync(resumed.outputPath)).toBe(true);
+    expect(await probeVideoDuration(resumed.outputPath)).toBeCloseTo(3, 1);
+    const manifest = readChunkManifest(paths.dir);
+    expect(manifest?.chunks).toHaveLength(3);
+    expect(manifest?.totalChunks).toBe(3);
+  }, 60_000);
+
+  it.skipIf(!ffmpegReady)("reruns all chunks when an input changes", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-resume-"));
+    temporary.push(dir);
+    const segments = [
+      { path: await still(dir, "a.png", "0x334455"), durationSec: 1 },
+      { path: await still(dir, "b.png", "0x556677"), durationSec: 1 },
+    ];
+    const row = assemblyRow();
+    const payload = { segments, width: 320, height: 240, fps: 12 };
+    const options = { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe", chunkSeconds: 1 };
+    const first = await executeRenderJob(row, payload, options);
+    expect(first.chunks).toEqual({ total: 2, reused: 0 });
+
+    // Complete rerun with identical inputs reuses both chunks.
+    const again = await executeRenderJob(row, payload, options);
+    expect(again.chunks).toEqual({ total: 2, reused: 2 });
+
+    // Changing an input invalidates the signature and reruns everything.
+    await still(dir, "a.png", "0xaa3355");
+    const changed = await executeRenderJob(row, payload, options);
+    expect(changed.chunks).toEqual({ total: 2, reused: 0 });
+    expect(await probeVideoDuration(changed.outputPath)).toBeCloseTo(2, 1);
+  }, 60_000);
 });

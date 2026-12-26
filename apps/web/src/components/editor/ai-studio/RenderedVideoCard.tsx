@@ -31,6 +31,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [reviewing, setReviewing] = useState<VideogenReviewStatus | null>(null);
   const [upscaling, setUpscaling] = useState(false);
   const [slicing, setSlicing] = useState(false);
+  const [normalizeLoudness, setNormalizeLoudness] = useState(true);
   const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(job.publishRendition ?? null);
   const [clips, setClips] = useState<VideogenClipRendition[]>([]);
   const [assets, setAssets] = useState<JobAssets | null>(null);
@@ -139,7 +140,35 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             </div>
             <div className="mt-1 text-[10px] text-fg-muted">
               冻结 {Math.round(evalReport.metrics.freezeRatio * 100)}% · 黑屏 {Math.round(evalReport.metrics.blackRatio * 100)}% · {evalReport.metrics.fps.toFixed(0)} fps · {evalReport.metrics.width}x{evalReport.metrics.height}
+              {evalReport.loudness
+                ? ` · 响度 ${evalReport.loudness.integratedLufs.toFixed(1)} LUFS / ${evalReport.loudness.truePeakDb.toFixed(1)} dBTP${evalReport.loudness.withinTarget ? "" : "（偏离目标）"}`
+                : ""}
             </div>
+            {evalReport.look?.issues?.length ? (
+              <ul className="mt-1 space-y-0.5" aria-label="Look 预检问题">
+                {evalReport.look.issues.map((issue, index) => (
+                  <li key={`${issue.code}-${index}`} className="text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
+                    · {issue.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {evalReport.look?.sheetUrl ? (
+              <a
+                href={resolveServerUrl(evalReport.look.sheetUrl)}
+                target="_blank"
+                rel="noreferrer"
+                className="mt-1.5 block"
+                aria-label="打开 Look 联系表"
+              >
+                <img
+                  src={resolveServerUrl(evalReport.look.sheetUrl)}
+                  alt="Look 联系表（抽帧预览）"
+                  loading="lazy"
+                  className="w-full rounded border border-border object-cover"
+                />
+              </a>
+            ) : null}
             {evalReport.vision?.notes ? (
               <div className="mt-1 text-[10px] leading-relaxed text-fg-muted">视觉复评：{evalReport.vision.notes}</div>
             ) : null}
@@ -277,6 +306,14 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           <Button label="转 720p 发布版" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={upscaling} isDisabled={!canUpscale} onClick={() => void upscale720()} />
           <Button label="切 1 分钟短视频" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={slicing} onClick={() => void sliceClips()} />
         </div>
+        <label className="mt-1.5 flex items-center gap-1.5 text-[9px] text-fg-muted" aria-label="720p 与切片响度标准化">
+          <input
+            type="checkbox"
+            checked={normalizeLoudness}
+            onChange={(event) => setNormalizeLoudness(event.target.checked)}
+          />
+          <span>响度标准化（-14 LUFS / -1 dBTP，720p 与切片输出）</span>
+        </label>
         {reviewBlockedReason ? (
           <div className="mt-1 text-[9px] leading-relaxed text-fg-muted" aria-label="720p 门禁提示">{reviewBlockedReason}</div>
         ) : null}
@@ -480,7 +517,10 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     try {
       const result = await apiRequest<VideogenUpscaleRendition>(
         `/videogen/jobs/${encodeURIComponent(job.id)}/upscale`,
-        { method: "POST" },
+        {
+          method: "POST",
+          body: JSON.stringify({ loudness: normalizeLoudness ? "short-video" : false }),
+        },
       );
       setRendition(result);
       toast.success("720p 发布版已生成", `${result.width}×${result.height} · 可在卡片下方打开`);
@@ -500,7 +540,12 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         `/videogen/jobs/${encodeURIComponent(job.id)}/clips`,
         {
           method: "POST",
-          body: JSON.stringify({ count: 2, targetDurationSec: 60, aspectRatio: "9:16" }),
+          body: JSON.stringify({
+            count: 2,
+            targetDurationSec: 60,
+            aspectRatio: "9:16",
+            loudness: normalizeLoudness ? "short-video" : false,
+          }),
         },
       );
       setClips(result.clips ?? []);

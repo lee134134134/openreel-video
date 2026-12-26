@@ -4,7 +4,7 @@ import { MIN_FASTMETAL_MEMORY_GB, resolveDeviceProfile } from "./device-route";
 const GiB = 1024 ** 3;
 
 describe("hardware auto-detection", () => {
-  it("routes M6 32GB Apple Silicon to the new FastMetal scheme", () => {
+  it("routes M6 32GB Apple Silicon to the local ComfyUI + LTX video scheme", () => {
     const profile = resolveDeviceProfile({
       platform: "darwin",
       arch: "arm64",
@@ -13,10 +13,11 @@ describe("hardware auto-detection", () => {
       env: {},
     });
     expect(profile.id).toBe("m6-32gb");
-    expect(profile.route).toBe("fastmetal");
+    expect(profile.route).toBe("comfyui");
     expect(profile.realVideo).toBe(true);
-    expect(profile.videoEngines).toEqual(["fastmetal", "comfyui"]);
-    expect(profile.reason).toContain("新方案");
+    expect(profile.videoEngines).toEqual(["comfyui"]);
+    expect(profile.reason).toContain("ComfyUI");
+    expect(profile.reason).toContain("LTX");
   });
 
   it("routes the Intel dev machine to legacy without local video diffusion", () => {
@@ -46,7 +47,7 @@ describe("hardware auto-detection", () => {
     expect(profile.videoEngines).toEqual(["comfyui"]);
   });
 
-  it("treats any >=30GB Apple Silicon as the new scheme, even without an M6 chip string", () => {
+  it("treats any >=30GB Apple Silicon as the local ComfyUI scheme, even without an M6 chip string", () => {
     const profile = resolveDeviceProfile({
       platform: "darwin",
       arch: "arm64",
@@ -55,7 +56,8 @@ describe("hardware auto-detection", () => {
       env: {},
     });
     expect(profile.id).toBe("apple-silicon-32gb");
-    expect(profile.route).toBe("fastmetal");
+    expect(profile.route).toBe("comfyui");
+    expect(profile.videoEngines).toEqual(["comfyui"]);
   });
 
   it("honors VIDEOGEN_ROUTE overrides for testing/forcing", () => {
@@ -80,6 +82,6 @@ describe("hardware auto-detection", () => {
       resolveDeviceProfile({ ...m6, env: { VIDEOGEN_ROUTE: "fastmetal" } }).route,
     ).toBe("fastmetal");
     // Unknown values fall back to hardware detection.
-    expect(resolveDeviceProfile({ ...m6, env: { VIDEOGEN_ROUTE: "bogus" } }).route).toBe("fastmetal");
+    expect(resolveDeviceProfile({ ...m6, env: { VIDEOGEN_ROUTE: "bogus" } }).route).toBe("comfyui");
   });
 });

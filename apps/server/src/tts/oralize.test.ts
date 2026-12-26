@@ -4,6 +4,7 @@ import {
   cleanMarkdownForSpeech,
   mergeOralScript,
   normalizeMinChars,
+  oralizeSectionMaxChars,
   sectionTargets,
   splitMarkdownSections,
   splitScriptSlices,
@@ -47,6 +48,16 @@ describe("buildOralizeMessages", () => {
   it("keeps the base prompt when no skills are active", () => {
     const messages = buildOralizeMessages({ section: "原文", index: 0, total: 1, targetChars: 800 });
     expect(messages[0].content).toContain("口播稿编剧");
+  });
+});
+
+describe("oralizeSectionMaxChars", () => {
+  it("splits a small document finer for a long target, keeping normal targets coarse", () => {
+    const md = Array.from({ length: 30 }, () => "这是一段用于测试长口播切分的正文内容，包含足够多的字符。".repeat(2)).join("\n\n");
+    const longLimit = oralizeSectionMaxChars(md, 25_000, 2_400);
+    const shortLimit = oralizeSectionMaxChars(md, 2_200, 2_400);
+    expect(longLimit).toBeLessThan(400);
+    expect(shortLimit).toBeGreaterThan(longLimit);
   });
 });
 

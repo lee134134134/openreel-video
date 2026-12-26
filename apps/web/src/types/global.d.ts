@@ -23,6 +23,7 @@ export interface OpenReelExportStartArgs {
   encodeMode?: "fast" | "balanced" | "smallest";
   quality?: number;
   proresProfile?: "proxy" | "lt" | "standard" | "hq" | "4444" | "4444xq";
+  loudness?: "off" | "short-video" | "podcast";
 }
 
 export interface OpenReelExportSession {
