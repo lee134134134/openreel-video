@@ -57,7 +57,7 @@ describe("TtsJobsCard", () => {
     expect(screen.getByText(/第 2 段失败：静音段，质量不合格/)).toBeInTheDocument();
     expect(screen.getByText(/文本完整性提示/)).toBeInTheDocument();
 
-    const retryButton = screen.getByRole("button", { name: "从失败分段重试" });
+    const retryButton = screen.getByRole("button", { name: "从失败分段继续" });
     fireEvent.click(retryButton);
     await waitFor(() => expect(onRetryFromSegment).toHaveBeenCalledWith(baseJob, 1));
     expect(onRetry).not.toHaveBeenCalled();
@@ -77,7 +77,7 @@ describe("TtsJobsCard", () => {
         onCancel={vi.fn()}
       />,
     );
-    const retryButton = await screen.findByRole("button", { name: "继续" });
+    const retryButton = await screen.findByRole("button", { name: "继续生成" });
     fireEvent.click(retryButton);
     await waitFor(() => expect(onRetry).toHaveBeenCalled());
   });

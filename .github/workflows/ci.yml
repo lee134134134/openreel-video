@@ -37,6 +37,9 @@ jobs:
       - name: Check entry inventory (deprecated routes / canonical API)
         run: pnpm verify:entries
 
+      - name: Run public hygiene audit
+        run: pnpm audit:public
+
       - name: Run linting
         run: pnpm lint
 

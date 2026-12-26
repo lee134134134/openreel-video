@@ -66,8 +66,20 @@ describe("skillsForCategory", () => {
 });
 
 describe("AI FDE Hub project skill pack", () => {
-  it("registers the seven project skills as built-ins with origin metadata", () => {
-    const ids = ["ai-fde-hub-master", "article-research-writer", "article-to-spoken-script", "article-to-video-script", "content-repurposing", "technical-validation", "quality-gate"];
+  it("registers the eleven project skills as built-ins with origin metadata", () => {
+    const ids = [
+      "ai-fde-hub-master",
+      "article-research-writer",
+      "article-to-spoken-script",
+      "article-to-video-script",
+      "content-repurposing",
+      "technical-validation",
+      "quality-gate",
+      "editing",
+      "subtitle",
+      "render",
+      "publish",
+    ];
     expect([...PROJECT_SKILL_IDS].sort()).toEqual([...ids].sort());
     for (const id of ids) {
       const skill = BUILTIN_SKILLS.find((entry) => entry.id === id);
@@ -79,9 +91,12 @@ describe("AI FDE Hub project skill pack", () => {
     expect(PROJECT_SKILLS.every((skill) => skill.source?.endsWith("/SKILL.md"))).toBe(true);
   });
 
-  it("exposes all nine routed workflows with master first and a release gate", () => {
+  it("exposes all routed workflows with master first and a release gate", () => {
     expect(SKILL_ROUTING_RULES.alwaysLoadFirst).toBe("ai-fde-hub-master");
-    expect(SKILL_WORKFLOWS.length).toBeGreaterThanOrEqual(9);
+    expect(SKILL_WORKFLOWS.length).toBeGreaterThanOrEqual(13);
+    expect(SKILL_WORKFLOWS.map((workflow) => workflow.id)).toEqual(
+      expect.arrayContaining(["editing", "subtitle", "render", "publish"]),
+    );
     for (const workflow of SKILL_WORKFLOWS) {
       expect(workflow.skills[0]).toBe("ai-fde-hub-master");
       if (workflow.id === "comfy-ops") {
@@ -128,6 +143,10 @@ describe("detectWorkflowId", () => {
     expect(detectWorkflowId("帮我做一支爆款复刻短片")).toBe("remix");
     expect(detectWorkflowId("把 PPT 数字人做成成片")).toBe("oral-presenter");
     expect(detectWorkflowId("请检查 ComfyUI 运维 安装依赖 报错")).toBe("comfy-ops");
+    expect(detectWorkflowId("帮我剪辑时间线并调色")).toBe("editing");
+    expect(detectWorkflowId("给视频加字幕")).toBe("subtitle");
+    expect(detectWorkflowId("把成片渲染并导出审片")).toBe("render");
+    expect(detectWorkflowId("把视频发布到抖音")).toBe("publish");
     expect(detectWorkflowId("完全无关的闲聊", "video-script")).toBe("video-script");
   });
 });

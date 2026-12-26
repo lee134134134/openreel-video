@@ -1,7 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { runTurn, type LLMClient } from "@openreel/agent";
 import { useProjectStore } from "../../stores/project-store";
-import { EditingSession } from "./editing-session";
+import { EditingSession, ProjectVersionConflictError } from "./editing-session";
 import { executeEditingTool } from "./editing-tools";
 import { editSnapshot } from "@openreel/core/actions/handlers/edit-snapshot";
 
@@ -55,5 +55,53 @@ describe("atomic editing sessions on the real engine", () => {
     expect((await executeEditingTool("apply_edit_preset", { clipId, preset: { format: "openreel-preset", version: 1, name: "Disabled look", effects: [{ id: "shared-effect", type: "brightness", params: { value: 0.1 }, enabled: false }] } }, session)).ok).toBe(true);
     const effect = session.getProject().timeline.tracks[0].clips[0].effects[0];
     expect(effect.enabled).toBe(false); expect(effect.id).not.toBe("shared-effect");
+  });
+
+  it("saves with baseVersion, advances the server version, and surfaces 409 conflicts", async () => {
+    useProjectStore.getState().createNewProject("Server Sync");
+    const project = useProjectStore.getState().getFullProject();
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: project.id, title: project.name, updatedAt: "t", version: 3 }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: "version_conflict", baseVersion: 3, latestVersion: 4, diff: { changedPaths: ["name"] } }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const session = new EditingSession({ baseVersion: 2 });
+      const saved = await session.saveToServer({ source: "agent" });
+      expect(saved.version).toBe(3);
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toContain(`/projects/${project.id}`);
+      const body = JSON.parse(String(init.body));
+      expect(body.baseVersion).toBe(2);
+      expect(body.source).toBe("agent");
+      expect(body.data.version).toBe("1.2.0");
+      expect(body.data.project.id).toBe(project.id);
+      let conflict: unknown;
+      try {
+        await session.saveToServer({ source: "agent" });
+      } catch (error) {
+        conflict = error;
+      }
+      expect(conflict).toBeInstanceOf(ProjectVersionConflictError);
+      expect(conflict).toMatchObject({ baseVersion: 3, latestVersion: 4, diff: { changedPaths: ["name"] } });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("blocks local commit when serverSync hits a version conflict", async () => {
+    useProjectStore.getState().createNewProject("Server Conflict");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "version_conflict", baseVersion: 1, latestVersion: 2, diff: { changedPaths: ["data.timeline"] } }), { status: 409 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const session = new EditingSession({ baseVersion: 1, serverSync: true });
+      const txn = session.beginTransaction();
+      const before = JSON.stringify(useProjectStore.getState().project.timeline);
+      expect((await executeEditingTool("add_track", { trackType: "audio" }, session)).ok).toBe(true);
+      await expect(session.commitTransaction(txn, "AI edit")).rejects.toBeInstanceOf(ProjectVersionConflictError);
+      expect(JSON.stringify(useProjectStore.getState().project.timeline)).toBe(before);
+      expect(session.committed).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

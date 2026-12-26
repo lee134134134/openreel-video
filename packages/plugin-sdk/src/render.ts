@@ -26,6 +26,29 @@ export type LoudnessPreset = "short-video" | "podcast" | "broadcast";
 
 export type LoudnessSetting = LoudnessTarget | LoudnessPreset | boolean;
 
+/** Local FFmpeg audio cleanup presets (afftdn + high-pass + voice EQ). */
+export type AudioEnhancePreset = "voice" | "voice-strong" | "denoise";
+
+export interface AudioEnhanceEqualizerBand {
+  frequency: number;
+  gainDb: number;
+  q?: number;
+}
+
+export interface AudioEnhanceTarget {
+  preset?: AudioEnhancePreset | "off" | "none";
+  /** afftdn noise reduction (0.01..97); false disables the denoise stage. */
+  noiseReduction?: number | false;
+  /** afftdn noise floor in dB (-80..-20). */
+  noiseFloorDb?: number;
+  /** High-pass cutoff in Hz (20..400); false disables it. */
+  highpassHz?: number | false;
+  /** Replaces the preset's peaking EQ bands (max 8). */
+  equalizer?: AudioEnhanceEqualizerBand[];
+}
+
+export type AudioEnhanceSetting = boolean | AudioEnhancePreset | AudioEnhanceTarget;
+
 export interface RenderJobRequest {
   id: string;
   kind: RenderJobKind;
@@ -45,9 +68,12 @@ export interface RenderJobRequest {
     scaleHeight?: number;
     fps?: number;
     loudness?: LoudnessSetting;
+    audioEnhance?: AudioEnhanceSetting;
   };
   /** Optional EBU R128 normalization for the final mux. */
   loudness?: LoudnessSetting;
+  /** Optional local FFmpeg cleanup/EQ applied before loudness normalization. */
+  audioEnhance?: AudioEnhanceSetting;
   videogenPlanId?: string;
   createdAt: string;
   updatedAt: string;
@@ -97,6 +123,8 @@ export interface AssemblyRequest {
   outputFormat: RenderOutputFormat;
   /** EBU R128 target for the final audio mix (preset name or `{targetLufs,truePeakDb}`). */
   loudness?: LoudnessSetting;
+  /** Optional local FFmpeg cleanup/EQ (afftdn/highpass/equalizer) applied before loudness. */
+  audioEnhance?: AudioEnhanceSetting;
 }
 
 export interface ComposeVideogenRequest {

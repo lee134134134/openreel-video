@@ -1,0 +1,115 @@
+{
+  "_comment": "Explicit allowlist for scripts/audit-public.mjs. Every entry needs a reason; keep globs narrow and re-check after edits.",
+  "entries": [
+    {
+      "rule": "home-path",
+      "path": "docs/**",
+      "reason": "Historical plans/specs/benchmarks under docs may quote absolute developer or local-stack paths; not shipped as runtime code. Re-check before publishing docs outside the repo."
+    },
+    {
+      "rule": "external-path",
+      "path": "docs/**",
+      "reason": "Historical docs and local-stack guides reference macOS/Homebrew/container install paths."
+    },
+    {
+      "rule": "home-path",
+      "path": ".superpowers/**",
+      "reason": "Tracked local brainstorm/session state artifact (server-info) from earlier tooling; unrelated to P2, candidate for cleanup separately."
+    },
+    {
+      "rule": "home-path",
+      "path": ".env.example",
+      "reason": "Example config comment shows the local-stack COMFYUI_DIR location; no secret or real credential."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/server/.env.example",
+      "reason": "Example config comment shows Homebrew ffmpeg path; alternative FFMPEG_PATH override documented."
+    },
+    {
+      "rule": "home-path",
+      "path": "apps/web/src/motion/export-motion-frame.test.ts",
+      "reason": "Synthetic /Users/me macOS path fixture for export path handling tests."
+    },
+    {
+      "rule": "home-path",
+      "path": "apps/web/src/services/export-runner.test.ts",
+      "reason": "Synthetic /Users/me macOS path fixtures for export runner tests."
+    },
+    {
+      "rule": "home-path",
+      "path": "skills/video-pipeline/scripts/monthly-check.mjs",
+      "reason": "Local external-drive AI stack defaults (/Volumes/HD, FastMetal); overridable via COMFYUI_DIR/FASTMETAL_HOME env vars."
+    },
+    {
+      "rule": "home-path",
+      "path": "start.sh",
+      "reason": "Local stack launcher default FASTMETAL_HOME for external drive; overridable via FASTMETAL_HOME env var."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/desktop/DISTRIBUTION.md",
+      "reason": "Desktop packaging/install documentation lists macOS application paths."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/desktop/src/main/sidecar/blender-path.ts",
+      "reason": "OS-level tool discovery probes for system-installed Blender (/Applications, Homebrew, /usr/local); user config can override."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/desktop/test/ipc-contract.test.ts",
+      "reason": "Test asserts OS tool discovery behavior using macOS application/Homebrew candidate paths."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/server/src/videogen/fastmetal/service.ts",
+      "reason": "ffprobe binary discovery probe list (Homebrew/usr/local), overridable via FFMPEG_PATH."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/server/src/videogen/local-compose.adapter.ts",
+      "reason": "macOS Google Chrome executable probe for local compose/browser capture; standard per-platform discovery."
+    },
+    {
+      "rule": "external-path",
+      "path": "apps/web/src/components/editor/settings/McpPanel.test.tsx",
+      "reason": "Test fixture path for macOS app-bundled MCP server location."
+    },
+    {
+      "rule": "external-path",
+      "path": "docker-compose.yml",
+      "reason": "Container-internal /root/ComfyUI paths inside the Docker image, not host paths."
+    },
+    {
+      "rule": "external-path",
+      "path": "packages/comfyui-mcp/src/config.ts",
+      "reason": "ComfyUI install discovery probe list (/opt/ComfyUI etc.), overridable via COMFYUI_DIR."
+    },
+    {
+      "rule": "external-path",
+      "path": "scripts/verify/stress.mjs",
+      "reason": "Stress harness probes installed Chrome/Chromium/Edge and ffmpeg binaries on macOS/Linux."
+    },
+    {
+      "rule": "pack-hygiene",
+      "path": "npm-pack:size",
+      "reason": "Root package is private:true and not published to npm; tarball is dominated by icons/ and workspace sources. Adding a files allowlist is a future packaging task."
+    },
+    {
+      "rule": "pack-hygiene",
+      "path": "npm-pack:.githooks",
+      "reason": "Private repo package has no npm files field, so .githooks is included in dry-run tarball; not published."
+    },
+    {
+      "rule": "pack-hygiene",
+      "path": "npm-pack:.github",
+      "reason": "Private repo package has no npm files field, so .github is included in dry-run tarball; not published."
+    },
+    {
+      "rule": "pack-hygiene",
+      "path": "npm-pack:.opencode",
+      "reason": "Private repo package has no npm files field, so .opencode skills are included in dry-run tarball; not published."
+    }
+  ]
+}

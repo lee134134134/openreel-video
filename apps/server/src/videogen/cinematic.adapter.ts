@@ -13,7 +13,7 @@ import { SettingsService } from "../config/settings.module";
 import { run, hasVideoStreamUse, defaultDrawtextFont } from "../render/ffmpeg.utils";
 import { escapeDrawtext } from "../render/args";
 import { synthesizeDefault } from "../tts/adapter-context";
-import { toSpokenNarration } from "../tts/spoken-text";
+import { prepareSpokenNarration } from "../tts/tts-pronunciation";
 import {
   generateImage,
   readImageGenConfig,
@@ -245,7 +245,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
 
     const audio = await synthesizeDefault(
       this.tts,
-      toSpokenNarration(scene.narration) || scene.narration,
+      prepareSpokenNarration(scene.narration) || scene.narration,
       {
         // Cloud voice ids would fail on local engines; let them pick defaults.
         voiceId: isLocalOnly() ? "" : (options.voiceId || "default"),
@@ -657,9 +657,22 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     }
   }
 
-  /** First existing user key image on the scene (media asset, identity ref, shot ref). */
+  /**
+   * First existing user keyframe image to use verbatim as the shot's starting
+   * frame. Identity/style references (`referenceRole: "character" | "style"`)
+   * and `shotSpec.referenceImage` MUST go through `references` (IPAdapter /
+   * img2img) instead, otherwise outfit/scene generation is bypassed.
+   */
   private findUserKeyframe(scene: VideogenScenePlan): string | undefined {
-    const candidates = [scene.mediaAssetRef, scene.referenceImage, scene.shotSpec?.referenceImage];
+    const role = scene.shotSpec?.referenceRole;
+    if (role === "character" || role === "style") {
+      const explicitAsset = String(scene.mediaAssetRef ?? "").trim();
+      if (explicitAsset && /\.(png|jpe?g|webp)$/i.test(explicitAsset) && fs.existsSync(explicitAsset)) {
+        return explicitAsset;
+      }
+      return undefined;
+    }
+    const candidates = [scene.mediaAssetRef, scene.referenceImage];
     for (const value of candidates) {
       const file = String(value ?? "").trim();
       if (!file || !/\.(png|jpe?g|webp)$/i.test(file)) continue;

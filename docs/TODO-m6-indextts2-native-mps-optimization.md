@@ -180,15 +180,19 @@ ls -la ~/.openreel/gpu-lock 2>/dev/null || true
   - 停止 Docker indexTTS2（`docker compose down`），启动原生 `bash services/indextts2/start-native-m6.sh`（`INDEXTTS2_DEVICE=mps`，日志 `/tmp/indextts2-native.log`）。
   - `/health`：`{"ok":true,"engine":"indextts-2.5","fallback":"","clone":true,"device":"mps","voices":[]}`。
 - [x] P2 MPS 冒烟：`POST /tts` 短句“你好，这是M6原生MPS配音测试。” -> HTTP 200，693KB wav，7.22s 音频，耗时 57.34s（首轮含模型加载）；ASR 复验 `sim=0.8125` 通过。
-- [x] P3 模板落位：新增 `skills/comfyui-autonomous/workflows/tts-indextts2.json` + defaults，并注册 index.json（`unavailable`，待安装 ComfyUI IndexTTS2 节点后 `comfy_validate_workflow/comfy_compose_and_run`）。
+- [x] P3 模板落位：新增 `skills/comfyui-autonomous/workflows/tts-indextts2.json` + defaults，并注册 index.json；ComfyUI 节点已安装/桥接并实跑（见补充实测）。
 - [x] P4 约定：默认 `TTS_ORCHESTRATOR=http`（现有链路不变）；ComfyUI 仅单段编排，长文分段/复验/缓存/ledger 仍在 NestJS。
-- [x] 服务重启：`apps/server` dev server 已重启（pid 29915），`/api/health` ok。
-- [ ] 待补（后续）：稳态 RTF（去首轮加载）/800字/长文分段实测；ComfyUI IndexTTS2 节点安装与模板实跑；P5 自动化回归。
+- [x] 服务重启：`apps/server` dev server 已重启（`/api/health` ok）；indexTTS2 原生 MPS 服务已重启（`/health` ok）。
 
 风险/注意：
-- indexTTS2 原生服务现在占用 8787（原 Docker 已停）。重启机器后需手动/脚本拉起：`bash services/indextts2/start-native-m6.sh > /tmp/indextts2-native.log 2>&1 &`
+- indexTTS2 原生服务现在占用 8787（原 Docker 已停）。重启机器后需手动/脚本拉起：`bash services/indextts2/start-native-m6.sh > /tmp/indextts2-native.log 2>&1 &`（默认 `INDEXTTS2_DEVICE=auto`，MPS 优先，OOM 自动回退 CPU）。
 - `services/indextts2/.venv` 已重建为 Python 3.11（index-tts 要求 <3.12）。
 - ASR 复验默认开启；若无 ASR 后端会阻止未复验音频通过（可临时 `INDEXTTS2_VERIFY_ASR=0`，不推荐）。
 - [x] 稳态实测（warm）：28字短句 9.54s 音频 / 93.7s 总耗时（RTF~9.8，MPS 原生，模型已加载）；服务端 `/api/tts/synthesize` 26字2段 8.69s 音频，`text-verify ok (sim=1.000, backend=mlx_whisper)`，warnings=[]。
-- [x] 回归：`tts-quality/tts-chunking/tts-segment-ledger` 16 tests pass；新增 `tts-verify.test.ts` 4 tests pass。
-- [ ] 待补：800字/长文分段稳态 RTF（当前 RTF~10x，长测耗时大）；ComfyUI 127.0.0.1:8188 本次检查不可达（进程存在但端口无响应），IndexTTS2 节点未安装，故模板未做 `comfy_validate_workflow/comfy_compose_and_run` 实跑。
+- [x] 回归：`tts-quality/tts-chunking/tts-segment-ledger` 16 tests PASS；新增 `tts-verify.test.ts` 4 tests PASS；`tsc --noEmit` PASS。
+
+补充实测（2026-12-26 收尾）：
+- [x] 160 字长文分段闭环：job `de0cb3c1...` 首次在 MPS 上 OOM 失败（真实暴露问题）；修复 `serve.py`（合成后清缓存 + MPS OOM 自动回退 CPU 重试）并将启动默认改为 `auto` 后，重提 `c9abcd9a-61e1-466a-b176-57f0b9292c96` **done**（31.6s/4 cues/743KB）。离线 ASR 复验 `sim=0.88 >= 0.58 ok=true`。文本复验门禁曾真实拦截错读片段（sim=0.48，未缓存坏段）。
+- [x] ComfyUI 127.0.0.1:8188 恢复并实跑：安装 `kana112233/ComfyUI-kaola-IndexTTS2`（github git clone HTTP2 失败，改用 codeload zip；已补 `packages/comfyui-mcp/src/comfy/installer.ts` fallback + `node-registry.ts` 映射）。kaola 原生推理节点与本机 venv（torch 2.16 / transformers 5.27）存在 vendored 兼容问题（已做局部 compat 补丁，但不稳健）；新增稳定桥接节点 `OpenReelIndexTTS2`（ComfyUI -> HTTP -> 本地 IndexTTS2 服务）。`comfy_compose_and_run` prompt `820795a9-936c-4a97-84d6-08ba74c079b5` ok，产物 `~/.openreel/comfyui/outputs/m6-openreel-tts-1798278173861.flac`（449KB），ASR 复验 `SIM=0.8889 OK=True`。
+- [x] 视频工作流 M6 适配核查：`start-comfyui-mps.sh` 已含 `--force-fp16 --lowvram --use-pytorch-cross-attention`；`storyboard-first-frame` `comfy_validate_workflow` OK，`comfy_compose_and_run` 1024x576/20step/seed42 21s 出图（prompt `e868a609-...`）。`storyboard-character-consistency`/`storyboard-upscale-detail` 仍缺 ControlNet/upscale 模型（按需白名单安装，需确认）。
+- [x] FastMetal 本地烟测（串行）：`/Volumes/HD/FastMetal/.venv/bin/python gen_server.py` 启动后 `/api/status` `ready=true, model=FastMetal-5B-QAD`。`POST /api/generate`（512x320, 5 steps, 9 frames）成功返回 `ok=true`，产物 `/Volumes/HD/FastMetal/outputs/20260428_174708_0.png`（89KB）；生成期间自动卸载/重载模型。测试后已停止 FastMetal 进程，避免与 ComfyUI/indexTTS2 抢 MPS。

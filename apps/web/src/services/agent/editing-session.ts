@@ -2,12 +2,14 @@ import { ActionExecutor } from "@openreel/core";
 import { CAPABILITY_MANIFEST } from "@openreel/core/capabilities/manifest";
 import { editSnapshot, type EditSnapshot } from "@openreel/core/actions/handlers/edit-snapshot";
 import { createPortableEdit } from "@openreel/core/editing/portable-project";
+import { PROJECT_DOCUMENT_VERSION } from "@openreel/core/storage/project-document";
 import { TitleEngine } from "@openreel/core/text/title-engine";
 import type { Project, Action } from "@openreel/core";
 import type { EditingHost, TxnHandle, TextOverlayOptions, UpdateTextOverlayOptions } from "@openreel/agent";
 import { useProjectStore } from "../../stores/project-store";
 import { useUIStore } from "../../stores/ui-store";
 import { getMediaBridge, initializeMediaBridge } from "../../bridges/media-bridge";
+import { apiRequest, ServerApiError } from "../server-ai/api";
 
 export function cloneEditSnapshot(snapshot: EditSnapshot): EditSnapshot {
   return { ...JSON.parse(JSON.stringify({ ...snapshot, mediaLibrary: undefined })), mediaLibrary: { items: snapshot.mediaLibrary.items.map((m) => ({ ...m })) } } as EditSnapshot;
@@ -19,6 +21,58 @@ export function projectRevision(project: Project): string {
   return JSON.stringify({ ...editSnapshot(project), mediaLibrary: { items: project.mediaLibrary.items.map((m) => ({ id: m.id, name: m.name, metadata: m.metadata, sourceFile: m.sourceFile, blobRevision: blobRevision(m.blob) })) }, id: project.id, modifiedAt: project.modifiedAt });
 }
 
+export interface ServerProjectSaveResult {
+  id: string;
+  title: string;
+  updatedAt?: string;
+  version?: number;
+}
+
+export class ProjectVersionConflictError extends Error {
+  constructor(
+    readonly baseVersion: number | undefined,
+    readonly latestVersion: number | undefined,
+    readonly diff: unknown,
+  ) {
+    super(`项目版本冲突：本地基准 v${baseVersion ?? "?"}，服务器最新 v${latestVersion ?? "?"}`);
+    this.name = "ProjectVersionConflictError";
+  }
+}
+
+/** Strict project-document payload for server persistence (strip runtime-only media fields). */
+export function toServerProjectDocument(project: Project): { version: string; project: Record<string, unknown> } {
+  const snapshot = editSnapshot(project);
+  const mediaLibrary = {
+    ...snapshot.mediaLibrary,
+    items: snapshot.mediaLibrary.items.map((item) => ({
+      ...item,
+      blob: null,
+      fileHandle: null,
+      waveformData: null,
+      thumbnailUrl: item.thumbnailUrl?.startsWith("blob:") ? null : item.thumbnailUrl,
+      filmstripThumbnails: undefined,
+    })),
+  };
+  const serialized = JSON.parse(JSON.stringify({ ...snapshot, mediaLibrary })) as Record<string, unknown>;
+  return {
+    version: PROJECT_DOCUMENT_VERSION,
+    project: {
+      id: project.id,
+      createdAt: project.createdAt,
+      modifiedAt: project.modifiedAt,
+      ...serialized,
+    },
+  };
+}
+
+export interface EditingSessionOptions {
+  signal?: AbortSignal;
+  /** Server project version used for optimistic-lock saves (P1-1-2). */
+  baseVersion?: number;
+  /** When true, committing persists the draft before applying it locally (optimistic lock). */
+  serverSync?: boolean;
+}
+
 /** Engine actions run on an isolated draft. Exactly one snapshot enters UI history. */
 export class EditingSession implements EditingHost {
   private draft!: Project;
@@ -28,8 +82,23 @@ export class EditingSession implements EditingHost {
   private hasChanges = false;
   private exportRequested = false;
   private portable = false;
+  private readonly signal?: AbortSignal;
+  readonly baseVersion?: number;
+  private serverVersion?: number;
+  private readonly serverSync: boolean;
   committed = false;
-  constructor(private signal?: AbortSignal) {}
+  constructor(signalOrOptions?: AbortSignal | EditingSessionOptions) {
+    if (signalOrOptions && typeof signalOrOptions === "object" && ("signal" in signalOrOptions || "baseVersion" in signalOrOptions || "serverSync" in signalOrOptions)) {
+      const options = signalOrOptions as EditingSessionOptions;
+      this.signal = options.signal;
+      this.baseVersion = options.baseVersion;
+      this.serverVersion = options.baseVersion;
+      this.serverSync = options.serverSync === true;
+    } else {
+      this.signal = signalOrOptions as AbortSignal | undefined;
+      this.serverSync = false;
+    }
+  }
   requireOpenProject(): void { if (!useProjectStore.getState().hasOpenProject) throw new Error("请先打开项目"); }
   getProject(): Project { this.requireOpenProject(); return this.draft; }
   capabilities() { return CAPABILITY_MANIFEST; }
@@ -39,7 +108,7 @@ export class EditingSession implements EditingHost {
     this.revision = projectRevision(this.original);
     this.draft = { ...this.original, ...cloneEditSnapshot(editSnapshot(this.original)) };
     try { createPortableEdit(this.draft); this.portable = true; } catch { this.portable = false; }
-    return { id: crypto.randomUUID() };
+    return { id: crypto.randomUUID(), ...(this.baseVersion !== undefined ? { baseVersion: this.baseVersion } : {}) } as TxnHandle;
   }
   async applyAction(action: Action) {
     if (this.signal?.aborted) throw new Error("编辑已取消");
@@ -50,10 +119,52 @@ export class EditingSession implements EditingHost {
     }
     return result;
   }
+  /**
+   * Save the current project document to the server with optimistic lock.
+   * Throws ProjectVersionConflictError (latestVersion + diff) on 409.
+   */
+  async saveToServer(options: { baseVersion?: number; source?: string; title?: string } = {}): Promise<ServerProjectSaveResult> {
+    this.requireOpenProject();
+    const project = this.hasChanges && this.draft ? this.draft : useProjectStore.getState().getFullProject();
+    const baseVersion = options.baseVersion ?? this.serverVersion;
+    const data = toServerProjectDocument(project);
+    const title = options.title ?? project.name;
+    const payload = {
+      title,
+      data,
+      source: options.source ?? "agent",
+      ...(baseVersion !== undefined ? { baseVersion } : {}),
+    };
+    let result: ServerProjectSaveResult & { error?: string };
+    try {
+      result = await apiRequest<ServerProjectSaveResult & { error?: string }>(
+        `/projects/${encodeURIComponent(project.id)}`,
+        { method: "PUT", body: JSON.stringify(payload) },
+      );
+    } catch (error) {
+      if (error instanceof ServerApiError && error.status === 409) {
+        const details = (error.details ?? {}) as { latestVersion?: number; baseVersion?: number; diff?: unknown };
+        throw new ProjectVersionConflictError(details.baseVersion ?? baseVersion, details.latestVersion, details.diff);
+      }
+      throw error;
+    }
+    if (result.error === "not_found") {
+      result = await apiRequest<ServerProjectSaveResult>(
+        "/projects",
+        { method: "POST", body: JSON.stringify({ id: project.id, title, data, source: options.source ?? "agent" }) },
+      );
+    }
+    if (result.version !== undefined) this.serverVersion = result.version;
+    else if (baseVersion !== undefined) this.serverVersion = baseVersion + 1;
+    return result;
+  }
+
   async commitTransaction(_handle: TxnHandle, label: string): Promise<void> {
     if (this.signal?.aborted) throw new Error("编辑已取消");
     if (projectRevision(useProjectStore.getState().getFullProject()) !== this.revision) throw new Error("AI 工作期间项目发生了更改。未应用任何 AI 修改，请重试。");
     if (this.hasChanges) {
+      // Optimistic lock: persist to server before publishing locally so conflicts leave the editor untouched.
+      if (this.serverSync) await this.saveToServer({ baseVersion: this.serverVersion, source: "agent" });
       const store = useProjectStore.getState();
       store.beginHistoryGroup(label);
       try {

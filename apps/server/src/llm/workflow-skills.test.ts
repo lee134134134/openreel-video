@@ -73,6 +73,36 @@ describe("resolveWorkflowSkillPrompt", () => {
   it("routes chat text to the matching workflow", () => {
     expect(detectRequestWorkflow("帮我做一支爆款复刻短片")).toBe("remix");
     expect(detectRequestWorkflow("检查 ComfyUI 运维 安装依赖", "video-script")).toBe("comfy-ops");
+    expect(detectRequestWorkflow("帮我剪辑时间线并调色")).toBe("editing");
+    expect(detectRequestWorkflow("给这段口播加字幕并做字幕对齐")).toBe("subtitle");
+    expect(detectRequestWorkflow("把成片渲染并导出审片")).toBe("render");
+    expect(detectRequestWorkflow("把视频发布到抖音")).toBe("publish");
+  });
+});
+
+describe("native editing/subtitle/render/publish skill routes", () => {
+  it("loads the native project skill after master and before quality-gate", () => {
+    for (const [workflow, skill] of [
+      ["editing", "editing"],
+      ["subtitle", "subtitle"],
+      ["render", "render"],
+      ["publish", "publish"],
+    ] as const) {
+      const result = resolveWorkflowSkills({ workflow });
+      expect(result.skills.map((entry) => entry.id)).toEqual([
+        "ai-fde-hub-master",
+        skill,
+        "quality-gate",
+      ]);
+      expect(result.missingSkillIds).toEqual([]);
+    }
+  });
+
+  it("injects the native skill prompts from the synced catalog", () => {
+    const prompt = resolveWorkflowSkillPrompt({ workflow: "render" });
+    expect(prompt).toContain("audioEnhance");
+    expect(prompt).toContain("look");
+    expect(prompt).toContain("工作流输出/交付契约");
   });
 });
 
@@ -86,8 +116,11 @@ describe("SkillsController", () => {
     };
     expect(payload.ok).toBe(true);
     expect(payload.errors).toEqual([]);
-    expect(payload.counts.skills).toBe(7);
-    expect(payload.counts.workflows).toBeGreaterThanOrEqual(9);
+    expect(payload.counts.skills).toBe(11);
+    expect(payload.counts.workflows).toBeGreaterThanOrEqual(13);
     expect(payload.skills.map((skill) => skill.id)).toContain("ai-fde-hub-master");
+    expect(payload.skills.map((skill) => skill.id)).toEqual(
+      expect.arrayContaining(["editing", "subtitle", "render", "publish"]),
+    );
   });
 });

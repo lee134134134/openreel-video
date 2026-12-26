@@ -51,6 +51,8 @@ interface SynthesizeBody {
   promptWav?: string;
   /** Separate emotion/prosody reference audio (identity stays promptWav). */
   emotionPromptWav?: string;
+  /** Optional local FFmpeg cleanup preset (afftdn + EQ) on the final merged audio. */
+  audioEnhance?: import("@openreel/plugin-sdk").AudioEnhanceSetting;
 }
 
 interface SpeakBody extends SynthesizeBody {
@@ -1184,7 +1186,7 @@ export class TtsController implements OnModuleInit {
             [job.id, job.status, JSON.stringify(job), new Date(job.createdAt).toISOString(), now],
           );
         }
-        const known = new Set([...this.jobs.keys()]);
+        const known = new Set(this.jobs.keys());
         const ids = await tx.query<{ id?: string }>("SELECT id FROM tts_jobs");
         for (const row of ids) {
           if (row.id && !known.has(String(row.id))) {
@@ -1340,6 +1342,7 @@ export class TtsController implements OnModuleInit {
         styleDegree: typeof body.styleDegree === "number" ? Math.max(0.3, Math.min(0.9, body.styleDegree)) : 0.55,
         promptWav: body.promptWav,
         emotionPromptWav: body.emotionPromptWav,
+        audioEnhance: body.audioEnhance,
         onProgress,
         signal,
         jobId,

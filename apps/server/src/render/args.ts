@@ -3,6 +3,7 @@ import type { AssemblyAudioTrack, AssemblySubtitleSpan } from "@openreel/plugin-
 import { defaultDrawtextFont } from "./ffmpeg.utils";
 import { escapeFilterPath } from "./subtitles";
 import { buildLoudnormFilter, type LoudnessTarget } from "./loudness.util";
+import { buildAudioEnhanceFilter, type AudioEnhanceSetting } from "./audio-enhance.util";
 
 export type SubtitleRenderMode = "drawtext" | "ass" | "none";
 
@@ -16,6 +17,8 @@ export interface TranscodeArgsInput {
   fps?: number;
   /** EBU R128 normalization applied to the audio stream. */
   loudness?: LoudnessTarget;
+  /** Optional local cleanup/EQ applied before loudnorm. */
+  audioEnhance?: AudioEnhanceSetting;
 }
 
 export interface AssembleSegment {
@@ -112,6 +115,8 @@ export interface AssembleArgsInput {
   subtitleFile?: string;
   /** EBU R128 target for the final audio mix (applied once at the end of the chain). */
   loudness?: LoudnessTarget;
+  /** Optional local cleanup/EQ applied before loudnorm, once after the mix. */
+  audioEnhance?: AudioEnhanceSetting;
 }
 
 export function buildTranscodeArgs(input: TranscodeArgsInput): string[] {
@@ -123,7 +128,16 @@ export function buildTranscodeArgs(input: TranscodeArgsInput): string[] {
     args.push("-vf", `scale=${width}:${height}`);
   }
   if (input.fps) args.push("-r", String(input.fps));
-  if (input.loudness) args.push("-af", `${buildLoudnormFilter(input.loudness)},aresample=48000`);
+  const enhanceFilter = buildAudioEnhanceFilter(input.audioEnhance);
+  if (enhanceFilter || input.loudness) {
+    // Cleanup/EQ first, then loudness normalization, then a fixed output rate.
+    const audioChain = [
+      enhanceFilter,
+      input.loudness ? buildLoudnormFilter(input.loudness) : undefined,
+      "aresample=48000",
+    ].filter(Boolean);
+    args.push("-af", audioChain.join(","));
+  }
   args.push("-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", input.output);
   return args;
 }
@@ -366,17 +380,24 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
     mixLabels.push(narrationMixLabel);
   }
   const audioLabels = mixLabels;
+  const enhanceFilter = buildAudioEnhanceFilter(input.audioEnhance);
+  const finalAudio = Boolean(input.loudness || enhanceFilter);
   if (audioLabels.length) {
-    const mixed = input.loudness ? "amixout" : "aout";
+    const mixed = finalAudio ? "amixout" : "aout";
     if (audioLabels.length === 1) {
       filters.push(`[${audioLabels[0]}]anull[${mixed}]`);
     } else {
       filters.push(`${audioLabels.map((label) => `[${label}]`).join("")}amix=inputs=${audioLabels.length}:duration=longest:dropout_transition=0[${mixed}]`);
     }
-    if (input.loudness) {
-      // Normalize once, after every narration/BGM/SFX source is mixed, so
-      // per-clip volumes and ducking are preserved and gain is not applied twice.
-      filters.push(`[${mixed}]${buildLoudnormFilter(input.loudness)},aresample=48000[aout]`);
+    if (finalAudio) {
+      // Cleanup/EQ + loudness are applied once, after every narration/BGM/SFX
+      // source is mixed, so per-clip volumes and ducking are preserved and the
+      // gain/denoise stage is not applied twice.
+      const chain = [
+        enhanceFilter,
+        input.loudness ? buildLoudnormFilter(input.loudness) : undefined,
+      ].filter(Boolean).join(",");
+      filters.push(`[${mixed}]${chain},aresample=48000[aout]`);
     }
   }
   if (filters.length) args.push("-filter_complex", filters.join(";"));

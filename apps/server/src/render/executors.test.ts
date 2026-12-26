@@ -4,8 +4,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { executeRenderJob } from "./executors";
-import { probeVideoDuration, run } from "./ffmpeg.utils";
+import { hasAudioStreamUse, probeVideoDuration, run } from "./ffmpeg.utils";
 import { chunkPaths, readChunkManifest } from "./chunk-signature";
+import { measureLoudness } from "./loudness.util";
 import type { RenderJobRow } from "./render.service";
 
 const ffmpegReady = spawnSync(process.env.FFMPEG_PATH || "ffmpeg", ["-version"], { stdio: "ignore" }).status === 0;
@@ -94,6 +95,80 @@ describe("assembly executor clip validation", () => {
     expect(fs.existsSync(result.outputPath)).toBe(true);
     expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(1, 1);
   }, 30000);
+});
+
+describe("audio enhance rendering", () => {
+  it.skipIf(!ffmpegReady)("transcodes with audioEnhance + loudness and produces normalized audio", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "[envsitter: DATABASE_URL redacted]-render-audio-"));
+    temporary.push(dir);
+    const input = path.join(dir, "input.mp4");
+    const generated = await run([
+      "-y",
+      "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30:duration=1",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=1",
+      "-filter:a", "volume=-30dB",
+      "-pix_fmt", "yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest", input,
+    ], { timeoutSec: 30 });
+    expect(generated.code, generated.stderr.slice(-300)).toBe(0);
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "transcode", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const result = await executeRenderJob(
+      row,
+      { input, audioEnhance: "voice", loudness: "short-video" },
+      { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" },
+    );
+    expect(await hasAudioStreamUse("ffprobe", result.outputPath)).toBe(true);
+    const loudness = (await measureLoudness(result.outputPath, { ffmpegPath: "ffmpeg" }))!;
+    expect(Math.abs(loudness.integratedLufs - -14)).toBeLessThan(3);
+    expect(loudness.truePeakDb).toBeLessThanOrEqual(-0.5);
+  }, 30_000);
+
+  it.skipIf(!ffmpegReady)("applies audioEnhance once after chunk concat and varies the chunk signature", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "[envsitter: DATABASE_URL redacted]-render-enhance-"));
+    temporary.push(dir);
+    const stillA = path.join(dir, "a.png");
+    const stillB = path.join(dir, "b.png");
+    const voice = path.join(dir, "voice.wav");
+    const made = await Promise.all([
+      run(["-y", "-f", "lavfi", "-i", "color=c=0x334455:s=320x240", "-frames:v", "1", stillA], { timeoutSec: 20 }),
+      run(["-y", "-f", "lavfi", "-i", "color=c=0x556677:s=320x240", "-frames:v", "1", stillB], { timeoutSec: 20 }),
+      run([
+        "-y", "-f", "lavfi", "-i", "sine=frequency=220:sample_rate=48000:duration=1",
+        "-filter:a", "volume=-30dB", "-c:a", "pcm_s16le", voice,
+      ], { timeoutSec: 20 }),
+    ]);
+    expect(made.every((item) => item.code === 0)).toBe(true);
+
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "assembly", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const payload = {
+      segments: [
+        { path: stillA, durationSec: 1, audioPath: voice },
+        { path: stillB, durationSec: 1, audioPath: voice },
+      ],
+      width: 320, height: 240, fps: 12,
+      loudness: "short-video",
+      audioEnhance: "voice",
+    };
+    const options = { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe", chunkSeconds: 1 };
+    const first = await executeRenderJob(row, payload, options);
+    expect(first.chunks).toEqual({ total: 2, reused: 0 });
+    expect(await probeVideoDuration(first.outputPath)).toBeCloseTo(2, 1);
+    expect(await hasAudioStreamUse("ffprobe", first.outputPath)).toBe(true);
+
+    const reused = await executeRenderJob(row, payload, options);
+    expect(reused.chunks).toEqual({ total: 2, reused: 2 });
+
+    // Changing only the enhancement preset invalidates every chunk.
+    const changed = await executeRenderJob(row, { ...payload, audioEnhance: "denoise" }, options);
+    expect(changed.chunks).toEqual({ total: 2, reused: 0 });
+    const manifest = readChunkManifest(chunkPaths(dir, row.id).dir);
+    expect(manifest?.signature).toMatch(/^[0-9a-f]{64}$/);
+  }, 60_000);
 });
 
 describe("assembly chunk resume", () => {

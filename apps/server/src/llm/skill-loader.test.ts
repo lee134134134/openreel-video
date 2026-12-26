@@ -12,6 +12,10 @@ const SKILL_IDS = [
   "content-repurposing",
   "quality-gate",
   "technical-validation",
+  "editing",
+  "subtitle",
+  "render",
+  "publish",
 ];
 
 const tempRoots: string[] = [];
@@ -41,7 +45,7 @@ afterEach(() => {
 });
 
 describe("loadSkillCatalog", () => {
-  it("discovers the seven synced OpenCode project skills and routed workflows", () => {
+  it("discovers the eleven synced OpenCode project skills and routed workflows", () => {
     const catalog = loadSkillCatalog({ root: findProjectRoot(), refresh: true });
     expect(catalog.source).toBe("opencode");
     expect(catalog.routingSource).toBe("disk");

@@ -198,6 +198,10 @@ const PROJECT_SKILL_LABELS: Readonly<Record<string, string>> = {
   "content-repurposing": "AI FDE Hub 多平台改编",
   "technical-validation": "AI FDE Hub 技术验证",
   "quality-gate": "AI FDE Hub 发布质量门禁",
+  "editing": "OpenReel 剪辑与项目编辑",
+  "subtitle": "OpenReel 字幕制作与烧录",
+  "render": "OpenReel 渲染与成片验收",
+  "publish": "OpenReel 平台发布",
 };
 
 /** Default UI category for each project-synced skill. */
@@ -209,10 +213,15 @@ const PROJECT_SKILL_CATEGORIES: Readonly<Record<string, SkillCategory>> = {
   "content-repurposing": "general",
   "technical-validation": "general",
   "quality-gate": "general",
+  "editing": "video",
+  "subtitle": "video",
+  "render": "video",
+  "publish": "general",
 };
 
 /**
- * AI FDE Hub skills generated from `skills/ai-fde-hub` and synced to
+ * Project skills generated from `skills/ai-fde-hub` plus the native
+ * `skills/{editing,subtitle,render,publish}` sources and synced to
  * `.opencode/skills`. They are browser-safe so both the settings UI and the
  * NestJS server resolve the exact same prompts.
  */

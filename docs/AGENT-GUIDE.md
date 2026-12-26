@@ -15,6 +15,70 @@ timeline, trim, crop, transform, color-grade, mix audio, add
 text/shapes/subtitles, keyframe, manage transitions, build Motion Creator
 compositions and editable 3D scenes, and export the result.
 
+## Local CLI (`openreel`)
+
+`bin/openreel.mjs` is a thin CLI over the local server and fixed pipeline
+scripts. JSON results go to stdout; diagnostics and errors go to stderr.
+
+```bash
+# Can be run without linking; after `npm link` / `pnpm link --global`, `openreel ...` is on PATH.
+node bin/openreel.mjs doctor --json
+node bin/openreel.mjs doctor --profile m6-32gb --strict
+node bin/openreel.mjs look <render-job-id>
+node bin/openreel.mjs look ./review.mp4 --count 12 --no-sheet
+node bin/openreel.mjs render <render-job-id>
+node bin/openreel.mjs media probe ./review.mp4
+pnpm cli:smoke
+```
+
+- `doctor` forwards flags to `skills/video-pipeline/scripts/doctor.mjs`
+  (`--json`, `--strict`, `--profile`). `openreel doctor --json` is pure JSON
+  (`ready`, `summary`, `checks`) and can be consumed by AI Studio or scripts.
+- `look` posts to `/api/render/look`. A local video file is uploaded through
+  `/api/uploads` first; a render job ID or `/api/files/...` URL is passed
+  directly. Options: `--count`, `--times t1,t2`, `--range start,end`,
+  `--no-sheet`. The JSON result is printed even when it has `ok: false`; the
+  exit code is then `1`.
+- `render` prints `GET /api/render/jobs/<id>` as JSON.
+- `media probe` runs local `ffprobe` (`FFPROBE_PATH` overrides the binary) and
+  prints `format`/`streams` JSON.
+- Server target precedence: `--server <url>` > `OPENREEL_SERVER_URL` >
+  `http://127.0.0.1:4000`. When the server is unreachable the CLI exits `1`
+  with `无法连接 OpenReel 服务 ...` plus a hint to start the server or set
+  `--server` / `OPENREEL_SERVER_URL`.
+- Exit codes: `0` success, `1` runtime/doctor/HTTP/`look ok=false` failure, `2`
+  usage error.
+
+## Local model integrity & audio processing
+
+Heavy local assets are tracked in `models.lock` (ComfyUI `models/**` plus
+`services/{whisper,mediapipe,motion}/models` and `services/indextts2/checkpoints`;
+paths are tokenized to `${COMFYUI_DIR}` / `${REPO_ROOT}`). Verify before relying
+on local generation; downloads still go only through
+`node skills/video-pipeline/scripts/bootstrap.mjs --only=... --yes`.
+
+```bash
+# Verify every locked model (exit 1 on missing/tampered/size change; --json for scripts)
+node skills/video-pipeline/scripts/models-lock.mjs verify --json
+# Regenerate after an approved model install/upgrade (bootstrap only)
+node skills/video-pipeline/scripts/models-lock.mjs generate
+node scripts/models-lock-smoke.mjs
+
+# Reproducible before/after audio evidence (ebur128 + astats + spectrogram + listenable samples)
+pnpm audio:evidence
+```
+
+Optional local audio cleanup/EQ (`audioEnhance`) is available on
+`/api/render/transcode`, `/api/render/assemble`, `/api/render/look`,
+`/api/tts/synthesize` and `/api/tts/jobs`: presets `voice` (default when `true`),
+`voice-strong`, `denoise`, or an object overriding `noiseReduction`,
+`noiseFloorDb`, `highpassHz`, `equalizer` bands; it runs before `loudnorm` and
+only once. `look` and `/api/videogen/jobs/:id/eval` reports expose `audio`
+(`noiseFloorDb`, `rmsLevelDb`, `peakLevelDb`, `spectrumPath`, `spectrumUrl`) and
+an `audio_signal` check. See `docs/server-api.md` for exact ranges and
+`docs/local-media-vision-actions.md` for the (not-yet-implemented) ONNX/MediaPipe
+segmentation/face/retouch action evaluation.
+
 ## Bring Your Own Key (web & desktop chat)
 
 1. Open **Settings → API Keys**. In the browser, create a master password and

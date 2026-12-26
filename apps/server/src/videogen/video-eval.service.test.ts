@@ -94,4 +94,26 @@ describe("video quality self-check", () => {
     expect(report.look?.sheetPath && fs.existsSync(report.look.sheetPath)).toBe(true);
     expect(report.issues.some((issue) => issue.includes("白闪"))).toBe(true);
   }, 30_000);
+
+  it("records audio signal diagnostics and a spectrum image when the video has audio", async () => {
+    process.env.VIDEO_EVAL_VISION = "0";
+    const withAudio = path.join(dir, "with-audio.mp4");
+    const result = await run([
+      "-y",
+      "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=2",
+      "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+      "-af", "loudnorm=I=-14:TP=-1:LRA=11",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", withAudio,
+    ], { command: "ffmpeg", timeoutSec: 30 });
+    expect(result.code, result.stderr.slice(-400)).toBe(0);
+
+    const outDir = path.join(dir, "audio-out");
+    const report = await service().evaluate(withAudio, plan, outDir);
+    expect(report.loudness?.withinTarget).toBe(true);
+    expect(report.audio?.spectrumPath && fs.existsSync(report.audio.spectrumPath)).toBe(true);
+    expect(fs.statSync(report.audio!.spectrumPath!).size).toBeGreaterThan(1000);
+    expect(typeof report.audio?.noiseFloorDb).toBe("number");
+    expect(typeof report.audio?.rmsLevelDb).toBe("number");
+    expect(report.checks?.find((check) => check.name === "audio_signal")?.passed).toBe(true);
+  }, 60_000);
 });

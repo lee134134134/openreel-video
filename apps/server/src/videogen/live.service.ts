@@ -268,7 +268,14 @@ export class LiveService {
     plan.scenes = plan.scenes.map((s, i) => ({
       ...s,
       characters: ["host"],
-      referenceImage: faceImage || s.referenceImage,
+      // Use shotSpec.referenceImage with referenceRole="character" so cinematic.adapter
+      // treats the uploaded face as an identity reference (IPAdapter / img2img) rather
+      // than a verbatim static keyframe that skips outfit/scene generation.
+      referenceImage: undefined,
+      shotSpec: {
+        ...(s.shotSpec ?? {}),
+        ...(faceImage ? { referenceImage: faceImage, referenceRole: "character" as const } : {}),
+      },
       visualPrompt: `Photorealistic talking-head presenter video, same person as reference image, ${outfit}, ${scene}. ${s.visualPrompt || s.narration}. Natural speaking gestures, subtle head movement, eye contact, cinematic lighting.`,
       motion: s.motion || (i % 2 === 0 ? "zoom-in" : "dynamic"),
       requiresVideo: true,

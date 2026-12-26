@@ -128,6 +128,20 @@ export const BUILTIN_NODE_PACKS: NodePack[] = [
     description: "节点/模型管理器（重启接口来源）",
     source: "builtin",
   },
+  {
+    name: "ComfyUI-kaola-IndexTTS2",
+    repo: "https://github.com/kana112233/ComfyUI-kaola-IndexTTS2",
+    patterns: ["^IndexTTS2"],
+    description: "IndexTTS2 零样本配音/情感控制/SRT 多角色（M6 本地 TTS 编排）",
+    source: "builtin",
+  },
+  {
+    name: "IndexTTS2-PauseControl",
+    repo: "https://github.com/lynx-gt/IndexTTS2-PauseControl",
+    patterns: ["^IndexTTS2Pause", "^IndexTTS2.*Pause"],
+    description: "IndexTTS2 停顿控制（可选）",
+    source: "builtin",
+  },
 ];
 
 function compile(pattern: string): RegExp | undefined {

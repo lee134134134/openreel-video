@@ -24,6 +24,8 @@ export class ServerApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Parsed JSON error body (e.g. version_conflict details) when available. */
+    readonly details?: unknown,
   ) {
     super(message);
     this.name = "ServerApiError";
@@ -80,8 +82,8 @@ export async function apiRequest<T>(
     throw error;
   }
   if (!response.ok) {
-    const detail = await readErrorDetail(response);
-    throw new ServerApiError(detail || `服务器请求失败 (${response.status})`, response.status);
+    const { detail, body } = await readErrorDetail(response);
+    throw new ServerApiError(detail || `服务器请求失败 (${response.status})`, response.status, body);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -153,12 +155,12 @@ function normalizeServerUrl(value: string): string {
   return trimmed || DEFAULT_SERVER_URL;
 }
 
-async function readErrorDetail(response: Response): Promise<string> {
+async function readErrorDetail(response: Response): Promise<{ detail: string; body: unknown }> {
   try {
     const body = (await response.json()) as { message?: string | string[]; error?: string };
-    if (Array.isArray(body.message)) return body.message.join("；");
-    return body.message || body.error || "";
+    const detail = Array.isArray(body.message) ? body.message.join("；") : body.message || body.error || "";
+    return { detail, body };
   } catch {
-    return "";
+    return { detail: "", body: undefined };
   }
 }

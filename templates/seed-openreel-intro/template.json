@@ -1,0 +1,82 @@
+{
+  "id": "seed-openreel-intro",
+  "name": "OpenReel 通用开场",
+  "description": "16:9 10 秒开场模板：标题占位文本 + 背景轨道，可替换频道名/标题后直接用于 YouTube 或横版视频。",
+  "category": "youtube",
+  "thumbnailUrl": null,
+  "previewUrl": null,
+  "createdAt": 1766707200000,
+  "modifiedAt": 1766707200000,
+  "settings": {
+    "width": 1920,
+    "height": 1080,
+    "frameRate": 30,
+    "sampleRate": 48000,
+    "channels": 2
+  },
+  "timeline": {
+    "tracks": [
+      {
+        "id": "track-video-1",
+        "type": "video",
+        "name": "背景",
+        "clips": [],
+        "transitions": [],
+        "locked": false,
+        "hidden": false,
+        "muted": false,
+        "solo": false
+      },
+      {
+        "id": "track-text-1",
+        "type": "text",
+        "name": "标题文本",
+        "clips": [
+          {
+            "id": "clip-title",
+            "mediaId": "text-title",
+            "trackId": "track-text-1",
+            "startTime": 1,
+            "duration": 8,
+            "inPoint": 0,
+            "outPoint": 8,
+            "effects": [],
+            "audioEffects": [],
+            "transform": {
+              "position": { "x": 0.5, "y": 0.5 },
+              "scale": { "x": 1, "y": 1 },
+              "rotation": 0,
+              "anchor": { "x": 0.5, "y": 0.5 },
+              "opacity": 1
+            },
+            "volume": 1,
+            "keyframes": [],
+            "isPlaceholder": true,
+            "placeholderId": "title-text"
+          }
+        ],
+        "transitions": [],
+        "locked": false,
+        "hidden": false,
+        "muted": false,
+        "solo": false
+      }
+    ],
+    "subtitles": [],
+    "duration": 10,
+    "markers": []
+  },
+  "placeholders": [
+    {
+      "id": "title-text",
+      "type": "text",
+      "label": "标题文本",
+      "description": "开场标题或频道名",
+      "required": true,
+      "defaultValue": "Your Title"
+    }
+  ],
+  "tags": ["intro", "seed", "16:9", "title"],
+  "author": "OpenReel",
+  "version": "1.0.0"
+}

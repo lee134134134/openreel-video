@@ -26,9 +26,10 @@ const jobStoreMocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../../../stores/videogen-jobs-store", () => ({
-  useVideogenJobsStore: {
-    getState: () => jobStoreMocks,
-  },
+  useVideogenJobsStore: Object.assign(
+    (selector: (state: { jobs: Record<string, unknown> }) => unknown) => selector({ jobs: {} }),
+    { getState: () => jobStoreMocks },
+  ),
 }));
 
 vi.mock("../../../services/server-ai/agents", () => ({

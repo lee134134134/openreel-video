@@ -108,7 +108,53 @@ export class CustomNodeInstaller {
         { timeoutMs: options.cloneTimeoutMs ?? 300_000, onLine: capture },
       );
       if (clone.code !== 0) {
-        throw new Error(`git clone 退出码 ${clone.code}${clone.timedOut ? "（超时）" : ""}: ${clone.stderr.slice(-500)}`);
+        // Fallback for flaky github.com git transport: download codeload zip.
+        const m = pack.repo.match(/^https?:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/i);
+        if (!m) {
+          throw new Error(`git clone 退出码 ${clone.code}${clone.timedOut ? "（超时）" : ""}: ${clone.stderr.slice(-500)}`);
+        }
+        this.log(`git clone failed, falling back to codeload zip for ${pack.repo}`);
+        const owner = m[1];
+        const repo = m[2];
+        const ref = pack.ref || "main";
+        const zipPath = path.join(customNodesDir, `${pack.name}.zip`);
+        const tmpDir = path.join(customNodesDir, `${pack.name}.__tmp_extract__`);
+        fs.rmSync(zipPath, { force: true });
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        const url = `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/${ref}`;
+        const dl = await runProcess(
+          "curl",
+          ["-L", "--fail", "--retry", "3", "--retry-delay", "2", "-o", zipPath, url],
+          { timeoutMs: options.cloneTimeoutMs ?? 300_000, onLine: capture },
+        );
+        if (dl.code !== 0) {
+          // try master branch if main failed and ref not explicit
+          if (!pack.ref && ref === "main") {
+            const url2 = `https://codeload.github.com/${owner}/${repo}/zip/refs/heads/master`;
+            const dl2 = await runProcess(
+              "curl",
+              ["-L", "--fail", "--retry", "3", "--retry-delay", "2", "-o", zipPath, url2],
+              { timeoutMs: options.cloneTimeoutMs ?? 300_000, onLine: capture },
+            );
+            if (dl2.code !== 0) {
+              throw new Error(`git clone 失败且 codeload zip 也失败: ${(dl2.stderr || dl.stderr || "").slice(-500)}`);
+            }
+          } else {
+            throw new Error(`git clone 失败且 codeload zip 也失败: ${(dl.stderr || "").slice(-500)}`);
+          }
+        }
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const uz = await runProcess("unzip", ["-q", "-o", zipPath, "-d", tmpDir], { timeoutMs: 120_000, onLine: capture });
+        if (uz.code !== 0) {
+          throw new Error(`unzip 失败: ${(uz.stderr || "").slice(-500)}`);
+        }
+        const entries = fs.readdirSync(tmpDir).filter((n) => !n.startsWith("."));
+        const first = entries[0];
+        const root = entries.length === 1 && first ? path.join(tmpDir, first) : tmpDir;
+        fs.renameSync(root, targetDir);
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        fs.rmSync(zipPath, { force: true });
+        this.log(`installed via codeload zip: ${targetDir}`);
       }
 
       const requirementFile = path.join(targetDir, "requirements.txt");

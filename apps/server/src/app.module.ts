@@ -15,6 +15,7 @@ import { PluginsModule } from "./plugins/plugins.module";
 import { OrchestrationModule } from "./orchestration/orchestration.module";
 import { MaterialsModule } from "./materials/materials.module";
 import { ReferenceModule } from "./reference/reference.module";
+import { MediaReviewModule } from "./review/review.module";
 import { HealthController } from "./health/health.controller";
 import { TasksController } from "./tasks/tasks.controller";
 
@@ -38,6 +39,7 @@ import { TasksController } from "./tasks/tasks.controller";
     OrchestrationModule,
     MaterialsModule,
     ReferenceModule,
+    MediaReviewModule,
   ],
   controllers: [HealthController, TasksController],
 })

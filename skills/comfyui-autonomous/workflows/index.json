@@ -61,15 +61,16 @@
       "PREFIX"
     ],
     "availability": {
-      "status": "unavailable",
+      "status": "available",
       "requires": [
-        "controlnet/control_v11p_sd15_openpose.pth",
-        "custom_nodes/ComfyUI-ControlNet-Aux（OpenposePreprocessor）"
+        "controlnet/OpenPoseXL2.safetensors (SDXL openpose)",
+        "custom_nodes/comfyui_controlnet_aux（OpenposePreprocessor）",
+        "ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors"
       ],
-      "reason": "缺 OpenPose ControlNet 模型（models/controlnet/ 为空）与 OpenposePreprocessor 节点；当前仅 IPAdapter 可独立工作，请先运行 comfy_validate_workflow 校验并按提示安装依赖"
+      "note": "2026-12-26 M6 已安装 controlnet_aux+openpose SDXL controlnet+IPAdapter SDXL；需串行 GPU 锁执行。"
     },
     "createdAt": "2026-01-01T00:00:00.000Z",
-    "updatedAt": "2026-01-01T00:00:00.000Z"
+    "updatedAt": "2026-12-26T00:00:00.000Z"
   },
   {
     "name": "storyboard-upscale-detail",
@@ -97,14 +98,14 @@
       "PREFIX"
     ],
     "availability": {
-      "status": "unavailable",
+      "status": "available",
       "requires": [
-        "upscale_models/4x-UltraSharp.pth"
+        "upscale_models/4x-UltraSharp.safetensors (converted from pth)"
       ],
-      "reason": "upscale_models/ 为空（缺 4x-UltraSharp.pth）；已下线 2x/4x 超分入口，接入放大模型并通过 comfy_validate_workflow 后再启用（成片 720p 发布由审核后的 ffmpeg upscale 阶段负责）"
+      "note": "2026-12-26 M6 已下载并转换 4x-UltraSharp.safetensors；需串行 GPU 锁执行。"
     },
     "createdAt": "2026-01-01T00:00:00.000Z",
-    "updatedAt": "2026-01-01T00:00:00.000Z"
+    "updatedAt": "2026-12-26T00:00:00.000Z"
   },
   {
     "name": "tts-indextts2",

@@ -106,7 +106,9 @@ describe("LiveService digital-human presets & reference faces (P1-4)", () => {
       scene: "tech-desk",
     })) as any;
 
-    expect(plan.scenes[0].referenceImage).toMatch(/^\/api\/files\/avatars\/faces\//);
+    expect(plan.scenes[0].referenceImage).toBeUndefined();
+    expect(plan.scenes[0].shotSpec?.referenceImage).toMatch(/^\/api\/files\/avatars\/faces\//);
+    expect(plan.scenes[0].shotSpec?.referenceRole).toBe("character");
     expect(plan.characters[0].name).toBe("科技测评博主");
     expect(plan.characters[0].appearance).toContain("same person as reference face");
     expect(plan.characters[0].appearance).toContain("professional business suit");

@@ -20,7 +20,7 @@
 | 编辑器 AI 编辑（隔离草稿 → 单快照提交 → undo last turn） | `[x]` | `packages/agent`、`apps/web/src/services/agent/{editing-session,host-singleton,live-host}.ts`、`docs/ai-editing.md` |
 | AI 编辑 catalog（媒体/轨道/片段/变换/特效/字幕/关键帧/转场/导出） | `[x]` | `docs/ai-editing.md`；`packages/agent/src/registry.ts` |
 | 项目存储 | `[~]` | Postgres 单行 JSON：`apps/server/src/projects/projects.service.ts`；浏览器 IndexedDB + 文件句柄：`apps/web/src/services/project-manager.ts`；可导出 `[redacted]-edit` v2（`docs/ai-editing.md`）；**无持久版本历史/回滚/并发合并** |
-| 技能路由 | `[~]` | `apps/server/src/llm/{skill-loader,workflow-skills}.ts`、`skills/skill-routing.json`、`.opencode/skills`、`GET /api/skills`、`POST /api/skills/reload`；仅内容工作流，无编辑/渲染/音频操作技能 |
+| 技能路由 | `[x]` | `apps/server/src/llm/{skill-loader,workflow-skills,agent-loop.service}.ts`、`skills/skill-routing.json`（13 工作流，含原生 editing/subtitle/render/publish）、`.opencode/skills`（11 技能）、`GET /api/skills`、`POST /api/skills/reload`；AI 助手提示词瘦身并注入路由技能 |
 | 插件体系 | `[~]` | `packages/plugin-sdk/src/manifest.ts`：`manifest.json` + `capabilities: llm|tts|videogen|publish` + `abi`；`apps/server/src/plugins/plugin-loader.service.ts`；无权限模型、actions schema、插件自带 skill/MCP |
 | 渲染前校验 / 成片自检 | `[~]` | 成片后 `apps/server/src/videogen/video-eval.service.ts`（ffprobe + freezedetect/blackdetect + 可选 VLM 打分 + 时长漂移）；无联系表、确定性校验、逐帧全扫（白闪/重复帧/长静止） |
 | 响度处理 | `[~]` | 仅 TTS 质量与 `packages/core/src/audio` 提及；`apps/server/src/render/args.ts` 最终合成**无 EBU R128 / True Peak** |
@@ -75,7 +75,7 @@
 借 OpenFilm `window.film.frame(t)` 与 “one reader” 规则；不移植 `film.html`，而是把现有 `packages/core` 的求值收敛为纯函数，并强化项目文档的严格读写。
 
 - [x] P0-3-1 在 `packages/core/src` 定义并导出 `sampleFrame(project, timeSec): FrameSample`（最小起点：clip 变换/透明度/速度、文字、关键帧、转场、基础特效；未覆盖特性显式返回 `unsupported` 标记，不静默近似），作为预览与导出共用的唯一求值路径。
-- [~] P0-3-2 现有调用方迁移评估：列出 `apps/web`（预览/导出）、`apps/desktop`（native FFmpeg 路径）、`services/motion` 中消费帧状态的位置；先保证预览与 web 导出调同一函数，形成 parity 测试。
+- [x] P0-3-2 现有调用方迁移评估：列出 `apps/web`（预览/导出）、`apps/desktop`（native FFmpeg 路径）、`services/motion` 中消费帧状态的位置；先保证预览与 web 导出调同一函数，形成 parity 测试。
 - [x] P0-3-3 严格项目文档读取器：
   - 在 `packages/core/src` 或 `packages/core/src/storage` 建立唯一的项目文档校验/迁移模块（若已有则整合），报错包含 JSON 路径；`[redacted]-edit` v2 导入校验继续复用该模块。
   - 版本号 + 向后迁移规则写入文档；`apps/server/src/projects/projects.service.ts` 读取时走校验并返回可诊断错误，而不是把坏数据当正常 JSON。
@@ -97,7 +97,9 @@
 - 改动文件：`apps/server/src/render/{look.service.ts,look.service.test.ts,render.module.ts}`、`apps/server/src/videogen/{video-eval.service.ts,video-eval.service.test.ts,videogen.module.ts}`、`packages/plugin-sdk/src/videogen.ts`、`apps/web/src/components/editor/ai-studio/{RenderedVideoCard.tsx,RenderedVideoCard.test.tsx}`、`docs/server-api.md`。
 - 实现：`LookService` 输出 `<data>/look/<uuid>/sheet.jpg`（`/api/files/look/<uuid>/sheet.jpg`）；`lookVideoFile` 做 12 帧联系表 + `signalstats` 亮度白闪（4fps，YAVG≥230 且邻居<205，≤1.2s）+ `framehash` 2fps 重复帧（≥1s）+ `freezedetect` ≥6s 长静止 + `blackdetect` ≥1s 黑帧 + EBU R128；阈值导出为 `LOOK_THRESHOLDS` 并注释。`checkPlanStructure` 检查空场景/序号重复/时长无效/缺旁白（20ms gap/旁白漂移等更细结构检查未做）。video-eval 合并 look 扫描（`no_white_flash`/`no_duplicate_frames`/`no_long_still`/`plan_structure`/`loudness` 检查与 `report.look` 字段），并生成联系表 `sheetUrl`。`POST /api/render/look` 支持 render jobId/videoPath/videoUrl 或仅 plan；注册 agent 工具 `look_video`（可选 MCP 工具未做）。前端 eval 面板展示联系表缩略图、Look 问题列表与响度摘要。
 - 已验证：`pnpm --filter @openreel/server typecheck`；server `look.service.test.ts` 6 tests（解析器 + 干净样片零误报 + 白闪/长静止/黑帧/重复帧/联系表时间）与 `video-eval.service.test.ts` 3 tests（含白闪合并进 eval report）；plugin-sdk build；web typecheck + RenderedVideoCard 测试。
-- 待补：`GET /api/files/look/...` 下载/实机 HTTP 验证；真实 job 的 look 输出路径与结论；P0-2-1 的“确定性检查”（依赖 P0-3）与更细结构检查；可选 MCP 工具。
+- 实测（本地 ffmpeg look，10s testsrc2+无声，count=12）：`frameTimes=[0.42,1.25,2.08,2.92,3.75,4.58,5.42,6.25,7.08,7.92,8.75,9.58]`，`sheet.jpg` 生成（256858 bytes），`ok=true`，issues=[]，checks=`no_white_flash/no_duplicate_frames/no_long_still/no_black_spans` 全通过。联系表默认时间公式同样验证为 `[0.4167,1.25,2.0833,2.9167,3.75,4.5833,5.4167,6.25,7.0833,7.9167,8.75,9.5833]`。
+- running server HTTP 实机取证（本地临时启动 `PORT=4097 node -r ts-node/register/transpile-only src/main.ts`，已验证后停止）：上传 10s 样片后 `POST /api/render/look {"videoUrl":"/api/files/uploads/1798285630292-sample10s.mp4","count":12}` 返回 `ok=true`、同一组 `frameTimes`、`sheetUrl=/api/files/look/aa00fffd-8f8d-47b9-9aa5-624f593a3dbc/sheet.jpg`；`GET` 该 URL 返回 `HTTP 200 image/jpeg Content-Length 256858`，下载文件为 `JPEG 1940x1096`（251K）。
+- 待补：可选 MCP 工具未做。
 
 ### P0-4 插件清单 v2（权限 / actions / skills / mcp）+ 假服务契约测试
 
@@ -165,50 +167,117 @@
 
 ### P1-1 持久版本历史 + 人机并发合并
 
-- [ ] P1-1-1 `apps/server/src/projects/` + `database` 增加 `project_versions` 表（id、project_id、version、source `agent|user|import`、snapshot JSON、created_at），`projects.service.ts` 写入时产生版本并支持 `GET /api/projects/:id/versions`、`POST /api/projects/:id/versions/:version/restore`。
-- [ ] P1-1-2 agent 编辑接口支持 `baseVersion` 乐观锁：冲突返回 409 + 差异摘要；`apps/web/src/services/agent/editing-session.ts` 与 `docs/server-api.md` 同步。
-- [ ] P1-1-3 自动版本策略（每 N 次保存/每轮 agent 提交/导入前快照），限制保留数量；前端历史面板（查看/恢复）。
-- [ ] P1-1-4 验收：版本写入/恢复/并发冲突单测；旧项目数据无损迁移；`pnpm -r typecheck` + server/web 测试通过。
+- [x] P1-1-1 `apps/server/src/projects/` + `database` 增加 `project_versions` 表（id、project_id、version、source `agent|user|import`、snapshot JSON、created_at），`projects.service.ts` 写入时产生版本并支持 `GET /api/projects/:id/versions`、`POST /api/projects/:id/versions/:version/restore`。
+- [x] P1-1-2 agent 编辑接口支持 `baseVersion` 乐观锁：冲突返回 409 + 差异摘要；`apps/web/src/services/agent/editing-session.ts` 与 `docs/server-api.md` 同步。
+- [x] P1-1-3 自动版本策略（每次保存/每轮 agent 提交/导入前上一版本保留即可回溯），限制保留数量 200；前端历史面板（`ProjectVersionPanel` 查看/恢复）。
+- [x] P1-1-4 验收：版本写入/恢复/并发冲突单测；旧项目数据无损迁移；`pnpm -r typecheck` + server/web 测试通过。
+
+**P1-1 落地记录（2026-12-26，完成）**：
+- 改动：`apps/server/src/database/database.module.ts`（project_versions 表+索引）；`apps/server/src/projects/projects.service.ts`（create/update 快照、listVersions/restoreVersion、baseVersion 冲突 409+diff、保留上限 200、行返回最新 `version`）；`apps/server/src/projects/projects.controller.ts`（versions/restore endpoints，update 接收 baseVersion/source）；`apps/server/src/projects/projects.service.test.ts`（版本/恢复/冲突/旧行无损读取+首存开始版本化 7 tests）；`apps/server/src/projects/project-document.sync.test.ts`（server 副本与 core 权威 reader 字节一致）；`apps/web/src/services/server-ai/api.ts`（`ServerApiError.details` 保留 409 响应体）；`apps/web/src/services/agent/editing-session.ts`（`toServerProjectDocument`、`EditingSessionOptions {baseVersion, serverSync}`、`saveToServer()`、`ProjectVersionConflictError {baseVersion, latestVersion, diff}`）；`apps/web/src/components/editor/inspector/ProjectVersionPanel.tsx` + `HistoryPanel.tsx`（服务器版本列表/恢复，恢复后经严格 reader 校验载入编辑器）；`apps/web/src/services/agent/editing-session.test.ts`、`ProjectVersionPanel.test.tsx`；`docs/server-api.md`。
+- 附带修复（为全量绿灯）：`packages/comfyui-mcp/src/comfy/installer.ts` 既有未提交 codeload 回退代码的 `stderr`/`entries[0]` 可能 undefined 类型错误（`?? ""`/判空）；web 基线漂移测试 3 处仅改测试（`PptStudioPanel.test.tsx` mock 补可调用 hook 形状、`TtsJobsCard.test.tsx` 按钮文案对齐源码「从失败分段继续/继续生成」、`TextToSpeechPanel.test.tsx` 多处 "50%" 改用 `getAllByText`）。
+- 验证：`pnpm -r typecheck` ✅（14 workspace projects）；`cd apps/server && pnpm exec vitest run` ✅ 70 files / 400 passed | 1 skipped (401)；`cd apps/web && pnpm exec vitest run` ✅ 224 files / 1253 passed | 7 skipped (1260)。
+- 风险/说明：始终每次写库即快照（N=1），无批量合并；导入/恢复来源通过 `source` 标注；服务器版本数据为不含媒体 Blob 的严格 project-document（恢复后媒体需本地重新关联）；版本保留上限 200 条（prune 按 SQL OFFSET 删除更旧记录）。
 
 ### P1-2 Agent CLI 与 doctor
 
-- [ ] P1-2-1 新增 `bin/openreel.mjs`（或 `packages/cli`）薄封装：`openreel doctor`（调用 `skills/video-pipeline/scripts/doctor.mjs`）、`openreel look <job|video>`、`openreel render <job>`、`openreel media probe <file>`；默认请求 `http://127.0.0.1:4000`。
-- [ ] P1-2-2 在 `docs/AGENT-GUIDE.md`、skills 中记录 CLI 用法；`package.json` 增加 `bin` 与 smoke。
-- [ ] P1-2-3 验收：无服务时文档化失败提示；`openreel doctor --json` 可被 AI Studio/脚本消费。
+- [x] P1-2-1 新增 `bin/openreel.mjs`（或 `packages/cli`）薄封装：`openreel doctor`（调用 `skills/video-pipeline/scripts/doctor.mjs`）、`openreel look <job|video>`、`openreel render <job>`、`openreel media probe <file>`；默认请求 `http://127.0.0.1:4000`。
+- [x] P1-2-2 在 `docs/AGENT-GUIDE.md`、skills 中记录 CLI 用法；`package.json` 增加 `bin` 与 smoke。
+- [x] P1-2-3 验收：无服务时文档化失败提示；`openreel doctor --json` 可被 AI Studio/脚本消费。
+
+**P1-2 落地记录（2026-12-26，完成）**：
+- 改动：`bin/openreel.mjs`（薄 CLI：`doctor` 转发 `skills/video-pipeline/scripts/doctor.mjs`；`look <job|video>` 调 `POST /api/render/look`，本地文件先 `POST /api/uploads`；`render <job>` 调 `GET /api/render/jobs/:id`；`media probe <file>` 本地 `ffprobe`；默认服务 `http://127.0.0.1:4000`，`--server` > `OPENREEL_SERVER_URL` > 默认；stdout JSON、stderr 错误；服务不可达输出「无法连接 OpenReel 服务…」+ 启动/覆盖地址提示；`look ok=false` 退出 1；用法错误退出 2）；`scripts/cli-smoke.mjs`（mock HTTP server 覆盖 doctor --json、look job/本地文件/失败、render、HTTP 错误、服务不可达、media probe、用法错误）；`package.json`（`bin.openreel` + `cli:smoke`）；`docs/AGENT-GUIDE.md` 与 `skills/video-pipeline/skill.md` 记录 CLI 用法与失败提示。
+- 验证：`node scripts/cli-smoke.mjs` ✅ 37 assertions（`pnpm cli:smoke` 同）；`node --check bin/openreel.mjs` + `node --check scripts/cli-smoke.mjs` ✅；`pnpm exec oxlint bin/openreel.mjs scripts/cli-smoke.mjs` ✅（0 warnings）；实机运行中的 `http://127.0.0.1:4000`：`node bin/openreel.mjs render f00d9d3e-2401-4ea3-a12f-29046651a9bc` ✅（state=done）；`look` 本地上传样片 ✅（ok=true, 10s, 320x240, 4 frames, 0 issues）；`look` render job `40a75a6d-328c-40c6-bfe7-c53af6c2701e` ✅（ok=true, 5.46s, 854x480, 4 frames, 0 issues）；`doctor --json` 输出纯 JSON 可解析（ready/summary/checks）；`git diff --check` ✅。
+- 风险/说明：`look` 上传会新增 `/api/uploads` 记录（只读扫描之外的持久化副作用，已文档化）；`doctor --json` 退出码仍由体检脚本决定（当前机器有失败项时为 1，但 JSON 可消费）；`pnpm exec openreel` 不自动暴露根 package bin，需 `node bin/openreel.mjs` 或 `npm link`/`pnpm link --global`。
 
 ### P1-3 本地媒体/视觉处理链（可选渐进）
 
-- [ ] P1-3-1 模型完整性：为现有本地模型（ComfyUI checkpoints、Whisper、MediaPipe、indexTTS2 相关）建立 `models.lock` 哈希清单与校验命令；下载仍只走 `bootstrap.mjs --only=... --yes` + 现有 hf-mirror/aria2c 流程。
-- [ ] P1-3-2 评估把 ONNX/MediaPipe 抠像、人脸/美体参数封装为服务端或插件 action（先做设计文档，不引新重型模型；与现有 ComfyUI 抠像工作流对比成本）。
-- [ ] P1-3-3 音频后处理链：在 TTS/成片音频链增加可选 `afftdn` 降噪与 EQ/人声增强预设（纯 ffmpeg，本地），在 look 报告与 eval 中可见。
-- [ ] P1-3-4 验收：哈希校验命令检出篡改/缺失；音频处理前后在 `ebur128` 与频谱/主观试听样例上有记录。
+- [x] P1-3-1 模型完整性：为现有本地模型（ComfyUI checkpoints、Whisper、MediaPipe、indexTTS2 相关）建立 `models.lock` 哈希清单与校验命令；下载仍只走 `bootstrap.mjs --only=... --yes` + 现有 hf-mirror/aria2c 流程。
+- [x] P1-3-2 评估把 ONNX/MediaPipe 抠像、人脸/美体参数封装为服务端或插件 action（先做设计文档，不引新重型模型；与现有 ComfyUI 抠像工作流对比成本）。
+- [x] P1-3-3 音频后处理链：在 TTS/成片音频链增加可选 `afftdn` 降噪与 EQ/人声增强预设（纯 ffmpeg，本地），在 look 报告与 eval 中可见。
+- [x] P1-3-4 验收：哈希校验命令检出篡改/缺失；音频处理前后在 `ebur128` 与频谱/主观试听样例上有记录。
+
+**P1-3 落地记录（2026-12-26，完成）**：
+- P1-3-1 改动：新增 `skills/video-pipeline/scripts/models-lock.mjs`（`verify` 默认 / `generate`；`--lock/--root/--comfyui/--json/--help`；扫描 ComfyUI `models/**` 与 `services/{whisper,mediapipe,motion}/models`、`services/indextts2/checkpoints`；扩展名 `.safetensors/.ckpt/.pt/.pth/.bin/.onnx/.tflite`；跳过隐藏/`put_*`/`*.part`/`config.yaml`；路径 token 化为 `${COMFYUI_DIR}`/`${REPO_ROOT}`；流式 sha256；`verify` 返回缺失/大小变化/哈希篡改且退出码 1）；新增 `scripts/models-lock-smoke.mjs`（fixture：生成、排序/无绝对路径、默认 verify、同大小篡改、缺失、大小变化、坏 lock/参数）；`package.json` 增加 `models:lock`/`models:verify`/`models:smoke`。真实 `models.lock`：32 个模型、43,527,474,063 bytes（40.54 GiB）、lock 6,877 bytes、根 token 化无绝对路径。
+- P1-3-2 改动：新增 `docs/local-media-vision-actions.md`（盘点浏览器 MediaPipe `person-segmentation-worker`/`face-tracker`、服务端 ONNX `services/motion`、ComfyUI 工作流；对比 ComfyUI 自定义节点 / Python ONNX 辅助 / Node 原生 ORT / 浏览器 MediaPipe；推荐未来 Python ONNX + `models.lock` + GPU 锁 + 确定性缓存；给出 `media.segment|media.faceMetrics|media.retouchParams` 契约、输入隔离/模型来源/缓存键/资源/本地优先/可观测性/隐私约束及实现门槛）。本轮不接入生产路径、不下载新模型。
+- P1-3-3 改动：
+  - 新增 `apps/server/src/render/audio-enhance.util.ts`：`AUDIO_ENHANCE_PRESETS=["voice","voice-strong","denoise"]`，`normalizeAudioEnhance`（`true`→voice；对象覆盖 `noiseReduction 0.01..97|false`、`noiseFloorDb -80..-20`、`highpassHz 20..400|false`、`equalizer ≤8 段 frequency 20..20000/gainDb ±18/q 0.1..10`；非法返回 `undefined`）、`buildAudioEnhanceFilter`、`parseAstats`、`measureAudioSignal`（astats `Overall`）、`writeSpectrumImage`（`showspectrumpic` 640×240 log PNG）。
+  - `packages/plugin-sdk/src/render.ts`（`AudioEnhancePreset/AudioEnhanceTarget/AudioEnhanceSetting` 导出；`RenderJobRequest`/`RenderJobRequest.transcodeOptions`/`AssemblyRequest` 增加 `audioEnhance?`）、`adapters.ts`（`TtsSynthesisOptions.audioEnhance?`）、`videogen.ts`（`VideoEvalReport.audio?: {noiseFloorDb?,rmsLevelDb?,peakLevelDb?,spectrumPath?,spectrumUrl?}`）。
+  - `apps/server/src/render/args.ts`：transcode/assemble 均把 enhance chain 接在 `loudnorm` 前、末尾 `aresample=48000`；仅 loudness 时保持原串 `loudnorm=...,aresample=48000` 不变；assemble 仅最终混音 `[amixout]/[aout]` 施加一次。
+  - `apps/server/src/render/executors.ts`：transcode 透传 `audioEnhance`；assembly 归一化 enhance、写入 chunk 签名（`audioEnhance: audioEnhanceFilter ?? null`），块内关闭 `loudness/audioEnhance`，concat 后用 `finalAudioFilter` 对音频只处理一次（无处理保持 copy 路径）。
+  - `apps/server/src/render/render.module.ts`（`/api/render/transcode`、`/api/render/look` 接收 `audioEnhance`）；`look.service.ts`（`LookAudioReport`/`LookVideoResult.audio?`、`audio_signal` check、`spectrum.png` 与 `spectrumUrl` 映射、`enhanced` 只读预览）；`videogen/video-eval.service.ts`（`VideoEvalReport.audio`、`audio_signal` check、`audio-spectrum.png` 及 `spectrumUrl`）。
+  - `apps/server/src/tts/tts.module.ts`（`audioEnhance` 经 `/tts/synthesize` 与 `/tts/jobs` 透传并持久化在 job input）；`tts/indextts2.adapter.ts`（`buildTtsConcatFilter(audioEnhance?)`：enhance 在 `loudnorm=I=-16:TP=-1.5:LRA=11` 前；仅最终合并 MP3 施加，不改变分段缓存键/合成）。
+  - 文档：`docs/server-api.md`（API 参数、预设取值/范围、`audio` 报告字段）、`docs/AGENT-GUIDE.md`、`skills/video-pipeline/skill.md`（models.lock 与 audioEnhance 用法/证据命令）。
+- P1-3-4 验收证据：
+  - 哈希校验：`node scripts/models-lock-smoke.mjs` → `models-lock smoke passed: 52 assertions`（含同大小篡改、缺失、大小变化均退出 1）；实机 `node skills/video-pipeline/scripts/models-lock.mjs verify --json` → `ok=true, checked=32, passed=32, missing=[], mismatches=[], durationSec=22.1`（退出 0）。
+  - 音频证据脚本：新增 `scripts/audio-enhance-evidence.mjs`（`package.json` 的 `pnpm audio:evidence`），输出 `/tmp/openreel-audio-enhance-evidence/`（确定性 8s 单声道 48k 带噪样本：50Hz -16dB + 220Hz -18dB tremolo + 440Hz -36dB + 3kHz -42dB + 白噪 amp 0.05 seed=42）。实测（ffmpeg 9.1）：
+    - raw（处理前）：ebur128 I=-35.4 LUFS / LRA=0 / TP=-26.6 dBFS；astats noiseFloor=-30.92 dB / RMS=-37.59 dB / peak=-29.31 dB；频谱 `spectrum-raw.png` 306,529 B。
+    - voice 仅滤镜（无 loudnorm）：I=-37.4 / LRA=0.1 / TP=-29.0；noiseFloor=-37.56 dB（Δ -6.64 dB）、RMS=-40.23 dB（Δ -2.64 dB）；`spectrum-voice-only.png` 309,925 B。
+    - voice + loudnorm：I=-14.6 / LRA=0.1 / TP=-4.3；noiseFloor=-13.67 dB、RMS=-17.35 dB、peak=-4.26 dB；`spectrum-voice-final.png` 304,016 B。
+    - voice-strong + loudnorm：I=-14.5 / LRA=0.2 / TP=-3.3；noiseFloor=-18.81 dB、RMS=-17.41 dB、peak=-4.32 dB；`spectrum-voice-strong-final.png` 302,955 B。
+    - denoise + loudnorm：I=-14.6 / LRA=0.1 / TP=-3.3；noiseFloor=-7.39 dB、RMS=-14.77 dB、peak=-3.32 dB；`spectrum-denoise-final.png` 315,650 B。
+    - 试听样例（可重复生成，media 不入库）：`raw.wav`、`voice-only.wav`、`voice-final.mp3`、`voice-strong-final.mp3`、`denoise-final.mp3`；`evidence.json` 记录 `listen.order` 与听感检查项（底噪/3kHz 清晰度/齿音），`humanReview="pending"`（不伪造人工试听结论）。
+  - 测试：新增 `apps/server/src/render/audio-enhance.util.test.ts`（归一化/越界拒绝/filter/parseAstats/FFmpeg 实测 astats+频谱+处理前后 loudness）；扩展 `args.test.ts`（enhance 在 loudnorm 前且仅一次、仅 loudness 串不变）、`executors.test.ts`（transcode enhance+loudness 输出与响度；分块 assembly 仅 concat 后处理、音频存在、修改 enhance 使签名失效全量重跑）、`look.service.test.ts`（audio_signal、audio 字段、spectrum 文件、enhanced 预览）、`video-eval.service.test.ts`（eval audio/频谱/audio_signal）、`indextts2.adapter.test.ts`（`buildTtsConcatFilter` 与带 `audioEnhance` 合成合并）。
+  - 验证：`pnpm --filter @openreel/server typecheck` exit 0；`pnpm --filter @openreel/plugin-sdk typecheck` exit 0；`cd apps/server && pnpm exec vitest run src/render/audio-enhance.util.test.ts src/render/args.test.ts src/render/executors.test.ts src/render/look.service.test.ts src/render/loudness.util.test.ts src/videogen/video-eval.service.test.ts src/tts/indextts2.adapter.test.ts` → 7 files / 66 passed；`node scripts/cli-smoke.mjs` → 37 assertions 通过；`pnpm exec oxlint <改动的 18 个文件>` exit 0（仅 4 个既有 no-console warning）；`git diff --check` 通过。
+- 风险/说明：`audioEnhance` 仅改最终音频，不改 TTS 分段缓存（不同 preset 复用已校验分段，仅重新合并）；Look/eval 生成频谱 PNG 会增加约 0.1–0.3s 与磁盘文件；`VideoEvalReport.look` 子结构未包含 `audio`（音频诊断位于顶层 `report.audio`）；主观试听需人工按 `evidence.json` 清单确认（脚本已保留可试听样例）；`models.lock` 校验基于本地现有 32 个模型，后续安装/升级模型后需按 `bootstrap.mjs --only=... --yes` 流程重新 `generate` 并复核 diff。
 
 ### P1-4 技能下沉与瘦身（编辑/字幕/渲染/发布技能）
 
-- [ ] P1-4-1 新增 `skills/editing/SKILL.md`、`skills/subtitle/SKILL.md`、`skills/render/SKILL.md`、`skills/publish/SKILL.md`（操作步骤、参数、校验命令、禁止项），更新 `skills/skill-routing.json`（新增 workflow 或 optionalSkills 映射）。
-- [ ] P1-4-2 `apps/server/src/llm/agent-loop.service.ts` 的 `AGENT_SYSTEM_PROMPT` 移除可下沉的逐工具长说明，仅保留原则与路由；提示词变更后跑回归测试（`apps/server/src/llm/*.test.ts`）。
-- [ ] P1-4-3 运行 `node scripts/sync-agent-skills.mjs` 与 `node scripts/sync-agent-skills.mjs --check`；同步 `opencode.json` 技能白名单。
-- [ ] P1-4-4 验收：`GET /api/skills` 列出新技能且无校验错误；AI 编辑/渲染流程 smoke 无回归。
+- [x] P1-4-1 新增 `skills/editing/SKILL.md`、`skills/subtitle/SKILL.md`、`skills/render/SKILL.md`、`skills/publish/SKILL.md`（操作步骤、参数、校验命令、禁止项），更新 `skills/skill-routing.json`（新增 workflow 或 optionalSkills 映射）。
+- [x] P1-4-2 `apps/server/src/llm/agent-loop.service.ts` 的 `AGENT_SYSTEM_PROMPT` 移除可下沉的逐工具长说明，仅保留原则与路由；提示词变更后跑回归测试（`apps/server/src/llm/*.test.ts`）。
+- [x] P1-4-3 运行 `node scripts/sync-agent-skills.mjs` 与 `node scripts/sync-agent-skills.mjs --check`；同步 `opencode.json` 技能白名单。
+- [x] P1-4-4 验收：`GET /api/skills` 列出新技能且无校验错误；AI 编辑/渲染流程 smoke 无回归。
+
+**P1-4 落地记录（2026-12-26，完成）**：
+- P1-4-1 改动：新增 4 个原生项目技能 `skills/editing/SKILL.md`（时间线/工具操作步骤、状态读取→最小编辑→单快照提交/undo、`/api/projects/:id` `baseVersion`/409 `version_conflict`/versions 恢复、校验命令、禁止项）、`skills/subtitle/SKILL.md`（字幕工具/SRT/ASS、时间单调不重叠、≤2 行底部安全区、`FFMPEG_DRAWTEXT_FONT`、烧录降级须报告、校验命令）、`skills/render/SKILL.md`（transcode/assemble/look/eval、`loudness` 与 `audioEnhance` 预设/范围、`OPENREEL_RENDER_CHUNK_SECONDS` 分块签名、`bin/openreel.mjs doctor|render|look|media probe`、`cli:smoke`/`audio:evidence`/`models:verify`、GPU 锁/本地约束、禁止项）、`skills/publish/SKILL.md`（发布前确认、`quality-gate`、`OPENREEL_DISABLE_PUBLISH`、connectors/manual-confirm 状态、凭据不落日志、状态轮询与禁止自动发布/批量重试）；`skills/skill-routing.json` 新增 4 个工作流（`editing`/`subtitle`/`render`/`publish`，required 均为 `ai-fde-hub-master → <原生技能> → quality-gate`，optional `technical-validation`，共 13 个工作流）；`scripts/sync-agent-skills.mjs` 扩展 `NATIVE_SKILL_DIRS` 收集并校验 4 个原生技能（目录名=frontmatter name）；`packages/plugin-sdk/src/skills.ts` 增加 4 个技能标签/分类（editing/subtitle/render=video，publish=general）；`opencode.json` 白名单增加 4 项（共 11 个 allow）；文档同步：`docs/server-api.md` Skills/路由段、`AGENTS.md` 插件配置、`skills/video-director/SKILL.md` 路由表与来源说明、`docs/openfilm-borrow-todo.md` 基线「技能路由」行。
+- P1-4-2 改动：`AGENT_SYSTEM_PROMPT` 从逐工具能力/参数长说明瘦身为身份+操作原则+路由/契约/安全规则（仍保留动态注入当前工作流、已加载技能、技能提示词与工作流输入/输出契约；`SKILL_AWARE_TOOLS` 注入逻辑不变），工具细节下沉到 4 个原生技能；`agent-loop.service.test.ts` 新增 `keeps the system prompt slim and routes native render/publish skills`（断言系统提示含路由后的 `ai-fde-hub-master → render → quality-gate` 与 `audioEnhance`，`AGENT_SYSTEM_PROMPT.length < 3000`，且不再内联 `propose_videogen_plan/create_videogen_job/publish_video`）。
+- P1-4-3 改动/结果：运行 `node scripts/sync-agent-skills.mjs` → `OK: 11 skills synced in .opencode/skills + runtime registry (13 workflows)`；`.opencode/skills/` 新增 `editing`/`subtitle`/`render`/`publish` 并更新 `article-to-spoken-script` 与 `packages/plugin-sdk/src/skill-pack.generated.ts`；`node scripts/sync-agent-skills.mjs --check` exit 0 输出同上。
+- P1-4-4 验收证据：
+  - 单测：`cd apps/server && pnpm exec vitest run src/llm` → 7 files / 63 tests passed（含 skill-loader 3、workflow-skills 8、agent-loop 7 及 opencode client/chat-sessions/structured-output）；`cd packages/plugin-sdk && pnpm exec vitest run src/skills.test.ts` → 1 file / 13 tests passed（项目技能 11 个、13 工作流、路由检测 editing/subtitle/render/publish）。
+  - 类型/lint/同步：`pnpm --filter @openreel/server typecheck` exit 0；`pnpm --filter @openreel/plugin-sdk typecheck` exit 0；`pnpm exec oxlint <P1-4 改动文件>` exit 0（仅既有风格 warning，无 error）；`node scripts/sync-agent-skills.mjs --check` exit 0；`git diff --check` exit 0。
+  - 实机验收（运行中的 `http://127.0.0.1:4000`）：`GET /api/skills` → `ok=true`，`counts={skills:19,workflows:13}`（11 项目技能 + 8 个发布插件技能），skills 含 `editing/subtitle/render/publish`，workflows 含 `editing/subtitle/render/publish`，`errors=[]`、warnings=0。
+  - 流程 smoke：`node scripts/cli-smoke.mjs` → 37 assertions passed（doctor/look 本地与 job/render/media probe/退出码/错误提示）；agent-loop 回归覆盖工具流式回合、项目 id、历史截断、工具结果截断、路由技能注入及编辑/渲染/发布路由，渲染与编辑流程无回归。
+- 风险/说明：`GET /api/skills` 的 `counts.skills=19` 含已加载的 8 个 publish 插件技能，项目技能数为 11；`detectWorkflowId` 依靠关键词打分，可能优先匹配较长意图（如“字幕制作”归 subtitle，“字幕/文生图”仍归 subtitle-image-video）；新原生技能需修改后重新运行 sync 并保持 `opencode.json` 白名单同步；本次未跑真实 LLM 在线编辑/渲染端到端（受免费池/耗时/外部依赖约束），以确定性单测+CLI smoke+实机 `/api/skills` 覆盖。
 
 ## 3. P2 — 生态与长期
 
 ### P2-1 公共开源卫生检查
 
-- [ ] P2-1-1 新增 `scripts/audit-public.mjs`：扫描绝对家目录路径（`/Users/`、`/Volumes/`）、疑似密钥（复用 `.githooks/pre-commit` 规则）、仓库外路径引用、`npm pack --dry-run` 打包内容检查；先输出分级报告与白名单。
-- [ ] P2-1-2 接入 root `package.json`（`audit:public`）与 `.github/workflows/ci.yml`。
-- [ ] P2-1-3 验收：当前仓库扫描结果清零或逐项白名单说明；CI 绿。
+- [x] P2-1-1 新增 `scripts/audit-public.mjs`：扫描绝对家目录路径（`/Users/`、`/Volumes/`）、疑似密钥（复用 `.githooks/pre-commit` 规则）、仓库外路径引用、`npm pack --dry-run` 打包内容检查；先输出分级报告与白名单。
+- [x] P2-1-2 接入 root `package.json`（`audit:public`）与 `.github/workflows/ci.yml`。
+- [x] P2-1-3 验收：当前仓库扫描结果清零或逐项白名单说明；CI 绿。
+
+**P2-1 落地记录（2026-12-26，完成）**：
+- 改动：新增 `scripts/audit-public.mjs`（扫描 `git ls-files --cached --others --exclude-standard`，跳过 >2MB/二进制与 allowlist 文件本身；规则含 `secret-file`、`secret-key`（同 `.githooks/pre-commit` 的 `(oc_sk_|sk-)[A-Za-z0-9_-]{30,}`）、`home-path`（`/Users/`、`/Volumes/`）、`external-path`（`/opt`、`/Applications`、`/Library`、`/home`、`/root`、`/mnt`、`/usr/local` 边界匹配）、`npm pack --dry-run --json --ignore-scripts` 的 `pack-forbidden`/`pack-hygiene`（>50MB 或内部目录 `.superpowers/.githooks/.github/.opencode`）；代码/运行文件 error，文档/测试/示例 warn；支持 `--json`/`--strict`/`--skip-pack`/`--root`/`--help`）。新增 `scripts/audit-public.allowlist.json`（22 条分级白名单：docs/** 历史/本机说明、`.superpowers/**` 已跟踪旧状态文件、`.env.example`/`apps/server/.env.example` 注释、两个 web 测试的合成 `/Users/me` 夹具、`monthly-check.mjs`/`start.sh` 的可覆盖本机默认值、Blender/ffmpeg/Chrome/ComfyUI 的 OS 探测代码、`docker-compose.yml` 容器内 `/root/ComfyUI`、`npm pack` 私有包大小与内部目录）。修复真实命中：`apps/server/src/tts/tts-verify.ts` 改为从 cwd 上溯定位仓库并读 `FASTMETAL_HOME`，移除硬编码 `/Volumes/HD/...`；`scripts/watchdog-server.sh` 的 `APP_DIR` 改为脚本相对路径（可用 `OPENREEL_APP_DIR` 覆盖）；`skills/skill-routing.json` 的 `externalPack` 改为 `upstream:AI_FDE_Hub_Skills` 并重跑 sync；`AGENTS.md`/`skills/video-director/SKILL.md` 改为上游描述、`scripts/audio-enhance-evidence.mjs` 默认 `ffmpeg` 改为走 PATH。
+- 接入：root `package.json` 新增 `audit:public`；`.github/workflows/ci.yml` 的 `test` job 在 `verify:entries` 后新增 `pnpm audit:public` 步骤。
+- 验证：`node scripts/audit-public.mjs` 与 `node scripts/audit-public.mjs --strict` 均 exit 0：`OK: audit passed`，扫描 9131 文件、pack 9114 文件（packed 27.0MB / unpacked 158.7MB），0 active error / 0 active warning，全部剩余项已逐条 allowlist 说明；`ruby -e "require 'yaml'; YAML.load_file('.github/workflows/ci.yml')"` 成功；`git diff --check` exit 0。
+- 风险/未完成：远端 GitHub Actions 未在本地环境实际触发（未提交/推送），CI 绿灯需推送后确认；当前仅在本地等价执行了 audit 与 YAML 语法校验。`npm pack` 体积告警（私有包包含 icons 与工作区源码）按白名单保留，后续可加 `files` 字段；`.superpowers/...` 历史状态文件建议另行清理。
 
 ### P2-2 模板/社区资源规范
 
-- [ ] P2-2-1 定义模板目录规范：`templates/<id>/manifest.json`（id/标题/版本/画幅/素材来源/许可）+ `preview.png` + 可选 `skills/`；与 `apps/web` 模板库、`apps/cloud` 上传统一。
-- [ ] P2-2-2 云端（`apps/cloud`）增加审核字段与发布流程（draft/reviewed/published），沿用现有认证与 R2。
-- [ ] P2-2-3 验收：一个种子模板按规范打包/导入/上传测试通过。
+- [x] P2-2-1 定义模板目录规范：`templates/<id>/manifest.json`（id/标题/版本/画幅/素材来源/许可）+ `preview.png` + 可选 `skills/`；与 `apps/web` 模板库、`apps/cloud` 上传统一。
+- [x] P2-2-2 云端（`apps/cloud`）增加审核字段与发布流程（draft/reviewed/published），沿用现有认证与 R2。
+- [x] P2-2-3 验收：一个种子模板按规范打包/导入/上传测试通过。
+
+**P2-2 落地记录（2026-12-26，完成）**：
+- 改动：新增 `docs/template-format.md` 定义 `templates/<id>/{manifest.json,template.json,preview.png,skills/*.md}` 规范、`manifest` 必填字段（`id/title/version/aspect/source/license`）、bundle 格式（`formatVersion:1` + `manifest` + `template` + `preview` base64 PNG + `skills`）与云端生命周期；新增种子模板 `templates/seed-openreel-intro/`（manifest/template/640×360 真实 PNG preview/`skills/SKILL.md`）；新增 `scripts/template-pack.mjs` 支持 `validate`/`pack`/`import`/`smoke`（确定性 JSON、PNG 校验、路径防穿越、template.id 必须等于 manifest.id、skills 声明存在性校验、`smoke` 打包→导入→重打包一致性）；root `package.json` 新增 `templates:pack`、`templates:smoke`。
+- 云端：新增 `apps/cloud/src/templates/manifest.ts`（manifest/bundle/预览 PNG base64/技能路径校验，兼容裸 Template 上传并派生 manifest）与 `apps/cloud/src/templates/routes.ts`，从 `apps/cloud/src/index.ts` 拆出并挂载模板路由；`POST /templates` 需 `requireCreator` 认证、初始 `status:"draft"`、记录 `creatorId/createdBy/manifest/previewKey/previewUrl/skills`，重复 ID 409；`POST /templates/:id/review` 与 `POST /templates/:id/publish` 需登录 + `X-Reviewer` 头（CORS 允许头已加 `X-Reviewer`），`review` 支持 `approve`（draft→reviewed）与 `reject`（退回 draft + note），记录 `reviewedBy/reviewedAt/reviewNote/reviewDecision`；`publish` 仅允许 `reviewed→published`（否则 409），记录 `publishedBy/publishedAt`；公开 `GET /templates`/`GET /templates/:id` 只返回 `published`（旧数据无 status 兼容视为 published），`?status=draft|reviewed&mine=1` 仅返回本人记录，草稿仅创建者或 `X-Reviewer` 可读；`GET /templates/:id/preview` 从 R2 `previews/<id>.png` 返回 PNG；补充 `GET /templates/scriptable` 与 `/scriptable/:id`；`DELETE` 校验创建者所有权并删除记录/预览/技能文件（`builtin-` 前缀仍 403）；R2 键 `<id>.json`、`previews/<id>.png`、`template-skills/<id>/<rel>`。更新 `apps/cloud/README.md`。
+- Web 统一：`apps/web/src/services/template-cloud-service.ts` 新增 `buildTemplateManifest`/`buildTemplateBundle`（由 Template 派生 manifest：title/version/aspect 由 settings 计算/source `web-editor`/license `user-submitted`/preview null），`uploadTemplate` 改发 bundle 并附带 `localStorage` 匿名云身份头 `X-User-Id`/`X-Creator-Id`/`X-Creator-Handle`（持久化 `openreel.cloud.identity`），`deleteTemplate` 同样携带身份；新增 `apps/web/src/services/template-cloud-service.test.ts`；`SaveTemplateDialog` 无需改动接口即可上传草稿。
+- 验证：`node scripts/template-pack.mjs validate templates/seed-openreel-intro` 成功；`node scripts/template-pack.mjs smoke templates/seed-openreel-intro` → `OK: template pack/import smoke passed ... preview 1587 bytes, skills 1`；`cd apps/cloud && pnpm exec vitest run` → 2 files / 13 tests passed（新增 `src/templates/routes.test.ts` 3 tests：seed bundle 打包→上传 draft 公开隐藏→owner 可见→review 审核→publish→公开列表/preview/scriptable 可见、拒绝/所有权/builtin 保护、legacy 裸模板归一化）；`pnpm --filter cloud typecheck` exit 0；`pnpm --filter @openreel/web typecheck` exit 0；`cd apps/web && pnpm exec vitest run src/services/template-cloud-service.test.ts` → 3 tests passed。
+- 风险/说明：云端沿用现有 dev auth shim（信任 `X-User-Id`/`X-Creator-Id` 与 `X-Reviewer`），生产需替换为真实 JWT/cookie 与审核角色鉴权；Web 端目前无真实登录，使用 localStorage 匿名身份；Web 上传不带 preview（`preview:null`），R2 预览图目前仅 bundle 上传提供，如需 Web 缩略图后续补生成；服务端校验为轻量 schema 校验，不执行 Template 深度语义校验。
 
 ### P2-3 HTML/JavaScript 页面镜头（可选评估，不默认实施）
 
-- [ ] P2-3-1 设计 spike：在 `packages/core/src/creation` 或独立包里实现 `PageShot` 求值 → 用仓库现有 Playwright/Chromium 逐帧截屏，验证在 M6 32GB 上 10s 720p 的耗时与内存，并评估与 `frame(t)` 确定性契约的兼容。
-- [ ] P2-3-2 仅在 spike 证明收益且不影响主时间线时，作为创作素材/特效节点接入（服务端可选能力），不替换 FFmpeg/WebCodecs 主渲染路径。
-- [ ] P2-3-3 验收：基准数据（耗时/内存/失败率）+ 与现有渲染路径对比报告；无结论不进入实现。
+- [x] P2-3-1 设计 spike：在 `packages/core/src/creation` 或独立包里实现 `PageShot` 求值 → 用仓库现有 Playwright/Chromium 逐帧截屏，验证在 M6 32GB 上 10s 720p 的耗时与内存，并评估与 `frame(t)` 确定性契约的兼容。
+- [x] P2-3-2 仅在 spike 证明收益且不影响主时间线时，作为创作素材/特效节点接入（服务端可选能力），不替换 FFmpeg/WebCodecs 主渲染路径。
+- [x] P2-3-3 验收：基准数据（耗时/内存/失败率）+ 与现有渲染路径对比报告；无结论不进入实现。
+
+**P2-3 落地记录（2026-12-26，完成；结论不接入）**：
+- P2-3-1 改动：新增 `packages/core/src/creation/pageshot.ts`（独立实现，不复制 OpenFilm 代码）：`PageShotScene`/`PageShotKeyframe`/`PageShotFrame` 类型、`validatePageShotScene`、纯函数 `evaluatePageShot(scene, t)`（时间 clamp、keyframe 线性插值、`ease:"step"` 保持、非数值字段按前关键帧保持、每次返回深拷贝避免状态污染、禁止 NaN/Infinity）、`samplePageShotFrameTimes`（`i / fps` 无累计误差）、`serializePageShotFrame`（键排序确定性 JSON）、`createPageShotBridge` 与 `installPageShotBridge`（在页面 global 安装 `window.__pageShot.frame(t)` 并可恢复）；从 `packages/core/src/creation/index.ts` 导出；新增 `packages/core/src/creation/pageshot.test.ts` 8 tests。新增 `scripts/pageshot-spike.mjs`（Playwright `channel: "chrome"` headless 逐帧截屏 1280×720@24fps×10s=240 帧，页面通过 `window.__pageShot.frame(t)` 绘制 canvas，采集耗时、PNG 大小、失败率、JS 堆/Chrome RSS、重渲染哈希确定性；对照 FFmpeg `testsrc2`→libx264 veryfast 10s 720p24；输出 JSON 与 Markdown 报告），root `package.json` 新增 `pageshot:spike`。
+- P2-3-1/3 实测（M6 32GB，Chrome 159.0.8154.113 headless，Node v22.24.0）：PageShot 240 帧截屏 `captureMs=14779.61ms`（61.582ms/帧，16.24fps，含启动/设页总墙钟另计），失败率 0%（0/240），Chrome RSS 峰值 854.48MB，PNG 累计大小见报告，t=1s 截屏哈希与状态重渲染完全一致；FFmpeg 合成渲染 198.15ms（1211.2 fps）；PageShot 截屏耗时约为 FFmpeg 合成基线 74.59 倍。报告与数据：`docs/pageshot-spike-report.md`、`docs/perf-baseline/pageshot-spike.json`（完整机器/内存/CDP metrics/命令）。验证：`cd packages/core && pnpm exec vitest run src/creation/pageshot.test.ts` → 8 tests passed；`pnpm --filter @openreel/core typecheck` exit 0；`node scripts/pageshot-spike.mjs` exit 0。
+- P2-3-2 结论：spike 证明 PageShot 逐帧截屏比现有 FFmpeg 合成渲染慢约 75 倍且常驻 Chrome 内存峰值 854MB，不满足“证明收益且不影响主时间线”的接入条件，故**不实现接入**（不新增服务端可选节点，不修改主时间线/FFmpeg/WebCodecs 主渲染路径）；`pageshot.ts` 与单测仅保留为后续评估/确定性契约参考。
+- 风险/说明：FFmpeg 基线使用 `testsrc2` 合成源与 libx264 编码，页面镜头为 canvas 绘制 + PNG 截屏，两者视觉工作量不同，仅作捕获管线与现有原生渲染路径的量级对比；未测 WebCodecs/`canvas.toBlob` 直出路径；后续若推进需重新基准并证明收益。
+
+**P2 总体验证（2026-12-26）**：`cd apps/cloud && pnpm exec vitest run`（13 tests passed）、`cd apps/web && pnpm exec vitest run src/services/template-cloud-service.test.ts`（3 tests passed）、`cd packages/core && pnpm exec vitest run src/creation/pageshot.test.ts`（8 tests passed）、`pnpm --filter cloud typecheck`/`pnpm --filter @openreel/web typecheck`/`pnpm --filter @openreel/core typecheck` 均 exit 0、`pnpm verify:entries` 通过（780 文件/0 废弃路由）、`node scripts/audit-public.mjs --strict` exit 0（0 active error/warning，剩余 22 类白名单逐条说明）、`node scripts/sync-agent-skills.mjs --check` exit 0、`git diff --check` exit 0；`pnpm exec oxlint <P2 新文件/改动文件>` exit 0（已将 `apps/cloud/src/index.ts` CORS 正则改为 `endsWith`，消除既有 2 条 unicorn error；仅余 `__pageShot` 命名等风格 warning）。风险：远端 CI 未在本地触发，需推送后确认 `audit:public` 步骤绿灯。
 
 ## 4. 明确不做 / 不照搬
 

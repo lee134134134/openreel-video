@@ -4,7 +4,7 @@
   "skillSource": {
     "openCodeDir": ".opencode/skills",
     "canonicalDir": "skills/ai-fde-hub",
-    "externalPack": "/Users/lee/Desktop/AI_FDE_Hub_Skills",
+    "externalPack": "upstream:AI_FDE_Hub_Skills",
     "syncCommand": "node scripts/sync-agent-skills.mjs"
   },
   "rules": {
@@ -259,6 +259,143 @@
         "comfy_validate_workflow / comfy_auto_install_deps 证据",
         "不绕过 GPU 锁与白名单",
         "环境证据"
+      ]
+    },
+    "editing": {
+      "label": "剪辑 / 时间线编辑 / 项目版本",
+      "intents": [
+        "剪辑",
+        "时间线",
+        "编辑视频",
+        "裁剪",
+        "删片段",
+        "加镜头",
+        "变速",
+        "调色",
+        "音频混音",
+        "修改项目",
+        "转场"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "editing",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "项目或时间线状态、目标片段/轨道 ID",
+        "编辑目标与时长/画幅/fps/轨道约束",
+        "破坏性操作与保存确认边界"
+      ],
+      "outputContract": [
+        "隔离草稿单次原子提交并可用撤销回滚",
+        "修改后的状态与项目版本/冲突诊断证据",
+        "未支持特性走普通编辑器的说明"
+      ]
+    },
+    "subtitle": {
+      "label": "字幕制作 / 对齐 / 样式与烧录",
+      "intents": [
+        "字幕制作",
+        "制作字幕",
+        "生成字幕",
+        "加字幕",
+        "字幕对齐",
+        "字幕翻译",
+        "烧录字幕",
+        "字幕样式",
+        "srt",
+        "ass"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "subtitle",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "已审核文本或已有字幕/SRT/ASS、目标语言",
+        "时间基准（配音/音频时长）、画幅/字体/安全区",
+        "仅项目字幕还是成片烧录"
+      ],
+      "outputContract": [
+        "时间单调无重叠、最多两行、底部安全区的字幕",
+        "抽帧/look/ffprobe 验收证据与可回退 SRT/ASS",
+        "烧录不可用时显式报告降级，不静默跳过"
+      ]
+    },
+    "render": {
+      "label": "渲染 / 转码 / 合成 / 成片验收",
+      "intents": [
+        "渲染",
+        "导出",
+        "转码",
+        "合成",
+        "审片",
+        "look",
+        "eval",
+        "upscale",
+        "高清化",
+        "切片",
+        "切条",
+        "响度",
+        "降噪"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "render",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "素材与片段/音轨/字幕列表、输出画幅/分辨率/帧率",
+        "loudness/audioEnhance 预设或 false、字幕约束",
+        "是否允许覆盖/重跑/发布（默认否）"
+      ],
+      "outputContract": [
+        "render/videogen job id 与 state=done",
+        "ffprobe、look/eval checks 与 audio/loudness 证据",
+        "未通过不得称完成，不自动发布"
+      ]
+    },
+    "publish": {
+      "label": "发布 / 第三方平台分发与状态确认",
+      "intents": [
+        "发布",
+        "publish",
+        "上传到",
+        "YouTube",
+        "TikTok",
+        "Bilibili",
+        "抖音",
+        "小红书",
+        "视频号",
+        "快手",
+        "喜马拉雅"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "publish",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "已通过门禁的成片来源与平台 connector/账号",
+        "标题/描述/标签/隐私设置与目标平台",
+        "用户明确的发布确认与批量范围（默认单条）"
+      ],
+      "outputContract": [
+        "publish record id 与最新 status（含手动确认提示）",
+        "平台 URL/ID 仅来自真实返回，失败原因如实报告",
+        "凭据脱敏，不记录密钥；不自动发布/重试"
       ]
     }
   }

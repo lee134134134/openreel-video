@@ -130,6 +130,48 @@ describe("render argument builders", () => {
     expect(graph).toContain("[5:a]");
   });
 
+  it("applies audioEnhance before loudnorm and keeps loudness-only transcode output unchanged", () => {
+    const loudness = { targetLufs: -14, truePeakDb: -1, lra: 11 };
+    const plain = buildTranscodeArgs({ input: "in.mp4", output: "out.mp4", loudness });
+    expect(plain[plain.indexOf("-af") + 1]).toBe("loudnorm=I=-14:TP=-1:LRA=11,aresample=48000");
+
+    const enhanced = buildTranscodeArgs({
+      input: "in.mp4", output: "out.mp4", loudness, audioEnhance: "voice",
+    });
+    const af = enhanced[enhanced.indexOf("-af") + 1];
+    expect(af).toBe(
+      "highpass=f=80,afftdn=nr=12:nf=-35:tn=1,equalizer=f=220:t=q:w=1:g=-1.5,equalizer=f=3000:t=q:w=1.2:g=2.5,loudnorm=I=-14:TP=-1:LRA=11,aresample=48000",
+    );
+    expect(af.match(/afftdn=/g)).toHaveLength(1);
+    expect(af.match(/loudnorm=/g)).toHaveLength(1);
+    expect(af.indexOf("highpass")).toBeLessThan(af.indexOf("loudnorm"));
+
+    const enhanceOnly = buildTranscodeArgs({ input: "in.mp4", output: "out.mp4", audioEnhance: "denoise" });
+    expect(enhanceOnly[enhanceOnly.indexOf("-af") + 1]).toBe("afftdn=nr=12:nf=-35:tn=1,aresample=48000");
+  });
+
+  it("applies audioEnhance once to the assembled mix before loudnorm", () => {
+    const args = buildAssembleArgs({
+      output: "joined.mp4", width: 640, height: 360, fps: 24,
+      segments: [
+        { path: "a.png", durationSec: 2, audioPath: "voice.wav" },
+        { path: "b.png", durationSec: 2 },
+      ],
+      audioTracks: [{ fileRef: "music.mp3", volume: 0.2, role: "bgm" }],
+      subtitleMode: "none",
+      loudness: { targetLufs: -14, truePeakDb: -1, lra: 11 },
+      audioEnhance: "voice",
+    });
+    const graph = args[args.indexOf("-filter_complex") + 1];
+    expect(graph).toContain(
+      "[amixout]highpass=f=80,afftdn=nr=12:nf=-35:tn=1,equalizer=f=220:t=q:w=1:g=-1.5,equalizer=f=3000:t=q:w=1.2:g=2.5,loudnorm=I=-14:TP=-1:LRA=11,aresample=48000[aout]",
+    );
+    expect(graph.match(/afftdn=/g)).toHaveLength(1);
+    expect(graph.match(/loudnorm=/g)).toHaveLength(1);
+    // Every audio source is above the final chain; no per-input enhance filters.
+    expect(graph.indexOf("sidechaincompress")).toBeLessThan(graph.indexOf("afftdn="));
+  });
+
   it("returns no filter for static slides and subtle moves for legacy motions", () => {
     expect(motionZoomPan("static", 60, 640, 360, 30)).toBe("");
     expect(motionZoomPan(undefined, 60, 640, 360, 30)).toBe("");

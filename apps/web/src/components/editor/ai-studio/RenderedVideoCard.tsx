@@ -1,4 +1,4 @@
-import { useEffect, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { AlertCircle, RotateCcw } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { SUBTITLE_STYLE_PRESETS } from "@openreel/core";
@@ -10,6 +10,8 @@ import { useUIStore } from "../../../stores/ui-store";
 import { useServerChatStore } from "../../../stores/server-chat-store";
 import { toast } from "../../../stores/notification-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { MediaReviewPanel } from "./MediaReviewPanel";
+import { copyTextToClipboard } from "./media-review-format";
 
 interface JobAssets {
   characters: Array<{ id: string; name: string; appearance: string; anchorUrl?: string }>;
@@ -35,6 +37,28 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(job.publishRendition ?? null);
   const [clips, setClips] = useState<VideogenClipRendition[]>([]);
   const [assets, setAssets] = useState<JobAssets | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoTimeSec, setVideoTimeSec] = useState(0);
+  const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [reviewCounts, setReviewCounts] = useState({ total: 0, open: 0, fixed: 0, verified: 0 });
+  const fps = Number(job.eval?.metrics?.fps || job.plan?.options?.fps || 24) || 24;
+  const resolveSceneContext = useCallback((timeSec: number) => {
+    const scenes = job.plan?.scenes ?? [];
+    if (!scenes.length) return {};
+    let cursor = 0;
+    for (let i = 0; i < scenes.length; i += 1) {
+      const dur = Math.max(0.1, Number(scenes[i]?.durationSec) || 3);
+      if (timeSec < cursor + dur || i === scenes.length - 1) {
+        const snippet = String(scenes[i]?.narration || scenes[i]?.subtitle || "").trim();
+        return {
+          segmentIndex: i,
+          contextText: snippet ? snippet.slice(0, 120) : undefined,
+        };
+      }
+      cursor += dur;
+    }
+    return {};
+  }, [job.plan?.scenes]);
   useEffect(() => setEvalReport(job.eval), [job.eval]);
   useEffect(() => {
     setReviewStatus(job.reviewStatus ?? "pending");
@@ -72,6 +96,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
       <div className="relative">
         <video
           key={reloadKey}
+          ref={videoRef}
           src={url}
           poster={poster ?? undefined}
           crossOrigin="anonymous"
@@ -79,7 +104,19 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           playsInline
           preload="metadata"
           className="aspect-video w-full bg-stage-bg object-contain"
-          onLoadedData={(event) => setPoster(capturePoster(event.currentTarget) ?? poster)}
+          onLoadedMetadata={(event) => {
+            if (Number.isFinite(event.currentTarget.duration)) {
+              setVideoDurationSec(event.currentTarget.duration);
+            }
+          }}
+          onLoadedData={(event) => {
+            if (Number.isFinite(event.currentTarget.duration)) {
+              setVideoDurationSec(event.currentTarget.duration);
+            }
+            setPoster(capturePoster(event.currentTarget) ?? poster);
+          }}
+          onTimeUpdate={(event) => setVideoTimeSec(event.currentTarget.currentTime || 0)}
+          onSeeked={(event) => setVideoTimeSec(event.currentTarget.currentTime || 0)}
           onError={() => setFailed(true)}
         />
         {failed ? (
@@ -194,6 +231,11 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           <div className="flex items-center justify-between gap-2">
             <div className="text-[10px] font-medium text-fg-muted">
               480p 审片审核 · {reviewStatus === "approved" ? "已通过" : reviewStatus === "rejected" ? "已驳回" : "待审核"}
+              {reviewCounts.open > 0 ? (
+                <span className="ml-1 rounded bg-red-500/15 px-1 py-0.5 text-[9px] text-red-500 dark:text-red-400">
+                  待改 {reviewCounts.open} 帧
+                </span>
+              ) : null}
             </div>
             {job.reviewedAt ? (
               <span className="shrink-0 text-[9px] text-fg-muted">{new Date(job.reviewedAt).toLocaleString()}</span>
@@ -241,6 +283,35 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             </div>
           ) : null}
         </div>
+        <MediaReviewPanel
+          targetType="video"
+          targetId={job.id}
+          title={title}
+          fps={fps}
+          metaSummary={`${job.plan?.options?.resolution ?? 480}p 审片版 · ${Math.round(fps)}fps`}
+          currentTimeSec={videoTimeSec}
+          durationSec={videoDurationSec || job.durationSec || job.plan?.estimatedDurationSec || 0}
+          getCurrentTime={() => videoRef.current?.currentTime ?? videoTimeSec}
+          seekTo={(sec) => {
+            if (videoRef.current) {
+              videoRef.current.currentTime = sec;
+              videoRef.current.pause();
+            }
+            setVideoTimeSec(sec);
+          }}
+          pause={() => videoRef.current?.pause()}
+          resolveContext={resolveSceneContext}
+          onCountsChange={setReviewCounts}
+          onSendToAi={(exportText) => {
+            setQuote({ jobId: job.id, title });
+            void copyTextToClipboard(exportText).then((ok) => {
+              toast.success(
+                "已引用该视频并准备修改清单",
+                ok ? "问题清单已复制，直接粘贴到 AI 对话框发送即可。" : "请点击「一键复制全部问题」粘贴到对话框。",
+              );
+            });
+          }}
+        />
         {job.plan?.scenes?.length ? (
           <div className="mt-2 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="镜头控制">
             <div className="mb-1 text-[10px] font-medium text-fg-muted">镜头控制（锁定/单镜重生成）</div>

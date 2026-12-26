@@ -94,10 +94,24 @@ describe("look pure parsers", () => {
       ],
     } as never;
     const issues = checkPlanStructure(plan as never);
-    expect(issues.map((issue) => issue.code)).toEqual(["plan-structure", "plan-structure", "plan-structure"]);
+    expect(issues.every((issue) => issue.code === "plan-structure")).toBe(true);
     expect(issues.some((issue) => issue.message.includes("时长无效"))).toBe(true);
     expect(issues.some((issue) => issue.message.includes("缺少旁白"))).toBe(true);
     expect(issues.some((issue) => issue.message.includes("序号重复"))).toBe(true);
+    expect(issues.some((issue) => issue.message.includes("不连续"))).toBe(true);
+  });
+
+  it("flags narration drift and too-short scene gaps", () => {
+    const issues = checkPlanStructure({
+      scenes: [
+        { index: 0, narration: "这是一个很长很长很长很长很长很长的旁白", durationSec: 1.8 },
+        { index: 1, narration: "短", durationSec: 4 },
+        { index: 2, narration: "ok", durationSec: 0.1 },
+      ],
+    } as never);
+    expect(issues.some((issue) => issue.message.includes("口播赶读"))).toBe(true);
+    expect(issues.some((issue) => issue.message.includes("长静默/漂移"))).toBe(true);
+    expect(issues.some((issue) => issue.message.includes("时长过短"))).toBe(true);
   });
 });
 
@@ -121,6 +135,7 @@ describe("lookVideoFile (FFmpeg fixtures)", () => {
       ffprobePath: "ffprobe",
       outputDir: path.join(dir, "look"),
       count: 12,
+      audioEnhance: "voice",
     });
     expect(result.ok).toBe(true);
     expect(result.issues).toEqual([]);
@@ -132,6 +147,13 @@ describe("lookVideoFile (FFmpeg fixtures)", () => {
     const firstLuma = result.frames.find((frame) => frame.timeSec === result.frameTimes[0])?.meanLuma;
     expect(typeof firstLuma === "number" ? firstLuma : 0).toBeGreaterThan(0);
     expect(result.loudness?.withinTarget).toBe(true);
+    expect(result.checks.find((check) => check.name === "audio_signal")?.passed).toBe(true);
+    expect(typeof result.audio?.noiseFloorDb).toBe("number");
+    expect(typeof result.audio?.rmsLevelDb).toBe("number");
+    expect(result.audio?.spectrumPath && fs.existsSync(result.audio.spectrumPath)).toBe(true);
+    expect(result.audio?.enhanced?.preset).toBe("voice");
+    expect(result.audio?.enhanced?.filter).toContain("afftdn=");
+    expect(typeof result.audio?.enhanced?.noiseFloorDb).toBe("number");
   }, 90_000);
 
   it.skipIf(!ffmpegReady)("flags white flash, long still, duplicate frames and black spans", async () => {

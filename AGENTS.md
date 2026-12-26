@@ -26,8 +26,8 @@
 
 ## Skill 插件配置（必须）
 
-- **OpenCode 项目技能源**：`.opencode/skills/<skill-id>/SKILL.md`。AI FDE Hub 7 个技能（`ai-fde-hub-master`、`article-research-writer`、`article-to-spoken-script`、`article-to-video-script`、`content-repurposing`、`technical-validation`、`quality-gate`）取自 `skills/ai-fde-hub/`，与 `/Users/lee/Desktop/AI_FDE_Hub_Skills` 原样一致；修改 `skills/ai-fde-hub/` 后运行 `node scripts/sync-agent-skills.mjs` 同步，CI/提交前用 `node scripts/sync-agent-skills.mjs --check` 校验。
+- **OpenCode 项目技能源**：`.opencode/skills/<skill-id>/SKILL.md` 共 11 个：AI FDE Hub 7 个（`ai-fde-hub-master`、`article-research-writer`、`article-to-spoken-script`、`article-to-video-script`、`content-repurposing`、`technical-validation`、`quality-gate`）取自 `skills/ai-fde-hub/`，与上游 `AI_FDE_Hub_Skills` 技能包原样一致；原生操作技能 4 个（`editing`、`subtitle`、`render`、`publish`）取自 `skills/{editing,subtitle,render,publish}/SKILL.md`。修改后运行 `node scripts/sync-agent-skills.mjs` 同步，CI/提交前用 `node scripts/sync-agent-skills.mjs --check` 校验。
 - **工作流路由配置**：`skills/skill-routing.json`。AI 自己按工作流在调用任何执行工具前用 `skill` 工具加载对应技能（始终先 `ai-fde-hub-master`），并把 `已加载技能` 写入任务契约与交付证据。
 - **输入/输出控制**：按所加载技能声明的输入清单补全素材/参数，按输出格式、禁止项与门禁（`quality-gate`、`technical-validation`）产出；不得跳过技能直接生成或发布。
-- **权限白名单**：`opencode.json` 中 `video-director` 的 `skill` 权限仅允许上述 7 个技能；新增技能时同步权限白名单、`skills/skill-routing.json` 与 `.opencode/skills/`。
-- **路由摘要**：文章 → `article-research-writer`；口播稿/TTS → `article-to-spoken-script`；剧本/视频/字幕 → `article-to-video-script`；多平台分发 → `content-repurposing`；技术核验 → `technical-validation`；发布前门禁 → `quality-gate`。
+- **权限白名单**：`opencode.json` 中 `video-director` 的 `skill` 权限仅允许上述 11 个技能；新增技能时同步权限白名单、`skills/skill-routing.json`、`scripts/sync-agent-skills.mjs` 与 `.opencode/skills/`。
+- **路由摘要**：文章 → `article-research-writer`；口播稿/TTS → `article-to-spoken-script`；剧本/视频/文生图 → `article-to-video-script`；多平台分发 → `content-repurposing`；剪辑/时间线/项目版本 → `editing`；字幕制作/烧录 → `subtitle`；渲染/转码/审片/成片验收 → `render`；平台发布/状态确认 → `publish`；技术核验 → `technical-validation`；发布前门禁 → `quality-gate`。

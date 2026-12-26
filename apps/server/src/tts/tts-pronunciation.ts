@@ -41,6 +41,8 @@ export function loadPronunciationMap(): Array<[string, string]> {
   return entries.length ? entries : DEFAULT_PRONUNCIATION;
 }
 
+import { ensureTerminalPunctuationForSpeech, toSpokenNarration } from "./spoken-text";
+
 export function applyPronunciationMap(text: string): string {
   let out = String(text ?? "");
   for (const [from, to] of loadPronunciationMap()) {
@@ -50,4 +52,11 @@ export function applyPronunciationMap(text: string): string {
     out = out.replace(new RegExp(`(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`, "gi"), to);
   }
   return out;
+}
+
+/** Shared TTS pre-processing pipeline: pronunciation map -> spoken normalization -> terminal punctuation. */
+export function prepareSpokenNarration(raw: string): string {
+  const input = String(raw ?? "").trim();
+  if (!input) return "";
+  return ensureTerminalPunctuationForSpeech(toSpokenNarration(applyPronunciationMap(input)).trim());
 }

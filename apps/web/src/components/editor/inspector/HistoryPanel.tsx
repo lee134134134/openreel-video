@@ -20,6 +20,7 @@ import { ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { ToolcraftText as Text } from "@openreel/ui";
 import { ToolcraftTextInputControl } from "@openreel/ui";
 import { useProjectStore } from "../../../stores/project-store";
+import { ProjectVersionPanel } from "./ProjectVersionPanel";
 import type { HistorySnapshot } from "@openreel/core";
 
 interface DisplayEntry {
@@ -33,7 +34,7 @@ interface DisplayEntry {
 }
 
 export const HistoryPanel: React.FC = () => {
-  const { actionHistory, undo, redo, canUndo, canRedo, clipUndoStack, clipRedoStack } = useProjectStore();
+  const { actionHistory, undo, redo, canUndo, canRedo, clipUndoStack, clipRedoStack, project } = useProjectStore();
   const [combinedHistory, setCombinedHistory] = useState<DisplayEntry[]>([]);
   const [snapshots, setSnapshots] = useState<HistorySnapshot[]>([]);
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -252,6 +253,8 @@ export const HistoryPanel: React.FC = () => {
           </div>
         )}
       </div>
+
+      <ProjectVersionPanel projectId={project?.id} />
 
       <div className="flex-1 overflow-y-auto">
         {combinedHistory.length === 0 ? (

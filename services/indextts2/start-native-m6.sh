@@ -31,7 +31,8 @@ if [ ! -x "$PY" ]; then
   exit 1
 fi
 
-export INDEXTTS2_DEVICE="${INDEXTTS2_DEVICE:-mps}"
+# auto: prefer MPS on M6, serve.py will auto-fallback to CPU on MPS OOM.
+export INDEXTTS2_DEVICE="${INDEXTTS2_DEVICE:-auto}"
 export INDEXTTS2_MODEL_DIR="${INDEXTTS2_MODEL_DIR:-$DIR/checkpoints}"
 export INDEXTTS2_CFG_PATH="${INDEXTTS2_CFG_PATH:-$DIR/checkpoints/config.yaml}"
 export INDEXTTS2_VOICES_DIR="${INDEXTTS2_VOICES_DIR:-$DIR/voices}"

@@ -7,6 +7,7 @@ import type { PluginContext } from "./context";
 import type { LlmChatRequest, LlmChatResult, LlmProviderConfig, LlmStreamChunk } from "./llm-protocol";
 import type { VideogenScenePlan, VideogenClip, VideogenInputValues } from "./videogen";
 import type { PublishRequest, PublishResult, PublishCredentials, PublishStatus } from "./publish";
+import type { AudioEnhanceSetting } from "./render";
 
 /* ---------------------------------- LLM ---------------------------------- */
 
@@ -44,6 +45,8 @@ export interface TtsSynthesisOptions {
   promptText?: string;
   /** Target language name, e.g. "Chinese" / "English" / "Auto". */
   language?: string;
+  /** Optional local FFmpeg cleanup preset applied to the final merged audio. */
+  audioEnhance?: AudioEnhanceSetting;
   /**
    * Optional progress callback for long syntheses: number of text chunks
    * finished and the total chunk count. Adapters that split the text report

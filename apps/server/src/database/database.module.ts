@@ -22,6 +22,16 @@ CREATE TABLE IF NOT EXISTS projects (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_versions (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  source TEXT NOT NULL,
+  snapshot TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_versions_project_version ON project_versions(project_id, version);
+CREATE INDEX IF NOT EXISTS idx_project_versions_project_created ON project_versions(project_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS uploads (
   id TEXT PRIMARY KEY,
   filename TEXT NOT NULL,
@@ -222,6 +232,25 @@ CREATE TABLE IF NOT EXISTS reference_analyses (
   updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_reference_analyses_created ON reference_analyses(created_at);
+CREATE TABLE IF NOT EXISTS media_review_items (
+  id TEXT PRIMARY KEY,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  round INTEGER NOT NULL DEFAULT 1,
+  time_sec DOUBLE PRECISION NOT NULL,
+  end_sec DOUBLE PRECISION,
+  frame INTEGER,
+  fps DOUBLE PRECISION,
+  segment_index INTEGER,
+  context_text TEXT,
+  category TEXT NOT NULL DEFAULT '其他',
+  note TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_review_items_target
+  ON media_review_items(target_type, target_id, round, time_sec);
 `;
 
 /**

@@ -62,9 +62,51 @@ node skills/video-pipeline/scripts/doctor.mjs --profile m4-24gb --strict
 node skills/video-pipeline/scripts/doctor.mjs --json
 ```
 
+Agent/脚本统一入口：`node bin/openreel.mjs doctor --json`（转发 `doctor.mjs`，stdout
+为纯 JSON，可被 AI Studio/脚本消费）；`openreel look <job|video>` 调 `/api/render/look`
+（本地文件先上传 `/api/uploads`，job id 或 `/api/files/...` 直接传入），`openreel render <job>`
+查询 `/api/render/jobs/<id>`，`openreel media probe <file>` 本地 ffprobe。默认服务
+`http://127.0.0.1:4000`，用 `--server` 或 `OPENREEL_SERVER_URL` 覆盖；服务不可达时退出码 1 并提示启动服务。
+CLI smoke：`pnpm cli:smoke`。完整用法见 `docs/AGENT-GUIDE.md`。
+
 检查项：Node 版本、平台/架构/内存、ComfyUI 可达性与设备、启动参数、Checkpoint、
 视频模型、核心/可选节点、indexTTS2、FFmpeg、磁盘、本地 skills、ComfyUI 目录。
 **只读**，不下载、不启动、不修改。
+
+## 模型完整性（`models.lock`）
+
+```bash
+# 校验本地模型哈希/大小/缺失（默认 verify；失败退出码 1，--json 纯 JSON）
+node skills/video-pipeline/scripts/models-lock.mjs verify --json
+# 仅在批准的模型安装/升级后重新生成清单
+node skills/video-pipeline/scripts/models-lock.mjs generate
+node scripts/models-lock-smoke.mjs   # fixture：篡改/缺失/改大小检出
+```
+
+- 覆盖 ComfyUI `models/**`（checkpoint/VAE/upscaler/ControlNet/IP-Adapter/LTX/T5 等）
+  与 `services/{whisper,mediapipe,motion}/models`、`services/indextts2/checkpoints`；
+  清单内路径 token 为 `${COMFYUI_DIR}/...` 与 `${REPO_ROOT}/...`，不含绝对家目录。
+- 下载/安装仍只允许走 `node skills/video-pipeline/scripts/bootstrap.mjs --only=<id> --yes`
+  （hf-mirror / aria2c 流程）；禁止手写 `curl`/`git clone`/`pip install` 拉模型。
+- 校验报 `missing` 或 `mismatches`（`size`/`sha256`）时先停下排查，不得继续生成/发布。
+
+## 音频后处理（`audioEnhance`，纯本地 FFmpeg）
+
+- 可用入口：`/api/tts/synthesize`、`/api/tts/jobs`（最终合并 MP3 在 `loudnorm` 前）、
+  `/api/render/transcode`、`/api/render/assemble`（分块渲染仅在 concat 后施加一次）、
+  `/api/render/look`（只读预览 `enhanced` 统计）。
+- 预设：`voice`（`true` 等价，默认；highpass 80 + afftdn nr=12 nf=-35 + EQ 220Hz -1.5dB /
+  3kHz +2.5dB）、`voice-strong`（更强降噪 + 3kHz/6.5kHz）、`denoise`（仅 afftdn；
+  不改频响，注意保留低频时使用）。对象可覆盖 `noiseReduction`/`noiseFloorDb`/
+  `highpassHz`/`equalizer`（≤8 段）；越界值被忽略（不静默截断）。
+- 报告：`LookVideoResult.audio` 与 `VideoEvalReport.audio` 暴露 `noiseFloorDb`/
+  `rmsLevelDb`/`peakLevelDb`/`spectrumPath`/`spectrumUrl`（`astats` + `showspectrumpic`），
+  有音频时 checks 增加 `audio_signal`；Look 传 `audioEnhance` 额外返回 `enhanced` 前后对比。
+- 证据脚本：`pnpm audio:evidence`（生成确定性带噪样本、raw / voice-only / voice /
+  voice-strong / denoise 的 `ebur128` + `astats` + 频谱 PNG + 可试听 MP3/WAV 与
+  `evidence.json`，默认输出 `/tmp/openreel-audio-enhance-evidence`）。
+- 视觉/抠像/人脸/美体 action 评估（P1-3-2）见 `docs/local-media-vision-actions.md`：
+  当前仅设计，不新增模型或生产 action。
 
 ## 依赖按需更新
 

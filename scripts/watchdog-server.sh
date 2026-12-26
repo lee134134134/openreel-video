@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -u
-APP_DIR="/Volumes/HD/ai/Video-ai"
+APP_DIR="${OPENREEL_APP_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
 LOG="/tmp/openreel-server-watchdog.log"
 mkdir -p "$(dirname "$LOG")"
 while true; do

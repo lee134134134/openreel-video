@@ -65,24 +65,43 @@ export function textSimilarity(expected: string, actual: string): number {
   return total === 0 ? 0 : (2 * inter) / total;
 }
 
-function pythonCandidates(): string[] {
+function findRepoRoot(start: string): string | null {
+  let dir = path.resolve(start);
+  for (let i = 0; i < 6; i += 1) {
+    if (fs.existsSync(path.join(dir, "services", "indextts2"))) return dir;
+    const parent = path.dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return null;
+}
+
+export function pythonCandidates(cwd: string = process.cwd()): string[] {
   const out: string[] = [];
   const envPy = String(process.env.INDEXTTS2_VERIFY_PYTHON ?? "").trim();
   if (envPy) out.push(envPy);
-  // Common layouts: cwd=repo root, cwd=apps/server, or cwd=apps.
+  // Common layouts: cwd=repo root, cwd=apps/server, or cwd=apps; cwd can also
+  // live outside the repo (unit tests, packaged installs).
   const rels = [
     "services/indextts2/.venv/bin/python",
     "../services/indextts2/.venv/bin/python",
     "../../services/indextts2/.venv/bin/python",
   ];
   for (const rel of rels) {
-    const p = path.resolve(process.cwd(), rel);
+    const p = path.resolve(cwd, rel);
     if (fs.existsSync(p)) out.push(p);
   }
-  // Absolute fallback for this workspace.
-  const abs = "/Volumes/HD/ai/Video-ai/services/indextts2/.venv/bin/python";
-  if (fs.existsSync(abs)) out.push(abs);
-  if (fs.existsSync("/Volumes/HD/FastMetal/.venv/bin/python")) out.push("/Volumes/HD/FastMetal/.venv/bin/python");
+  const root = findRepoRoot(cwd);
+  if (root) {
+    const local = path.join(root, "services", "indextts2", ".venv", "bin", "python");
+    if (fs.existsSync(local)) out.push(local);
+  }
+  // Optional sibling stack (e.g. FastMetal checked out next to this repo).
+  const fastmetalHome = String(process.env.FASTMETAL_HOME ?? "").trim();
+  if (fastmetalHome) {
+    const py = path.join(fastmetalHome, ".venv", "bin", "python");
+    if (fs.existsSync(py)) out.push(py);
+  }
   out.push("python3");
   return [...new Set(out)];
 }

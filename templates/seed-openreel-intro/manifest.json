@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "seed-openreel-intro",
+  "title": "OpenReel 通用开场模板",
+  "version": "1.0.0",
+  "aspect": "16:9",
+  "source": "openreel-templates",
+  "license": "MIT",
+  "description": "16:9 10 秒开场模板：标题占位文本 + 背景轨道，可替换频道名/标题后直接用于 YouTube 或横版视频。",
+  "category": "youtube",
+  "tags": ["intro", "seed", "16:9", "title"],
+  "author": "OpenReel",
+  "preview": "preview.png",
+  "skills": ["skills/SKILL.md"],
+  "createdAt": "2026-12-26T00:00:00.000Z"
+}

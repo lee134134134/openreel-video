@@ -4,6 +4,7 @@ import * as https from "node:https";
 import * as path from "node:path";
 import type { PluginContext, TtsAdapter, TtsClipResult, TtsSynthesisOptions, TtsVoice } from "@openreel/plugin-sdk";
 import { run } from "../render/ffmpeg.utils";
+import { buildAudioEnhanceFilter, type AudioEnhanceSetting } from "../render/audio-enhance.util";
 import type { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { chunkCacheKey, splitTtsChunks } from "./tts-chunking";
 import type { TtsChunkCache } from "./tts-chunk-cache";
@@ -333,11 +334,12 @@ function cacheIdentity(payload?: Record<string, unknown>): string {
   const promptWav = typeof payload?.promptWav === "string" ? payload.promptWav : "";
   let ref = promptWav;
   if (promptWav && !/^(https?|data):/.test(promptWav)) {
+    const statTarget = hostPathForReference(promptWav) ?? promptWav;
     try {
-      const stat = fs.statSync(promptWav);
+      const stat = fs.statSync(statTarget);
       ref = `${promptWav}@${stat.size}:${Math.round(stat.mtimeMs)}`;
     } catch {
-      // Unreadable path: fall back to the path alone.
+      // Unreadable path: fall back to the path alone (use INDEXTTS2_VOICE_REVISION to bust).
     }
   }
   const revision = process.env.INDEXTTS2_VOICE_REVISION ?? "";
@@ -723,7 +725,7 @@ export class IndexTts2Adapter implements TtsAdapter {
 
       throwIfAborted(signal);
       const mp3Path = path.join(out.dir, `${out.basename}.mp3`);
-      const merged = await concatValidated(parts, mp3Path);
+      const merged = await concatValidated(parts, mp3Path, options.audioEnhance);
 
       let audioPath = mp3Path;
       if (options.format === "wav") {
@@ -1108,18 +1110,25 @@ function partPath(output: string): string {
   return ext ? `${output.slice(0, -ext.length)}.part${ext}` : `${output}.part`;
 }
 
+/** Final merge filter chain: optional local cleanup/EQ, then loudnorm once. */
+export function buildTtsConcatFilter(audioEnhance?: AudioEnhanceSetting): string {
+  const enhance = buildAudioEnhanceFilter(audioEnhance);
+  return [enhance, "loudnorm=I=-16:TP=-1.5:LRA=11"].filter(Boolean).join(",");
+}
+
 /** Concatenate validated segments into a temp file, validate, then rename into
  * place. A crash mid-merge leaves only the `.part` file, never a truncated MP3
  * at the final path that a resume could mistake for finished audio. */
 async function concatValidated(
   inputs: SynthesizedPart[],
   output: string,
+  audioEnhance?: AudioEnhanceSetting,
 ): Promise<ReturnType<typeof validateMergedAudio>> {
   const part = partPath(output);
   try {
     // The pauses are real audio, so the merged duration must include them.
     const pausesMs = inputs.slice(0, -1).map((input) => joinPauseMs(input.text));
-    await concatMp3s(inputs.map((input) => input.file), pausesMs, part);
+    await concatMp3s(inputs.map((input) => input.file), pausesMs, part, audioEnhance);
     const pauseSec = pausesMs.reduce((sum, ms) => sum + ms, 0) / 1000;
     const expectedSec = inputs.reduce((sum, input) => sum + input.durationSec, 0) + pauseSec;
     const merged = validateMergedAudio(await inspectAudio(part), expectedSec);
@@ -1154,7 +1163,12 @@ async function silenceMp3(ms: number, dir: string): Promise<string> {
 /** Concatenate validated MP3 segments (with a prosodic pause at each join) and
  * level the whole clip once, so per-segment loudness differences cannot leave
  * audible steps at the joins. */
-async function concatMp3s(inputs: string[], pausesMs: readonly number[], output: string): Promise<void> {
+async function concatMp3s(
+  inputs: string[],
+  pausesMs: readonly number[],
+  output: string,
+  audioEnhance?: AudioEnhanceSetting,
+): Promise<void> {
   if (!inputs.length) throw new Error("indexTTS2 没有可合并的语音分段");
   const dir = path.dirname(inputs[0]);
   const listPath = `${output}.concat.txt`;
@@ -1179,7 +1193,7 @@ async function concatMp3s(inputs: string[], pausesMs: readonly number[], output:
       [
         "-y", "-hide_banner", "-f", "concat", "-safe", "0", "-i", listPath,
         "-ar", "48000", "-ac", "1", "-c:a", "libmp3lame", "-b:a", MP3_BITRATE,
-        "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", output,
+        "-af", buildTtsConcatFilter(audioEnhance), output,
       ],
       { command: ffmpegPath, timeoutSec: 600 },
     );

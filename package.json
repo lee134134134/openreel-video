@@ -23,6 +23,7 @@
     "verify:tts": "node scripts/verify/tts.mjs",
     "verify:perf": "node scripts/verify/perf.mjs",
     "verify:entries": "node scripts/check-entry-inventory.mjs",
+    "audit:public": "node scripts/audit-public.mjs",
     "factory": "node scripts/factory.mjs",
     "typecheck": "pnpm -r typecheck",
     "clean": "pnpm -r clean",
@@ -38,7 +39,18 @@
     "docker:logs": "docker compose logs -f --tail=100",
     "docker:rebuild": "docker compose build && docker compose up -d",
     "dev:services": "docker compose up -d postgres indextts2 && docker compose stop web server",
-    "verify:stress": "node scripts/verify/stress.mjs"
+    "verify:stress": "node scripts/verify/stress.mjs",
+    "cli:smoke": "node scripts/cli-smoke.mjs",
+    "models:lock": "node skills/video-pipeline/scripts/models-lock.mjs generate",
+    "models:verify": "node skills/video-pipeline/scripts/models-lock.mjs verify",
+    "models:smoke": "node scripts/models-lock-smoke.mjs",
+    "audio:evidence": "node scripts/audio-enhance-evidence.mjs",
+    "templates:pack": "node scripts/template-pack.mjs",
+    "templates:smoke": "node scripts/template-pack.mjs smoke templates/seed-openreel-intro",
+    "pageshot:spike": "node scripts/pageshot-spike.mjs"
+  },
+  "bin": {
+    "openreel": "bin/openreel.mjs"
   },
   "keywords": [
     "video-editor",

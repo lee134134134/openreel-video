@@ -10,18 +10,29 @@ export class ProjectsController {
     return this.projects.list();
   }
 
+  @Get(":id/versions")
+  listVersions(@Param("id") id: string): unknown {
+    return this.projects.listVersions(id);
+  }
+
+  @Post(":id/versions/:version/restore")
+  restoreVersion(@Param("id") id: string, @Param("version") version: string): unknown {
+    const parsed = Number(version);
+    return this.projects.restoreVersion(id, parsed).then((row) => row ?? { error: "not_found" });
+  }
+
   @Get(":id")
   get(@Param("id") id: string): unknown {
     return this.projects.get(id) ?? { error: "not_found" };
   }
 
   @Post()
-  create(@Body() body: { id?: string; title: string; data?: unknown }): unknown {
+  create(@Body() body: { id?: string; title: string; data?: unknown; source?: string }): unknown {
     return this.projects.create(body);
   }
 
   @Put(":id")
-  update(@Param("id") id: string, @Body() body: { title?: string; data?: unknown }): unknown {
+  update(@Param("id") id: string, @Body() body: { title?: string; data?: unknown; baseVersion?: number; source?: string }): unknown {
     return this.projects.update(id, body) ?? { error: "not_found" };
   }
 

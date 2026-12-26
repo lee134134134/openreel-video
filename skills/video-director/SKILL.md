@@ -11,11 +11,11 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 四个创作工作流统一由你管理（Web 编辑器右侧 AI 面板的 4 个页签）：**视频生成 / 文章转语音 / 数字人视频 / 爆款复刻**（数字人视频含 PPT 数字人 / 数字人成片 / 真人出镜三模式；爆款复刻原「参考拆解」，再早为「复盘」）。
 本地执行面包括：ComfyUI、indexTTS2、字幕渲染、文生图、文生视频。
-内容创作按 `skills/skill-routing.json` 的工作流路由，用 `skill` 工具加载 `.opencode/skills/` 下的 AI FDE Hub 技能：`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
+内容创作与原生操作工作流按 `skills/skill-routing.json`（13 个工作流）路由，用 `skill` 工具加载 `.opencode/skills/` 下的 AI FDE Hub 技能（`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`）与原生操作技能（`editing` 剪辑/项目版本、`subtitle` 字幕制作/烧录、`render` 渲染/转码/审片/成片验收、`publish` 平台发布）；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
 
 ## 0.5 Skill 自动加载（必须，先于执行）
 
-项目已配置 OpenCode 项目技能源 `.opencode/skills/<skill-id>/SKILL.md`（由 `skills/ai-fde-hub/` 原样同步自 `AI_FDE_Hub_Skills`），权威路由表在 `skills/skill-routing.json`。每次任务：
+项目已配置 OpenCode 项目技能源 `.opencode/skills/<skill-id>/SKILL.md`（共 11 个：AI FDE Hub 7 个由 `skills/ai-fde-hub/` 原样同步自 `AI_FDE_Hub_Skills`，原生操作技能 `editing/subtitle/render/publish` 由 `skills/<id>/SKILL.md` 同步），权威路由表在 `skills/skill-routing.json`。每次任务：
 
 1. 先识别工作流（可多选），再对路由表中该工作流的 `skills` 按顺序调用 `skill({name})` 加载；始终先加载 `ai-fde-hub-master`。
 2. 在任务契约中写明 `已加载技能：…`；交付证据中记录实际加载的 skill id 与关键约束。
@@ -34,6 +34,10 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 | 字幕/文生图/文生视频 | `ai-fde-hub-master` → `article-to-video-script` → `quality-gate` | 画面/字幕需求、分辨率/帧率/安全区 | 无文字/水印提示词、字幕安全区 + ffprobe 证据 |
 | 多平台分发 | `ai-fde-hub-master` → `content-repurposing` → `quality-gate` | 已审核母本、平台/受众/语言 | 按平台重组的版本与分发计划 |
 | ComfyUI 运维 | `ai-fde-hub-master` → `technical-validation` | 模板/错误日志、本机档位 | 校验/安装证据；不绕过 GPU 锁与白名单 |
+| 剪辑/时间线编辑/项目版本 | `ai-fde-hub-master` → `editing` → `quality-gate` | 项目/选中片段、操作目标；baseVersion 与冲突状态 | 隔离草稿单次提交 + undo；版本/409 diff 处理与验证证据 |
+| 字幕制作/对齐/样式与烧录 | `ai-fde-hub-master` → `subtitle` → `quality-gate` | 已审核文本或 SRT/ASS、时间轴、样式与画幅 | 时间单调/不重叠、≤2 行、底部安全区；烧录或显式降级报告 |
+| 渲染/转码/合成/成片验收 | `ai-fde-hub-master` → `render` → `quality-gate` | 任务/素材、画幅/帧率、loudness/audioEnhance、分块与重跑 | look/eval 报告（响度/音频/频谱/缺陷）、ffprobe、480p→720p upscale 证据 |
+| 发布/第三方平台分发 | `ai-fde-hub-master` → `publish` → `quality-gate` | 明确发布确认、connector/凭据与标题描述标签、隐私 | 发布记录 id/状态（手动确认或 published/failed）；不泄露凭据、不自动发布 |
 
 ## 1. 意图路由表
 
@@ -186,8 +190,8 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 - 流水线档位与串行调度：`skills/video-pipeline/skill.md`
 - Skill 路由配置：`skills/skill-routing.json`
-- OpenCode 项目技能源：`.opencode/skills/<skill-id>/SKILL.md`（由 `node scripts/sync-agent-skills.mjs` 从 `skills/ai-fde-hub/` 同步）
-- AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`（原样复制自 `/Users/lee/Desktop/AI_FDE_Hub_Skills`）
+- OpenCode 项目技能源：`.opencode/skills/<skill-id>/SKILL.md`（由 `node scripts/sync-agent-skills.mjs` 从 `skills/ai-fde-hub/` 与原生 `skills/{editing,subtitle,render,publish}/SKILL.md` 同步）
+- AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`（原样复制自上游 `AI_FDE_Hub_Skills` 技能包）
 - ComfyUI 自主编排：`skills/comfyui-autonomous/SKILL.md`
 - 本地栈与接口：`docs/local-stack.md`、`docs/server-api.md`
 - GPU 锁协议：`docs/gpu-resource-lock-protocol.md`

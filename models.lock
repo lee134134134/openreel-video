@@ -1,0 +1,170 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-26T12:31:13.565Z",
+  "roots": {
+    "comfyui": "${COMFYUI_DIR}",
+    "repo": "${REPO_ROOT}"
+  },
+  "entries": [
+    {
+      "path": "${COMFYUI_DIR}/models/checkpoints/ltx-video-2b-v0.9.5.safetensors",
+      "size": 6340729500,
+      "sha256": "720d15c9f19f7d0f6b2a92bbbc34410e2cfb2f6856a100b38f734fbf973d4adf"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/checkpoints/Realistic_Vision_V6.0_NV_B1_fp16.safetensors",
+      "size": 2132625894,
+      "sha256": "c48bfd159cd7a6507b128685e963c398fa72399cefafaf603781df50ce836cc7"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/checkpoints/sd_xl_base_1.0.safetensors",
+      "size": 6938078334,
+      "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+      "size": 2528373448,
+      "sha256": "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/controlnet/control_v11p_sd15_openpose.pth",
+      "size": 1445235707,
+      "sha256": "db97becd92cd19aff71352a60e93c2508decba3dee64f01f686727b9b406a9dd"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/controlnet/OpenPoseXL2.safetensors",
+      "size": 5004167829,
+      "sha256": "5a4b928cb1e93748217900cb66d4135bf70d932d2924232f925910fad9e43a92"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors",
+      "size": 847517512,
+      "sha256": "3f5062b8400c94b7159665b21ba5c62acdcd7682262743d7f2aefedef00e6581"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors",
+      "size": 847517512,
+      "sha256": "677ad8860204f7d0bfba12d29e6c31ded9beefdf3e4bbd102518357d31a292c1"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/text_encoders/t5xxl_fp8_e4m3fn_scaled.safetensors",
+      "size": 5157348688,
+      "sha256": "a498f0485dc9536735258018417c3fd7758dc3bccc0a645feaa472b34955557a"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/upscale_models/4x-UltraSharp.pth",
+      "size": 66961958,
+      "sha256": "a5812231fc936b42af08a5edba784195495d303d5b3248c24489ef0c4021fe01"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/upscale_models/4x-UltraSharp.safetensors",
+      "size": 66864028,
+      "sha256": "36a340b5509b699d2c06cb445ddc1d3d39199ac734d889ed6d7915f60e05bcbc"
+    },
+    {
+      "path": "${COMFYUI_DIR}/models/vae/vae-ft-mse-840000-ema-pruned.safetensors",
+      "size": 334641190,
+      "sha256": "735e4c3a447a3255760d7f86845f09f937809baa529c17370d83e4c3758f3c75"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/codec.pth",
+      "size": 607290935,
+      "sha256": "d15cbed16a40f478438c961fb043f68dfa6353bf56c966761315db3433e9722c"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/feat1.pt",
+      "size": 57170,
+      "sha256": "f219cb447d80216ba615666da2ff8d63ac544eee26657f3a7b278692bf7a67c4"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/feat2.pt",
+      "size": 374866,
+      "sha256": "9c4292e96dee535aea9a6206e9a0c856dd578dde9212acdb16dd3ada4d12bf80"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/gpt.pth",
+      "size": 3259599833,
+      "sha256": "43a8f4c30eccdf201958d3b9713511482c19d56dc20b0b1c4ee1e6b080b19d85"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/hf_cache/bigvgan/bigvgan_generator.pt",
+      "size": 449228171,
+      "sha256": "e95ba25972d3de0628d99cd156e9315a9c018899bf739988959ebe3544080ced"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/hf_cache/campplus_cn_common.bin",
+      "size": 28036335,
+      "sha256": "3388cf5fd3493c9ac9c69851d8e7a8badcfb4f3dc631020c4961371646d5ada8"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/hf_cache/semantic_codec_model.safetensors",
+      "size": 177183712,
+      "sha256": "ec947271175d8cad75ec37e83aa487e27c97a0f72a303393772da5ffa84bddf2"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/hf_cache/w2v-bert-2.0/conformer_shaw.pt",
+      "size": 2329131983,
+      "sha256": "8310b4270a5b499e92e20c859892dbf7429619347debb5f8feba79eb88f99b4f"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/hf_cache/w2v-bert-2.0/model.safetensors",
+      "size": 2322063736,
+      "sha256": "eb890c9660ed6e3414b6812e27257b8ce5454365d5490d3ad581ea60b93be043"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/qwen0.6bemo4-merge/model.safetensors",
+      "size": 1192135096,
+      "sha256": "11293257a8df593c154a8ecd5fc039f3076de35411e35f06d41b471e136f6641"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/s2mel.pth",
+      "size": 414908601,
+      "sha256": "9b1b0003fc189c94cc349758d7ebc25f903b7eb2de4602879959cc64ce816456"
+    },
+    {
+      "path": "${REPO_ROOT}/services/indextts2/checkpoints/wav2vec2bert_stats.pt",
+      "size": 9343,
+      "sha256": "c9c176c2b8850ab2e3ba828bbfa969deaf4566ce55db5f2687b8430b87526ad2"
+    },
+    {
+      "path": "${REPO_ROOT}/services/mediapipe/models/selfie_multiclass_256x256.tflite",
+      "size": 16371837,
+      "sha256": "c6748b1253a99067ef71f7e26ca71096cd449baefa8f101900ea23016507e0e0"
+    },
+    {
+      "path": "${REPO_ROOT}/services/mediapipe/models/selfie_segmenter.tflite",
+      "size": 249537,
+      "sha256": "191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b"
+    },
+    {
+      "path": "${REPO_ROOT}/services/motion/models/depth_anything_v2_small.onnx",
+      "size": 99060839,
+      "sha256": "afb6a5c28f3b6bf1618c6e43f02073ef9dfdc70e937502d51603e57b0a1df10c"
+    },
+    {
+      "path": "${REPO_ROOT}/services/motion/models/midas_small.onnx",
+      "size": 66764249,
+      "sha256": "2d8c6cb8f415229daf1eb041024208e2608c9f98e17c81cc7c6ecb449c56fd58"
+    },
+    {
+      "path": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-large-v3-turbo_timestamped/onnx/decoder_model_merged_q4.onnx",
+      "size": 334207912,
+      "sha256": "6bf129462f6bc8722726291e3fdbd8bc07000f66336b4ef1387d5d8d636f4186"
+    },
+    {
+      "path": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-large-v3-turbo_timestamped/onnx/encoder_model_q4.onnx",
+      "size": 425003939,
+      "sha256": "41ad35ee01012d68837d142d74de34d3bb32dc040a61817de470011219b1b1eb"
+    },
+    {
+      "path": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-tiny/onnx/decoder_model_merged_q4.onnx",
+      "size": 86713702,
+      "sha256": "a7573efde84f7d018d59e50e7f860c03e26623d68e23eb6037b76135367e72eb"
+    },
+    {
+      "path": "${REPO_ROOT}/services/whisper/models/onnx-community/whisper-tiny/onnx/encoder_model_q4.onnx",
+      "size": 9020667,
+      "sha256": "45a55cedf1ff46606520f5938ed40c94bd4f6b38beb2a646eed8636225342488"
+    }
+  ]
+}

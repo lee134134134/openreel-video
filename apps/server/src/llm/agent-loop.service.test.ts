@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { AgentEvent, LlmChatRequest, LlmChatResult, LlmStreamChunk } from "@openreel/plugin-sdk";
-import { AgentLoopService } from "./agent-loop.service";
+import { AGENT_SYSTEM_PROMPT, AgentLoopService } from "./agent-loop.service";
 import { OpencodeClient } from "./opencode.client";
 import { ToolRegistry } from "./tool-registry.service";
 import type { ToolCallCtx } from "./tool-registry.service";
@@ -199,5 +199,29 @@ describe("AgentLoopService", () => {
       }),
       { sessionId: "session-1", projectId: undefined },
     );
+  });
+
+  it("keeps the system prompt slim and routes native render/publish skills", async () => {
+    let received: LlmChatRequest | undefined;
+    const stream = vi.fn<OpencodeClient["stream"]>().mockImplementationOnce((req) => {
+      received = { ...req, messages: [...req.messages] };
+      return chunkStream({ type: "content", delta: "ok" });
+    });
+    const tools = new ToolRegistry();
+    await collect(new AgentLoopService(fakeClient(stream, unusedCompletion()), tools), [
+      { role: "user", content: "把成片渲染并导出审片" },
+    ]);
+    const system = String(received?.messages[0]?.content ?? "");
+    expect(system).toContain("Operating principles:");
+    expect(system).toContain("当前工作流：render");
+    expect(system).toContain(
+      "已加载技能（按顺序）：ai-fde-hub-master → render → quality-gate",
+    );
+    expect(system).toContain("【工作流输入契约：");
+    expect(system).toContain("audioEnhance");
+    expect(AGENT_SYSTEM_PROMPT.length).toBeLessThan(3000);
+    expect(AGENT_SYSTEM_PROMPT).not.toContain("propose_videogen_plan");
+    expect(AGENT_SYSTEM_PROMPT).not.toContain("create_videogen_job");
+    expect(AGENT_SYSTEM_PROMPT).not.toContain("publish_video");
   });
 });

@@ -1,13 +1,11 @@
-import { BadRequestException, Injectable, UnprocessableEntityException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, UnprocessableEntityException } from "@nestjs/common";
 import { DatabaseService } from "../database/database.module";
-import type { ProjectDocumentIssue, ProjectDocumentValidation } from "../../../../packages/core/src/storage/project-document";
-
-type ProjectDocumentModule = typeof import("../../../../packages/core/src/storage/project-document");
-let _projectDocumentModule: Promise<ProjectDocumentModule> | undefined;
-function loadProjectDocumentModule(): Promise<ProjectDocumentModule> {
-  _projectDocumentModule ??= import("../../../../packages/core/src/storage/project-document") as Promise<ProjectDocumentModule>;
-  return _projectDocumentModule;
-}
+import {
+  parseProjectDocument,
+  validateProjectDocument,
+  type ProjectDocumentIssue,
+  type ProjectDocumentValidation,
+} from "./project-document";
 
 export interface ProjectRow {
   id: string;
@@ -15,6 +13,8 @@ export interface ProjectRow {
   data: string;
   createdAt: string;
   updatedAt: string;
+  /** Latest recorded version number (undefined when the row has no versions yet). */
+  version?: number;
   /** Present only when stored project JSON fails the strict project-document reader. */
   validation?: {
     valid: false;
@@ -37,8 +37,7 @@ export class ProjectsService {
   constructor(private readonly db: DatabaseService) {}
 
   /** Validate project JSON/text with the shared strict core reader. */
-  async validateStoredData(data: unknown): Promise<ProjectDocumentValidation> {
-    const { parseProjectDocument, validateProjectDocument } = await loadProjectDocumentModule();
+  validateStoredData(data: unknown): ProjectDocumentValidation {
     if (typeof data === "string") {
       return parseProjectDocument(data);
     }
@@ -61,13 +60,14 @@ export class ProjectsService {
     return Promise.all(rows.map((row) => this.mapRow(row)));
   }
 
+
   async get(id: string): Promise<ProjectRow | null> {
     const row = await this.db.get<Record<string, unknown>>(
       "SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ?",
       [id],
     );
     if (!row) return null;
-    const mapped = await this.mapRow(row);
+    const mapped = this.mapRow(row);
     if (mapped.validation) {
       throw new UnprocessableEntityException({
         error: "invalid_project_data",
@@ -77,40 +77,116 @@ export class ProjectsService {
         issues: mapped.validation.issues,
       });
     }
-    return mapped;
+    const version = await this.latestVersionNumber(id);
+    return version > 0 ? { ...mapped, version } : mapped;
   }
 
-  async create(project: { id?: string; title: string; data?: unknown }): Promise<ProjectRow> {
+  async create(project: { id?: string; title: string; data?: unknown; source?: string }): Promise<ProjectRow> {
     const id = project.id ?? crypto.randomUUID();
-    await this.assertValidInput(project.data ?? {}, "create");
+    this.assertValidInput(project.data ?? {}, "create");
     const now = this.db.now();
+    const data = JSON.stringify(project.data ?? {});
     await this.db.run("INSERT INTO projects (id, title, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", [
       id,
       project.title,
-      JSON.stringify(project.data ?? {}),
+      data,
       now,
       now,
     ]);
+    await this.recordVersion(id, project.title, data, project.source ?? "user");
     return (await this.get(id))!;
   }
 
-  async update(id: string, patch: { title?: string; data?: unknown }): Promise<ProjectRow | null> {
+  async update(id: string, patch: { title?: string; data?: unknown; source?: string; baseVersion?: number }): Promise<ProjectRow | null> {
     const raw = await this.db.get<Record<string, unknown>>(
       "SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ?",
       [id],
     );
     if (!raw) return null;
-    const existing = await this.mapRow(raw);
-    if (patch.data !== undefined) {
-      await this.assertValidInput(patch.data, "update");
+    const existing = this.mapRow(raw);
+    if (patch.baseVersion !== undefined) {
+      const latest = await this.latestVersionNumber(id);
+      if (latest !== patch.baseVersion) {
+        const diff = this.diffSummary(existing.data, patch.data !== undefined ? JSON.stringify(patch.data) : existing.data, existing.title, patch.title ?? existing.title);
+        throw new ConflictException({ error: "version_conflict", projectId: id, baseVersion: patch.baseVersion, latestVersion: latest, diff });
+      }
     }
-    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [
-      patch.title ?? existing.title,
-      patch.data !== undefined ? JSON.stringify(patch.data) : existing.data,
-      this.db.now(),
-      id,
-    ]);
+    if (patch.data !== undefined) this.assertValidInput(patch.data, "update");
+    const title = patch.title ?? existing.title;
+    const data = patch.data !== undefined ? JSON.stringify(patch.data) : existing.data;
+    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [title, data, this.db.now(), id]);
+    await this.recordVersion(id, title, data, patch.source ?? "user");
     return this.get(id);
+  }
+
+  private async latestVersionNumber(projectId: string): Promise<number> {
+    const last = await this.db.get<Record<string, unknown>>(
+      "SELECT version FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
+      [projectId],
+    );
+    return Number(last?.version ?? 0);
+  }
+
+  private diffSummary(oldData: string, newData: string, oldTitle: string, newTitle: string): { titleChanged: boolean; dataChanged: boolean; oldBytes: number; newBytes: number; changedPaths: string[] } {
+    const changedPaths: string[] = [];
+    if (oldTitle !== newTitle) changedPaths.push("title");
+    let oldObj: any = null; let newObj: any = null;
+    try { oldObj = JSON.parse(oldData); } catch {}
+    try { newObj = JSON.parse(newData); } catch {}
+    if (oldObj && newObj && typeof oldObj === "object" && typeof newObj === "object") {
+      const keys = new Set([...Object.keys(oldObj), ...Object.keys(newObj)]);
+      for (const k of keys) {
+        const a = JSON.stringify((oldObj as any)[k]);
+        const b = JSON.stringify((newObj as any)[k]);
+        if (a !== b) changedPaths.push(`data.${k}`);
+      }
+    } else if (oldData !== newData) {
+      changedPaths.push("data");
+    }
+    return { titleChanged: oldTitle !== newTitle, dataChanged: oldData !== newData, oldBytes: oldData.length, newBytes: newData.length, changedPaths: changedPaths.slice(0, 20) };
+  }
+
+  async listVersions(projectId: string): Promise<Array<{ id: string; projectId: string; version: number; source: string; createdAt: string; title: string }>> {
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id, project_id, version, source, snapshot, created_at FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 200",
+      [projectId],
+    );
+    return rows.map((row) => {
+      let title = "";
+      try {
+        title = String((JSON.parse(String(row.snapshot ?? "{}")) as { title?: string }).title ?? "");
+      } catch {
+        title = "";
+      }
+      return {
+        id: String(row.id),
+        projectId: String(row.project_id),
+        version: Number(row.version),
+        source: String(row.source),
+        createdAt: String(row.created_at),
+        title,
+      };
+    });
+  }
+
+  async restoreVersion(projectId: string, version: number): Promise<ProjectRow | null> {
+    const row = await this.db.get<Record<string, unknown>>(
+      "SELECT snapshot FROM project_versions WHERE project_id = ? AND version = ?",
+      [projectId, version],
+    );
+    if (!row) return null;
+    const snapshot = JSON.parse(String(row.snapshot)) as { title?: string; data?: unknown };
+    const existing = await this.db.get<Record<string, unknown>>(
+      "SELECT id FROM projects WHERE id = ?",
+      [projectId],
+    );
+    if (!existing) return null;
+    const title = snapshot.title ?? String(existing.title ?? "Untitled");
+    const data = typeof snapshot.data === "string" ? snapshot.data : JSON.stringify(snapshot.data ?? {});
+    this.assertValidInput(data, "restore");
+    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [title, data, this.db.now(), projectId]);
+    await this.recordVersion(projectId, title, data, "restore");
+    return this.get(projectId);
   }
 
   async delete(id: string): Promise<boolean> {
@@ -118,8 +194,32 @@ export class ProjectsService {
     return info.changes > 0;
   }
 
-  private async assertValidInput(data: unknown, operation: string): Promise<void> {
-    const validation = await this.validateStoredData(data);
+  private async recordVersion(projectId: string, title: string, data: string, source: string): Promise<void> {
+    const last = await this.db.get<Record<string, unknown>>(
+      "SELECT version FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
+      [projectId],
+    );
+    const version = Number(last?.version ?? 0) + 1;
+    const snapshot = JSON.stringify({ title, data });
+    await this.db.run(
+      "INSERT INTO project_versions (id, project_id, version, source, snapshot, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      [crypto.randomUUID(), projectId, version, source, snapshot, this.db.now()],
+    );
+    await this.pruneVersions(projectId, 200);
+  }
+
+  private async pruneVersions(projectId: string, keep: number): Promise<void> {
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1000 OFFSET ?",
+      [projectId, keep],
+    );
+    for (const row of rows) {
+      await this.db.run("DELETE FROM project_versions WHERE id = ?", [String(row.id)]);
+    }
+  }
+
+  private assertValidInput(data: unknown, operation: string): void {
+    const validation = this.validateStoredData(data);
     if (!validation.valid) {
       throw new BadRequestException({
         error: "invalid_project_data",
@@ -131,8 +231,7 @@ export class ProjectsService {
     }
   }
 
-  private async mapRow(row: Record<string, unknown>): Promise<ProjectRow> {
-    const { parseProjectDocument } = await loadProjectDocumentModule();
+  private mapRow(row: Record<string, unknown>): ProjectRow {
     const data = String(row.data ?? "{}");
     const validation = parseProjectDocument(data);
     const mapped: ProjectRow = {

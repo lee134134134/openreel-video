@@ -6,6 +6,7 @@ import { buildAssembleArgs, buildTranscodeArgs, collectSubtitleSpans, type Assem
 import { buildSubtitleAss, detectSubtitleSupport } from "./subtitles";
 import { defaultDrawtextFont, hasAudioStreamUse, hasVideoStreamUse, probeVideoDurationUse, run } from "./ffmpeg.utils";
 import { buildLoudnormFilter, normalizeLoudnessTarget, type LoudnessTarget } from "./loudness.util";
+import { normalizeAudioEnhance, type AudioEnhanceSetting } from "./audio-enhance.util";
 import {
   chunkPaths,
   cleanChunkDirectory,
@@ -256,6 +257,7 @@ export async function executeRenderJob(
       scaleHeight: numberValue(transcode.scaleHeight),
       fps: numberValue(transcode.fps),
       loudness: normalizeLoudnessTarget(transcode.loudness ?? payload.loudness),
+      audioEnhance: (transcode.audioEnhance ?? payload.audioEnhance) as AudioEnhanceSetting | undefined,
     });
     renderAndFinalize = async () => {
       const result = await run(["-progress", "pipe:2", "-nostats", ...args], {
@@ -314,6 +316,9 @@ export async function executeRenderJob(
     const height = numberValue(payload.height) ?? 720;
     const fps = numberValue(payload.fps) ?? 30;
     const loudnessTarget = normalizeLoudnessTarget(payload.loudness);
+    const rawAudioEnhance = payload.audioEnhance as AudioEnhanceSetting | undefined;
+    const audioEnhance = normalizeAudioEnhance(rawAudioEnhance);
+    const audioEnhanceFilter = audioEnhance?.filter;
     const explicitSubtitles = (payload.subtitles ?? []) as AssemblySubtitleSpan[];
     const assembleBase: AssembleArgsInput = {
       output: encodeTarget,
@@ -324,6 +329,7 @@ export async function executeRenderJob(
       height,
       fps,
       loudness: loudnessTarget,
+      audioEnhance: rawAudioEnhance,
     };
     // Choose the subtitle filter the local FFmpeg actually supports: drawtext
     // needs libfreetype, many builds only ship libass. When neither exists we
@@ -358,6 +364,7 @@ export async function executeRenderJob(
       height,
       fps,
       loudness: loudnessTarget ?? null,
+      audioEnhance: audioEnhanceFilter ?? null,
       segments,
       audioTracks,
       subtitles: explicitSubtitles,
@@ -465,9 +472,10 @@ export async function executeRenderJob(
             segments: chunkSegments,
             audioTracks: chunkAudioTracks(audioTracks, trackDurations, plan.startSec, plan.endSec),
             subtitles: chunkSubtitles,
-            // Loudness is normalized once after concatenation so chunk seams
-            // do not get independent gain changes.
+            // Loudness/audio enhancement are applied once after concatenation
+            // so chunk seams do not get independent gain/denoise stages.
             loudness: undefined,
+            audioEnhance: undefined,
           };
           let chunkArgs: string[];
           if (support === "drawtext" && chunkSubtitles.length) {
@@ -514,14 +522,18 @@ export async function executeRenderJob(
         if (!file) throw new Error(`分块 ${plan.index + 1}/${plans.length} 缺失`);
         return path.join(paths.dir, file);
       });
-      const needsLoudness = Boolean(loudnessTarget && hasAudio);
+      const needsFinalAudio = Boolean((loudnessTarget || audioEnhanceFilter) && hasAudio);
+      const finalAudioFilter = `${[
+        audioEnhanceFilter,
+        loudnessTarget ? buildLoudnormFilter(loudnessTarget) : undefined,
+      ].filter(Boolean).join(",")},aresample=48000`;
       const totalTimeout = setTimeoutFor(totalDuration ?? 60);
       if (plans.length === 1) {
-        if (needsLoudness && loudnessTarget) {
+        if (needsFinalAudio) {
           await runFfmpeg([
             "-y", "-i", chunkFiles[0], "-map", "0:v:0", "-map", "0:a:0?",
             "-c:v", "copy",
-            "-af", `${buildLoudnormFilter(loudnessTarget)},aresample=48000`,
+            "-af", finalAudioFilter,
             "-c:a", "aac",
             ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
             encodeTarget,
@@ -533,7 +545,7 @@ export async function executeRenderJob(
         const listFile = path.join(paths.dir, "concat.txt");
         const list = plans.map((plan) => `file '${chunkFileName(plan.index, extension)}'`).join("\n");
         fs.writeFileSync(listFile, `${list}\n`);
-        if (needsLoudness && loudnessTarget) {
+        if (needsFinalAudio) {
           const concatTemp = path.join(options.jobsDir, `${job.id}-concat.tmp.${extension}`);
           fs.rmSync(concatTemp, { force: true });
           try {
@@ -544,7 +556,7 @@ export async function executeRenderJob(
             await runFfmpeg([
               "-y", "-i", concatTemp, "-map", "0:v:0", "-map", "0:a:0?",
               "-c:v", "copy",
-              "-af", `${buildLoudnormFilter(loudnessTarget)},aresample=48000`,
+              "-af", finalAudioFilter,
               "-c:a", "aac",
               ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
               encodeTarget,

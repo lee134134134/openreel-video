@@ -14,6 +14,12 @@ import { SettingsService } from "../config/settings.module";
 import { StorageService } from "../storage/storage.service";
 import { hasAudioStreamUse, run } from "./ffmpeg.utils";
 import { DEFAULT_LOUDNESS_TARGET, measureLoudness, type LoudnessMeasurement } from "./loudness.util";
+import {
+  measureAudioSignal,
+  normalizeAudioEnhance,
+  writeSpectrumImage,
+  type AudioEnhanceSetting,
+} from "./audio-enhance.util";
 
 export interface LookIssue {
   code: "white-flash" | "duplicate-frames" | "long-still" | "black-frames" | "plan-structure" | "loudness";
@@ -26,6 +32,23 @@ export interface LookIssue {
 export interface LookFrameTime {
   timeSec: number;
   meanLuma?: number;
+}
+
+export interface LookAudioReport {
+  noiseFloorDb?: number;
+  rmsLevelDb?: number;
+  peakLevelDb?: number;
+  /** Spectrogram PNG generated next to the contact sheet. */
+  spectrumPath?: string;
+  spectrumUrl?: string;
+  /** Present when the caller asked to preview an enhancement preset. */
+  enhanced?: {
+    preset: string;
+    filter: string;
+    noiseFloorDb?: number;
+    rmsLevelDb?: number;
+    peakLevelDb?: number;
+  };
 }
 
 export interface LookVideoResult {
@@ -43,6 +66,8 @@ export interface LookVideoResult {
   issues: LookIssue[];
   checks: Array<{ name: string; passed: boolean; detail?: string }>;
   loudness?: (LoudnessMeasurement & { targetLufs: number; withinTarget: boolean });
+  /** Local audio signal diagnostics (astats + spectrogram) when audio exists. */
+  audio?: LookAudioReport;
   generatedAt: string;
 }
 
@@ -58,6 +83,8 @@ export interface LookVideoOptions {
   range?: [number, number];
   /** Skip the contact sheet (scan-only mode). */
   noSheet?: boolean;
+  /** Optional enhancement preset to measure as a non-destructive preview. */
+  audioEnhance?: AudioEnhanceSetting;
   timeoutSec?: number;
   signal?: AbortSignal;
 }
@@ -461,6 +488,7 @@ export async function lookVideoFile(
   // 5. Loudness (EBU R128) when there is an audio stream.
   const hasAudio = await hasAudioStreamUse(ffprobe, videoPath).catch(() => false);
   let loudness: LookVideoResult["loudness"];
+  let audio: LookAudioReport | undefined;
   if (hasAudio) {
     const measured = await measureLoudness(videoPath, {
       ffmpegPath: ffmpeg,
@@ -489,6 +517,53 @@ export async function lookVideoFile(
         });
       }
     }
+
+    // Audio signal diagnostics: noise floor / RMS / peak + spectrogram image.
+    const signal = await measureAudioSignal(videoPath, {
+      ffmpegPath: ffmpeg,
+      timeoutSec,
+      signal: options.signal,
+    }).catch(() => null);
+    const spectrumPath = path.join(options.outputDir, "spectrum.png");
+    const spectrumOk = await writeSpectrumImage(videoPath, spectrumPath, {
+      ffmpegPath: ffmpeg,
+      timeoutSec,
+      signal: options.signal,
+    }).catch(() => false);
+    let enhanced: LookAudioReport["enhanced"];
+    const enhance = normalizeAudioEnhance(options.audioEnhance);
+    if (enhance) {
+      const enhancedStats = await measureAudioSignal(videoPath, {
+        ffmpegPath: ffmpeg,
+        timeoutSec,
+        af: enhance.filter,
+        signal: options.signal,
+      }).catch(() => null);
+      if (enhancedStats) {
+        enhanced = {
+          preset: enhance.preset,
+          filter: enhance.filter,
+          ...(enhancedStats.noiseFloorDb !== undefined ? { noiseFloorDb: enhancedStats.noiseFloorDb } : {}),
+          ...(enhancedStats.rmsLevelDb !== undefined ? { rmsLevelDb: enhancedStats.rmsLevelDb } : {}),
+          ...(enhancedStats.peakLevelDb !== undefined ? { peakLevelDb: enhancedStats.peakLevelDb } : {}),
+        };
+      }
+    }
+    const audioReport: LookAudioReport = {
+      ...(signal?.noiseFloorDb !== undefined ? { noiseFloorDb: signal.noiseFloorDb } : {}),
+      ...(signal?.rmsLevelDb !== undefined ? { rmsLevelDb: signal.rmsLevelDb } : {}),
+      ...(signal?.peakLevelDb !== undefined ? { peakLevelDb: signal.peakLevelDb } : {}),
+      ...(spectrumOk ? { spectrumPath } : {}),
+      ...(enhanced ? { enhanced } : {}),
+    };
+    if (Object.keys(audioReport).length) audio = audioReport;
+    if (signal) {
+      checks.push({
+        name: "audio_signal",
+        passed: true,
+        detail: `noiseFloor=${signal.noiseFloorDb?.toFixed(1) ?? "n/a"} dB rms=${signal.rmsLevelDb?.toFixed(1) ?? "n/a"} dB peak=${signal.peakLevelDb?.toFixed(1) ?? "n/a"} dB`,
+      });
+    }
   }
 
   // Frames list returns sampled times + luma at the sheet times when available.
@@ -511,6 +586,7 @@ export async function lookVideoFile(
     issues,
     checks,
     ...(loudness ? { loudness } : {}),
+    ...(audio ? { audio } : {}),
     generatedAt: new Date().toISOString(),
   };
 }
@@ -522,10 +598,22 @@ export function checkPlanStructure(plan: Pick<VideogenPlan, "scenes">): LookIssu
     return [{ code: "plan-structure", severity: "error", message: "分镜没有任何场景" }];
   }
   const seen = new Set<number>();
+  let expectedIndex = 0;
+  let cumulativeSec = 0;
   for (const [position, scene] of plan.scenes.entries()) {
     const index = Number.isFinite(Number(scene.index)) ? Number(scene.index) : position;
     if (seen.has(index)) {
       issues.push({ code: "plan-structure", severity: "error", message: `场景序号重复: ${index}` });
+    }
+    if (index !== expectedIndex) {
+      issues.push({
+        code: "plan-structure",
+        severity: "warning",
+        message: `场景序号不连续：期望 ${expectedIndex}，实际 ${index}（位置 ${position + 1}）`,
+      });
+      expectedIndex = index + 1;
+    } else {
+      expectedIndex += 1;
     }
     seen.add(index);
     const duration = Number(scene.durationSec);
@@ -535,6 +623,39 @@ export function checkPlanStructure(plan: Pick<VideogenPlan, "scenes">): LookIssu
         severity: "error",
         message: `第 ${index + 1} 镜时长无效（${String(scene.durationSec)}）；场景时长必须为正数秒`,
       });
+    } else {
+      // 20ms continuity guard: warn on implausibly tiny/fragmented shots.
+      if (duration < 0.2) {
+        issues.push({
+          code: "plan-structure",
+          severity: "warning",
+          message: `第 ${index + 1} 镜时长过短（${duration.toFixed(3)}s），可能导致时间轴断裂/闪切`,
+          startSec: cumulativeSec,
+          endSec: cumulativeSec + duration,
+        });
+      }
+      const narration = String(scene.narration ?? "").trim();
+      if (narration) {
+        const charsPerSec = narration.length / duration;
+        if (duration >= 1.5 && charsPerSec > 8) {
+          issues.push({
+            code: "plan-structure",
+            severity: "warning",
+            message: `第 ${index + 1} 镜旁白偏长（${narration.length} 字/${duration.toFixed(1)}s≈${charsPerSec.toFixed(1)} 字/秒），可能口播赶读`,
+            startSec: cumulativeSec,
+            endSec: cumulativeSec + duration,
+          });
+        } else if (duration >= 3 && charsPerSec < 0.8) {
+          issues.push({
+            code: "plan-structure",
+            severity: "warning",
+            message: `第 ${index + 1} 镜旁白偏短（${narration.length} 字/${duration.toFixed(1)}s），可能出现长静默/漂移`,
+            startSec: cumulativeSec,
+            endSec: cumulativeSec + duration,
+          });
+        }
+      }
+      cumulativeSec += duration;
     }
     if (!String(scene.narration ?? "").trim()) {
       issues.push({
@@ -544,6 +665,10 @@ export function checkPlanStructure(plan: Pick<VideogenPlan, "scenes">): LookIssu
       });
     }
   }
+  // Total duration sanity.
+  if (cumulativeSec > 0 && cumulativeSec < 0.5) {
+    issues.push({ code: "plan-structure", severity: "warning", message: `分镜总时长过短（${cumulativeSec.toFixed(3)}s）` });
+  }
   return issues;
 }
 
@@ -552,6 +677,8 @@ export interface LookServiceRequest {
   timesSec?: number[];
   range?: [number, number];
   noSheet?: boolean;
+  /** Optional enhancement preset to preview in the audio report (read-only). */
+  audioEnhance?: AudioEnhanceSetting;
 }
 
 /**
@@ -579,10 +706,17 @@ export class LookService {
       timesSec: request.timesSec,
       range: request.range,
       noSheet: request.noSheet,
+      audioEnhance: request.audioEnhance,
     });
     if (result.sheetPath) {
       const relative = path.relative(dataDir, result.sheetPath).split(path.sep).join("/");
       result.sheetUrl = `/api/files/${relative}`;
+    }
+    if (result.audio?.spectrumPath) {
+      const relative = path.relative(dataDir, result.audio.spectrumPath).split(path.sep).join("/");
+      if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+        result.audio.spectrumUrl = `/api/files/${relative}`;
+      }
     }
     return result;
   }

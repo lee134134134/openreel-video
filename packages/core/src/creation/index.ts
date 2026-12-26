@@ -10,3 +10,4 @@ export * from "./sim";
 export * from "./render";
 export * from "./sdf";
 export * from "./material";
+export * from "./pageshot";

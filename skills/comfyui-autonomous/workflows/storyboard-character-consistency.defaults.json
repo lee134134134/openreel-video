@@ -10,7 +10,7 @@
   "IPADAPTER_PRESET": "PLUS (high strength)",
   "IPADAPTER_WEIGHT": 0.85,
   "PREPROCESSOR_RESOLUTION": 768,
-  "CONTROLNET": "control_v11p_sd15_openpose.pth",
+  "CONTROLNET": "OpenPoseXL2.safetensors",
   "CONTROLNET_STRENGTH": 0.6,
   "PREFIX": "openreel/storyboard-character"
 }

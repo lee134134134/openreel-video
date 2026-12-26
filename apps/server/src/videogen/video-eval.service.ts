@@ -7,6 +7,7 @@ import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { run } from "../render/ffmpeg.utils";
 import { hasAudioStreamUse } from "../render/ffmpeg.utils";
 import { DEFAULT_LOUDNESS_TARGET, measureLoudness } from "../render/loudness.util";
+import { measureAudioSignal, writeSpectrumImage } from "../render/audio-enhance.util";
 import {
   LOOK_THRESHOLDS,
   buildContactSheet,
@@ -125,6 +126,7 @@ export class VideoEvalService {
     // EBU R128 loudness check (post-render). Silent videos skip this check.
     const loudnessTarget = DEFAULT_LOUDNESS_TARGET;
     let loudness: VideoEvalReport["loudness"];
+    let audio: VideoEvalReport["audio"];
     if (await hasAudioStreamUse(ffprobe, videoPath).catch(() => false)) {
       const measured = await measureLoudness(videoPath, { ffmpegPath: ffmpeg, target: loudnessTarget }).catch(() => null);
       if (measured) {
@@ -151,6 +153,37 @@ export class VideoEvalService {
           issues.push(`真峰值过高（${measured.truePeakDb.toFixed(1)} dBTP），存在削波风险`);
           suggestions.push("用 loudnorm 限幅到 -1 dBTP 后再发布");
         }
+      }
+
+      // Local audio signal diagnostics: astats noise floor/RMS/peak + spectrogram.
+      const signal = await measureAudioSignal(videoPath, { ffmpegPath: ffmpeg, timeoutSec: 180 }).catch(() => null);
+      const spectrumPath = path.join(outDir, "audio-spectrum.png");
+      const spectrumOk = await writeSpectrumImage(videoPath, spectrumPath, {
+        ffmpegPath: ffmpeg,
+        timeoutSec: 180,
+      }).catch(() => false);
+      let spectrumUrl: string | undefined;
+      const dataDir = this.settings.settings.dataDir;
+      if (spectrumOk && dataDir) {
+        const relative = path.relative(dataDir, spectrumPath).split(path.sep).join("/");
+        if (relative && !relative.startsWith("..") && !path.isAbsolute(relative)) {
+          spectrumUrl = `/api/files/${relative}`;
+        }
+      }
+      const audioReport: NonNullable<VideoEvalReport["audio"]> = {
+        ...(signal?.noiseFloorDb !== undefined ? { noiseFloorDb: signal.noiseFloorDb } : {}),
+        ...(signal?.rmsLevelDb !== undefined ? { rmsLevelDb: signal.rmsLevelDb } : {}),
+        ...(signal?.peakLevelDb !== undefined ? { peakLevelDb: signal.peakLevelDb } : {}),
+        ...(spectrumOk ? { spectrumPath } : {}),
+        ...(spectrumUrl ? { spectrumUrl } : {}),
+      };
+      if (Object.keys(audioReport).length) audio = audioReport;
+      if (signal) {
+        checks.push({
+          name: "audio_signal",
+          passed: true,
+          detail: `noiseFloor=${signal.noiseFloorDb?.toFixed(1) ?? "n/a"} dB rms=${signal.rmsLevelDb?.toFixed(1) ?? "n/a"} dB peak=${signal.peakLevelDb?.toFixed(1) ?? "n/a"} dB`,
+        });
       }
     }
 
@@ -236,6 +269,7 @@ export class VideoEvalService {
       suggestions,
       checks,
       ...(loudness ? { loudness } : {}),
+      ...(audio ? { audio } : {}),
       look,
       createdAt,
     };
@@ -334,20 +368,61 @@ export class VideoEvalService {
   ): Promise<VideoEvalReport["vision"] | undefined> {
     if (process.env.VIDEO_EVAL_VISION === "0" || !hasOpencodeCredentials(this.llm)) return undefined;
     fs.mkdirSync(outDir, { recursive: true });
-    const times = [0.2, 0.5, 0.8].map((fraction) => Math.max(0, Math.min(durationSec - 0.1, durationSec * fraction)));
+    const scenes = plan.scenes ?? [];
+    const maxFrames = Math.max(3, Math.min(12, Math.floor(Number(process.env.VIDEO_EVAL_MAX_FRAMES) || 12)));
+    const samples: Array<{ index: number; timeSec: number; narration: string; subtitle: string; visualPrompt: string; characters: string[] }> = [];
+    if (scenes.length > 0) {
+      const plannedTotal = scenes.reduce((sum, s) => sum + Math.max(0.5, Number(s.durationSec) || 0), 0);
+      const scale = plannedTotal > 0 && durationSec > 0 ? durationSec / plannedTotal : 1;
+      const step = Math.max(1, Math.ceil(scenes.length / maxFrames));
+      let cursor = 0;
+      for (let i = 0; i < scenes.length; i += 1) {
+        const scene = scenes[i];
+        const dur = Math.max(0.5, Number(scene.durationSec) || 3) * scale;
+        if (i % step === 0 && samples.length < maxFrames) {
+          const mid = Math.max(0, Math.min(Math.max(0, durationSec - 0.1), cursor + dur * 0.5));
+          samples.push({
+            index: Number.isFinite(Number(scene.index)) ? Number(scene.index) : i,
+            timeSec: Number(mid.toFixed(2)),
+            narration: String(scene.narration ?? "").slice(0, 200),
+            subtitle: String(scene.subtitle ?? "").slice(0, 120),
+            visualPrompt: String(scene.visualPrompt ?? "").slice(0, 240),
+            characters: Array.isArray(scene.characters) ? scene.characters : [],
+          });
+        }
+        cursor += dur;
+      }
+    }
+    const fallbackTimes = [0.2, 0.5, 0.8].map((fraction) => Math.max(0, Math.min(Math.max(0, durationSec - 0.1), durationSec * fraction)));
+    const targets = samples.length
+      ? samples
+      : fallbackTimes.map((timeSec, i) => ({
+          index: i,
+          timeSec: Number(timeSec.toFixed(2)),
+          narration: "",
+          subtitle: "",
+          visualPrompt: "",
+          characters: [] as string[],
+        }));
+    const sceneContextLines = targets.map((s, pos) =>
+      `帧${pos + 1}（镜头#${s.index + 1}，t=${s.timeSec.toFixed(2)}s）：旁白="${s.narration || "无"}"；画面描述="${s.visualPrompt || "无"}"${s.characters.length ? `；角色=${s.characters.join(",")}` : ""}`,
+    );
     const parts: Array<{ type: "text"; text: string } | { type: "image_url"; imageUrl: string }> = [{
       type: "text",
       text: [
-        "你是一名资深视频审片。下面是从一条自动生成的视频中抽取的 3 帧（按时间顺序）。",
+        `你是一名资深视频审片。下面是按镜头区间抽取的 ${targets.length} 帧画面（按时间顺序）。`,
         `视频标题：${plan.options?.title ?? ""}；时长 ${durationSec.toFixed(1)} 秒。`,
-        "请评估：visualQuality（画面清晰度/构图/真实感/是否像实拍电影）、watchability（可观看性）、dynamism（运镜与运动的成立度，过静应低分）、sync（画面与旁白主题的契合度），以及 notes（一句话改进建议）。禁止把幻灯片、卡通、图示当作合格画面。",
-        "只输出严格 JSON：{visualQuality,watchability,dynamism,sync,overall,notes}，分值 0-100 整数。不要 Markdown。",
-      ].join("\n"),
+        plan.continuityBible ? `全片摄影圣经：${plan.continuityBible.slice(0, 300)}` : "",
+        "各帧对应的脚本与场景：",
+        ...sceneContextLines,
+        "请逐帧核对画面是否符合对应镜头的旁白文案、画面描述、角色一致性与全片连续性；禁止把幻灯片、卡通、图示当作合格画面。",
+        "只输出严格 JSON：{visualQuality,watchability,dynamism,sync,overall,notes,sceneReviews:[{index,timeSec,contentMatch,visualQuality,continuity,issues:[],suggestion}]}，分值均为 0-100 整数。不要 Markdown。",
+      ].filter(Boolean).join("\n"),
     }];
-    for (const [index, time] of times.entries()) {
-      const framePath = path.join(outDir, `eval-frame-${index}.png`);
+    for (const [pos, target] of targets.entries()) {
+      const framePath = path.join(outDir, `eval-frame-${pos}.png`);
       await run([
-        "-y", "-ss", time.toFixed(3), "-i", videoPath, "-frames:v", "1", "-update", "1", framePath,
+        "-y", "-ss", target.timeSec.toFixed(3), "-i", videoPath, "-frames:v", "1", "-update", "1", framePath,
       ], { command: ffmpeg, timeoutSec: 30 });
       if (!fs.existsSync(framePath)) continue;
       const base64 = fs.readFileSync(framePath).toString("base64");
@@ -358,7 +433,7 @@ export class VideoEvalService {
     const result = await this.llm.complete({
       model: process.env.VIDEO_EVAL_VISION_MODEL || "",
       messages: [{ role: "user", content: parts }],
-      maxTokens: 500,
+      maxTokens: 1200,
       temperature: 0,
     });
     const match = /\{[\s\S]*\}/.exec(result.content ?? "");
@@ -369,10 +444,23 @@ export class VideoEvalService {
     const watchability = num(json.watchability);
     const dynamism = num(json.dynamism);
     const sync = num(json.sync);
+    const rawSceneReviews = Array.isArray(json.sceneReviews) ? json.sceneReviews : [];
+    const sceneReviews = rawSceneReviews
+      .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object")
+      .map((entry, pos) => ({
+        index: Number.isFinite(Number(entry.index)) ? Number(entry.index) : (targets[pos]?.index ?? pos),
+        timeSec: Number.isFinite(Number(entry.timeSec)) ? Number(entry.timeSec) : (targets[pos]?.timeSec ?? 0),
+        contentMatch: num(entry.contentMatch),
+        visualQuality: num(entry.visualQuality),
+        continuity: num(entry.continuity),
+        issues: Array.isArray(entry.issues) ? entry.issues.map((v) => String(v).trim()).filter(Boolean).slice(0, 6) : [],
+        suggestion: entry.suggestion ? String(entry.suggestion).slice(0, 200) : undefined,
+      }));
     return {
       visualQuality, watchability, dynamism, sync,
       overall: num(json.overall) || Math.round((visualQuality + watchability + dynamism + sync) / 4),
       notes: String(json.notes ?? "").slice(0, 300),
+      ...(sceneReviews.length ? { sceneReviews } : {}),
     };
   }
 }

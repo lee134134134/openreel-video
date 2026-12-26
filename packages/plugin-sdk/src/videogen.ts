@@ -176,6 +176,8 @@ export interface VideogenScenePlan {
   seed?: number;
   /** Optional reference image for identity/style lock. */
   referenceImage?: string;
+  /** Track role for digital-human orchestration: talking head, B-roll, or corner PiP. */
+  shotRole?: "aroll" | "broll" | "pip";
 }
 
 export type VideogenResolution = 480 | 720 | 1080 | 2160;
@@ -317,6 +319,16 @@ export interface VideoEvalReport {
     sync: number;
     overall: number;
     notes: string;
+    /** Per-scene content/continuity review derived from scene-window frames + script context. */
+    sceneReviews?: Array<{
+      index: number;
+      timeSec: number;
+      contentMatch: number;
+      visualQuality: number;
+      continuity: number;
+      issues: string[];
+      suggestion?: string;
+    }>;
   };
   /** Per-scene or pipeline checks (duration/audio sync/consistency hints). */
   checks?: Array<{ name: string; passed: boolean; detail?: string }>;
@@ -328,6 +340,14 @@ export interface VideoEvalReport {
     suggestedGainDb: number;
     targetLufs: number;
     withinTarget: boolean;
+  };
+  /** Local audio signal diagnostics (astats + spectrogram), when it has audio. */
+  audio?: {
+    noiseFloorDb?: number;
+    rmsLevelDb?: number;
+    peakLevelDb?: number;
+    spectrumPath?: string;
+    spectrumUrl?: string;
   };
   /** Merged "Look" scan (contact sheet + temporal defects), shared with POST /api/render/look. */
   look?: {

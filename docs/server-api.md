@@ -33,14 +33,15 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 
 ## Skills（OpenCode 项目技能 + AI FDE Hub 工作流路由）
 
-规范源：`skills/ai-fde-hub/<NN-name>/SKILL.md` + `skills/skill-routing.json`；同步目标：
-`.opencode/skills/<skill-id>/SKILL.md` 与浏览器安全的 `packages/plugin-sdk/src/skill-pack.generated.ts`。
+规范源：AI FDE Hub 内容技能 `skills/ai-fde-hub/<NN-name>/SKILL.md`（7 个）+ 原生操作技能
+`skills/{editing,subtitle,render,publish}/SKILL.md`（4 个）+ `skills/skill-routing.json`（13 个工作流）；
+同步目标：`.opencode/skills/<skill-id>/SKILL.md` 与浏览器安全的 `packages/plugin-sdk/src/skill-pack.generated.ts`。
 修改后运行 `node scripts/sync-agent-skills.mjs`，提交前用 `node scripts/sync-agent-skills.mjs --check`。
 
 | Method | Path | Purpose |
 |---|---|---|
 | GET | /api/skills | 读取并校验项目技能：`{ok, source, routingSource, counts, skills[{id,name,description,source,sourceKind,promptChars}], workflows[{id,label,intents,skills,optionalSkills,inputContract,outputContract}], errors, warnings}`；已启用插件声明的 `skills/*/SKILL.md` 也合并入内，条目 `sourceKind: "plugin"`、`source: "plugin:<pluginId>/<path>"`，frontmatter 非法只进 warnings 不中断加载 |
-| POST | /api/skills/reload | 清空缓存重新读取 `.opencode/skills`、规范目录、插件技能与 `skills/skill-routing.json`，返回同上 |
+| POST | /api/skills/reload | 清空缓存重新读取 `.opencode/skills`、规范/原生技能目录、插件技能与 `skills/skill-routing.json`，返回同上 |
 
 运行时使用规则（`apps/server/src/llm/workflow-skills.ts`）：
 
@@ -49,7 +50,8 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
   最后追加调用方传入的 `skills` 并去重。
 - 后端自动绑定：`/api/videogen/plans`、`/api/videogen/scripts` → `video-script`；
   `/api/videogen/ppt`、`/api/videogen/live` → `oral-presenter`；`/api/tts/script` → `tts`；
-  `/api/reference/analyses|remix/*` → `remix`；`/api/agent/stream` → body.workflow 或按文本识别（默认 `video-script`）。
+  `/api/reference/analyses|remix/*` → `remix`；`/api/agent/stream` → body.workflow 或按文本识别
+  （默认 `video-script`；原生工作流 `editing` / `subtitle` / `render` / `publish` 已纳入自动识别与技能注入）。
 - 提示词解析优先级：调用方自定义 `prompt` → 已加载的 `.opencode/skills` 正文 → `skill-pack.generated.ts` 内置回退。
   未知且无提示词的技能 id 记入 `missingSkillIds`，不会伪造加载。`POST /api/agent/stream` 的 skill-aware 工具
   （`propose_videogen_plan` / `adapt_article_to_video` / `revise_videogen_plan` / `analyze_reference` / `remix_reference_plan`）
@@ -138,11 +140,11 @@ LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经
 |---|---|---|
 | GET | /api/tts/adapters | Registered adapters `[{id,label}]` |
 | GET | /api/tts/voices | Voices grouped by adapter |
-| POST | /api/tts/synthesize | {text or markdown, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?, emotionPromptWav?, bgmMood?, bgmVolume?, format?, projectId?} → {audioPath, url, durationSec, voiceId, text, chars, uploadId} |
+| POST | /api/tts/synthesize | {text or markdown, voiceId?, adapterId?, speed?, emotion?, styleDegree?, promptWav?, emotionPromptWav?, audioEnhance?, bgmMood?, bgmVolume?, format?, projectId?} → {audioPath, url, durationSec, voiceId, text, chars, uploadId} |
 | POST | /api/tts/script | {markdown, minChars?, style?, concurrency?, skills?} → {script, chars, minChars, meetsMinimum, sections, expansionPasses, warning?}；自动加载 `tts` 路由技能 |
 | GET | /api/tts/script/draft?projectId= | saved 口播稿 draft {script, docName, docSource, updatedAt} or null |
 | PUT | /api/tts/script/draft | {projectId, script, docName?, docSource?} → upsert the draft in PostgreSQL so a refresh restores it |
-| POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?} → {id, chars}; long synthesis runs in the background |
+| POST | /api/tts/jobs | {text or markdown, voiceId?, speed?, format?, audioEnhance?} → {id, chars}; long synthesis runs in the background |
 | GET | /api/tts/jobs/:id | {id, status, chars, elapsedSec, durationSec, url, error, attempts, endpoints} |
 | GET | /api/tts/jobs/:id/segments | {summary, segments}: per-segment ledger (status, attempts, duration, loudness, quality issues) persisted in PostgreSQL |
 | POST | /api/tts/jobs/:id/cancel | stop a queued/running job (中断); validated segments stay in the PostgreSQL cache |
@@ -151,10 +153,11 @@ LLM 不可用或输出非法时降级为确定性拆解。所有 LLM JSON 都经
 `emotion` is a style hint (e.g. neutral / calm / gentle / serious / friendly) or a free-form Chinese instruction (≤40 chars) for indexTTS2.
 `promptWav` optionally supplies a reference sample for zero-shot voice cloning.
 Adapters: `indextts2` (default, local) and `mock` (safety fallback). Passing `adapterId` selects one explicitly; otherwise the default is `indextts2` with mock fallback.
+`audioEnhance` optionally applies a local FFmpeg cleanup/EQ preset to the final merged audio before `loudnorm` (see the Render section for values).
 
 `/tts/script` rewrites a Markdown document into a spoken script with the server-side LLM pool. Sections are rewritten in parallel, then expanded until `minChars` (default 25000) is reached. The generated script is kept as the output of an `oralize_script` row in `generation_jobs`; the edited/saved 口播稿 is stored per project in `tts_script_drafts` and restored by the panel after a refresh.
 
-Long scripts are split into sentence-aligned chunks before synthesis. Each segment has its edge silence trimmed (configurable threshold), is encoded to MP3, machine-checked (decodes, audible, duration fits its text, edge-silence warning), and only then cached in PostgreSQL; the next segment starts only after the previous one passed. Every segment's lifecycle is also written to the `tts_job_segments` ledger so an interrupted job is auditable and resumable. Validated segments are merged into one MP3 with a final loudness pass (`INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`, `INDEXTTS2_QUALITY_RETRIES`, `INDEXTTS2_MAX_CHARS_PER_SEC`, `INDEXTTS2_MIN_MEAN_VOLUME_DB`, `INDEXTTS2_TRIM_SILENCE`, `INDEXTTS2_TRIM_SILENCE_DB`, `INDEXTTS2_TRIM_SILENCE_KEEP_MS`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
+Long scripts are split into sentence-aligned chunks before synthesis. Each segment has its edge silence trimmed (configurable threshold), is encoded to MP3, machine-checked (decodes, audible, duration fits its text, edge-silence warning), and only then cached in PostgreSQL; the next segment starts only after the previous one passed. Every segment's lifecycle is also written to the `tts_job_segments` ledger so an interrupted job is auditable and resumable. Validated segments are merged into one MP3 with a final loudness pass plus optional `audioEnhance` filter (`loudnorm=I=-16:TP=-1.5:LRA=11`; `INDEXTTS2_CHUNK_CHARS`, `INDEXTTS2_RETRY`, `INDEXTTS2_CACHE`, `INDEXTTS2_CACHE_MAX`, `INDEXTTS2_CACHE_MAX_MB`, `INDEXTTS2_QUALITY_RETRIES`, `INDEXTTS2_MAX_CHARS_PER_SEC`, `INDEXTTS2_MIN_MEAN_VOLUME_DB`, `INDEXTTS2_TRIM_SILENCE`, `INDEXTTS2_TRIM_SILENCE_DB`, `INDEXTTS2_TRIM_SILENCE_KEEP_MS`). Use `/tts/jobs` for 25k-character scripts: one HTTP request can run for hours on CPU, while jobs survive page navigation and are polled by id.
 
 ## Render queue (FFmpeg)
 
@@ -163,12 +166,16 @@ Long scripts are split into sentence-aligned chunks before synthesis. Each segme
 | GET | /api/render/jobs | list |
 | GET | /api/render/jobs/:id | detail |
 | GET | /api/render/jobs/:id/events | SSE: job row on every change, closes on done/failed/cancelled |
-| POST | /api/render/transcode | {uploadId, crfLevel?, preset?, scaleWidth?, fps?, loudness?}；`loudness` 见下（单遍 `loudnorm` 在最终编码尾端，后接 `aresample=48000`） |
-| POST | /api/render/assemble | {segments, audioTracks?, subtitles?, width, height, fps, outputFormat, loudness?} (AssemblyRequest)；`loudness` 施加在最终混音 `[amixout]` 一次 |
-| POST | /api/render/look | Look 预检：`{jobId? | videoPath?/videoUrl? | plan?, count?, times?, range?, noSheet?}`。仅 `plan` 时返回结构检查 `{ok, issues, checks}`；否则返回 `LookVideoResult={ok,durationSec,width,height,fps,hasAudio,sheetPath?,sheetUrl?,frameTimes,frames,issues,checks,loudness?,generatedAt}`。联系表落在 `DATA_DIR/look/<uuid>/sheet.jpg`，可经 `/api/files/look/<uuid>/sheet.jpg` 访问 |
+| POST | /api/render/transcode | {uploadId, crfLevel?, preset?, scaleWidth?, fps?, loudness?, audioEnhance?}；`loudness`/`audioEnhance` 见下（单遍 `loudnorm` 在最终编码尾端，后接 `aresample=48000`） |
+| POST | /api/render/assemble | {segments, audioTracks?, subtitles?, width, height, fps, outputFormat, loudness?, audioEnhance?} (AssemblyRequest)；`audioEnhance` 与 `loudness` 按顺序施加在最终混音 `[amixout]` 一次（分块渲染仅在 concat 后施加一次） |
+| POST | /api/render/look | Look 预检：`{jobId? | videoPath?/videoUrl? | plan? | project?, count?, times?, range?, noSheet?, audioEnhance?}`。`plan`-only 返回结构检查 `{ok,issues,checks}`；`project`-only 返回严格 project-document 校验（JSON path/版本迁移诊断，纯数据无副作用）`{ok,issues,checks,version,migrationsApplied}`；否则返回 `LookVideoResult={ok,durationSec,width,height,fps,hasAudio,sheetPath?,sheetUrl?,frameTimes,frames,issues,checks,loudness?,audio?,generatedAt}`。联系表落在 `DATA_DIR/look/<uuid>/sheet.jpg`，可经 `/api/files/look/<uuid>/sheet.jpg` 访问 |
 | POST | /api/render/jobs/:id/cancel | cancel |
 
-`loudness` 取值（`LoudnessSetting`）：`"short-video"`（-14 LUFS / -1 dBTP / LRA 11，默认常用）、`"podcast"`（-16 LUFS / -1 dBTP / LRA 11）、`{targetLufs, truePeakDb, lra?}` 自定义，或 `false` 关闭。实现见 `apps/server/src/render/loudness.util.ts`；目标参数非法时会被忽略（不静默截断）。`POST /api/videogen/jobs/:id/eval` 的报告新增 `loudness`（integratedLufs/truePeakDb/LRA 与是否达标）与 `look`（`sheetPath?/sheetUrl?/frameTimes/issues/checks`：白闪、重复帧、长静止、黑帧、分镜结构）。
+`loudness` 取值（`LoudnessSetting`）：`"short-video"`（-14 LUFS / -1 dBTP / LRA 11，默认常用）、`"podcast"`（-16 LUFS / -1 dBTP / LRA 11）、`{targetLufs, truePeakDb, lra?}` 自定义，或 `false` 关闭。实现见 `apps/server/src/render/loudness.util.ts`；目标参数非法时会被忽略（不静默截断）。
+
+`audioEnhance` 取值（`AudioEnhanceSetting`，纯本地 FFmpeg，无模型/云端）：`true` 或 `"voice"`（`highpass=80` + `afftdn nr=12 nf=-35 tn=1` + EQ 220Hz -1.5dB / 3kHz +2.5dB）、`"voice-strong"`（`highpass=90` + `afftdn nr=18 nf=-32` + EQ 220Hz -2dB / 3kHz +3.5dB / 6.5kHz +1.5dB）、`"denoise"`（仅 `afftdn nr=12 nf=-35`），或对象覆盖 `{preset?, noiseReduction?|false, noiseFloorDb?, highpassHz?|false, equalizer?: [{frequency, gainDb, q?}] (≤8)}`；`false`/`"off"`/`"none"` 关闭。范围：`noiseReduction 0.01..97`、`noiseFloorDb -80..-20`、`highpassHz 20..400`、`frequency 20..20000`、`gainDb -18..18`、`q 0.1..10`；非法设置返回 `undefined`（不静默截断）。filter 串在 `loudnorm` 之前施加且只施加一次；实现见 `apps/server/src/render/audio-enhance.util.ts`。
+
+`POST /api/videogen/jobs/:id/eval` 的报告新增 `loudness`（integratedLufs/truePeakDb/LRA 与是否达标）、`audio`（`noiseFloorDb?/rmsLevelDb?/peakLevelDb?/spectrumPath?/spectrumUrl?`，以 `astats` + `showspectrumpic` 生成）与 `look`（`sheetPath?/sheetUrl?/frameTimes/issues/checks`：白闪、重复帧、长静止、黑帧、分镜结构）。Look 的 `audio` 字段同样包含 `noiseFloorDb/rmsLevelDb/peakLevelDb/spectrumPath/spectrumUrl`；传 `audioEnhance` 时额外返回 `enhanced:{preset, filter, noiseFloorDb?, rmsLevelDb?, peakLevelDb?}` 只读预览；有音频时 checks 追加 `audio_signal`。频谱图落在 `look` 输出目录的 `spectrum.png` 或 eval 输出目录的 `audio-spectrum.png`。
 
 Jobs output to DATA_DIR/jobs/<id>.mp4, served at `/api/files/jobs/<id>.mp4`.
 Concurrency is capped by `OPENREEL_RENDER_CONCURRENCY` (default 1). Subtitle burning probes the
@@ -264,6 +271,12 @@ on Apple Silicon with ≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/F
 ## Projects
 
 CRUD at /api/projects (list/get/post/put/delete). OpenReel project JSON from the web editor can be saved here for server-side pipelines.
+
+Version history:
+- `GET /api/projects/:id/versions` → version list (`version, source, createdAt, title`), newest first (max 200 kept; older snapshots are pruned automatically).
+- `POST /api/projects/:id/versions/:version/restore` → restore snapshot as latest project data (also records a `restore` version).
+- `PUT /api/projects/:id` accepts optional `baseVersion` (number) and `source` (`user|agent|import`); when `baseVersion` is stale, server returns `409 {error:"version_conflict", baseVersion, latestVersion, diff}`. `POST/PUT` rows include the latest `version` number.
+- Web `EditingSession` supports `{ baseVersion, serverSync }`: `saveToServer()` wraps the project in a strict v1.2.0 document (`PUT /api/projects/:id`, creating on `not_found`), updates the server version on success, and throws `ProjectVersionConflictError { baseVersion, latestVersion, diff }` on 409. With `serverSync: true`, `commitTransaction` saves before applying locally so a conflict leaves the editor untouched. The History inspector panel (`ProjectVersionPanel`) lists server versions and restores one into the editor.
 
 Project `data` is validated by the shared strict core reader (`packages/core/src/storage/project-document.ts`, version `1.2.0`, backward migrations `1.0.0->1.1.0->1.2.0`): JSON syntax errors include line/column; schema errors include JSON path (`$.project.timeline.tracks[0].clips[0].transform`), duplicate-id / unknown-reference / out-of-range diagnostics. `POST/PUT` reject invalid `data` with `400 {error:"invalid_project_data", errors[], issues[]}`. `GET /api/projects/:id` rejects corrupted stored rows with `422` + same diagnostic shape (so bad data is not silently treated as normal). `list` keeps rows readable but marks invalid rows with `validation:{valid:false,errors,issues}`. `[redacted]-edit` v2 import and project JSON import use the same strict parser/validation helpers.
 

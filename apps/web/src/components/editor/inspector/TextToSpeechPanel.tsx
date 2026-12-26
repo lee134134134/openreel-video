@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Mic,
   Loader2,
@@ -46,6 +46,9 @@ import {
 import type { NarrationCue, OralizeResult, ScriptDraftVersion } from "../../../services/server-ai/tts";
 import { useTtsAudioStore } from "../../../stores/tts-store";
 import { useUIStore } from "../../../stores/ui-store";
+import { toast } from "../../../stores/notification-store";
+import { MediaReviewPanel } from "../ai-studio/MediaReviewPanel";
+import { copyTextToClipboard, formatReviewTimecode } from "../ai-studio/media-review-format";
 import type { ElevenLabsVoice } from "./tts-types";
 
 /** Long-form target spoken length (2.5万字) for the optional long preset. */
@@ -110,6 +113,8 @@ export const TextToSpeechPanel: React.FC = () => {
   const { favoriteVoices } = useSettingsStore();
   const openModal = useUIStore((state) => state.openModal);
   const uploadId = useTtsAudioStore((state) => state.uploadId);
+  const [audioTimeSec, setAudioTimeSec] = useState(0);
+  const [audioDurationSec, setAudioDurationSec] = useState(0);
   // Durable workspace key: the editor project id changes on every refresh
   // unless a project was saved and reopened, which orphaned every draft.
   const projectId = ttsWorkspaceId();
@@ -548,9 +553,52 @@ export const TextToSpeechPanel: React.FC = () => {
     !selectedVoice ||
     !hasLocalTts;
 
+  const resolveAudioContext = useCallback((timeSec: number) => {
+    if (lastCues.length > 0) {
+      const hit = lastCues.find((cue) => timeSec >= cue.startTime && timeSec <= cue.endTime)
+        ?? lastCues[lastCues.length - 1];
+      if (hit) {
+        return { segmentIndex: hit.index, contextText: hit.text.slice(0, 120) };
+      }
+    }
+    const raw = text.trim();
+    const total = audioDurationSec;
+    if (!raw || !Number.isFinite(total) || total <= 0) return {};
+    const sentences = raw
+      .split(/(?<=[。！？!?；;…])\s*|\n+/)
+      .map((part) => part.trim())
+      .filter(Boolean);
+    if (!sentences.length) return {};
+    const weights = sentences.map((part) => Math.max(1, [...part].length));
+    const sum = weights.reduce((acc, value) => acc + value, 0);
+    let cursor = 0;
+    for (let i = 0; i < sentences.length; i += 1) {
+      const share = (weights[i] / sum) * total;
+      if (timeSec <= cursor + share || i === sentences.length - 1) {
+        return { segmentIndex: i, contextText: sentences[i].slice(0, 120) };
+      }
+      cursor += share;
+    }
+    return {};
+  }, [lastCues, text, audioDurationSec]);
+
   return (
     <div className="space-y-3 w-full min-w-0 max-w-full">
-      <audio ref={audioRef as React.RefObject<HTMLAudioElement>} onEnded={handleAudioEnded} className="hidden" />
+      <audio
+        ref={audioRef as React.RefObject<HTMLAudioElement>}
+        onLoadedMetadata={(event) => {
+          if (Number.isFinite(event.currentTarget.duration)) {
+            setAudioDurationSec(event.currentTarget.duration);
+          }
+        }}
+        onTimeUpdate={(event) => setAudioTimeSec(event.currentTarget.currentTime || 0)}
+        onSeeked={(event) => setAudioTimeSec(event.currentTarget.currentTime || 0)}
+        onEnded={() => {
+          handleAudioEnded();
+          setAudioTimeSec(0);
+        }}
+        className="hidden"
+      />
 
       <Card
         variant="green"
@@ -981,6 +1029,50 @@ export const TextToSpeechPanel: React.FC = () => {
             onAddToTimeline={addToTimeline}
             onDownload={downloadAudio}
             onDelete={() => void deleteGeneratedAudio()}
+          />
+          <div className="rounded-md border border-border/70 bg-bg-2 px-2.5 py-2 space-y-1.5" aria-label="音频进度条">
+            <div className="flex items-center justify-between text-[10px] tabular-nums text-fg-muted">
+              <span>{formatReviewTimecode(audioTimeSec, "audio")}</span>
+              <span>{formatReviewTimecode(audioDurationSec, "audio")}</span>
+            </div>
+            <input
+              type="range"
+              aria-label="音频审听进度"
+              min={0}
+              max={audioDurationSec > 0 ? audioDurationSec : 1}
+              step={0.1}
+              value={audioDurationSec > 0 ? Math.min(audioTimeSec, audioDurationSec) : 0}
+              disabled={audioDurationSec <= 0}
+              onChange={(event) => {
+                const next = Number(event.target.value) || 0;
+                if (audioRef.current) audioRef.current.currentTime = next;
+                setAudioTimeSec(next);
+              }}
+              className="h-1.5 w-full cursor-pointer accent-accent"
+            />
+          </div>
+          <MediaReviewPanel
+            targetType="audio"
+            targetId={`tts-draft:${projectId}`}
+            title={docName ? docName.replace(/\.[^.]+$/, "") : "口播音频"}
+            metaSummary={`音色 ${getSelectedVoiceName()}${audioDurationSec > 0 ? ` · ${audioDurationSec.toFixed(1)}s` : ""}${uploadId ? ` · ${uploadId.slice(0, 8)}` : ""}`}
+            currentTimeSec={audioTimeSec}
+            durationSec={audioDurationSec}
+            getCurrentTime={() => audioRef.current?.currentTime ?? audioTimeSec}
+            seekTo={(sec) => {
+              if (audioRef.current) audioRef.current.currentTime = sec;
+              setAudioTimeSec(sec);
+            }}
+            pause={() => audioRef.current?.pause()}
+            resolveContext={resolveAudioContext}
+            onSendToAi={(exportText) => {
+              void copyTextToClipboard(exportText).then((ok) => {
+                toast.success(
+                  "音频修改清单已准备",
+                  ok ? "已复制到剪贴板，粘贴到 AI 对话框即可触发二次修改。" : "请点击「一键复制全部问题」粘贴到对话框。",
+                );
+              });
+            }}
           />
           {uploadId && (
             <Button

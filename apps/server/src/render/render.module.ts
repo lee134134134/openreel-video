@@ -6,6 +6,7 @@ import type { AssemblyRequest } from "@openreel/plugin-sdk";
 import { RenderService } from "./render.service";
 import { RenderQueueService } from "./queue.service";
 import { LookService, checkPlanStructure } from "./look.service";
+import { validateProjectDocument, formatProjectDocumentIssue } from "../projects/project-document";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
 
@@ -18,6 +19,8 @@ interface TranscodeBody {
   fps?: number;
   /** EBU R128 normalization: true/preset name or {targetLufs, truePeakDb}. */
   loudness?: import("@openreel/plugin-sdk").LoudnessSetting;
+  /** Optional local FFmpeg cleanup/EQ preset (afftdn + EQ) applied before loudness. */
+  audioEnhance?: import("@openreel/plugin-sdk").AudioEnhanceSetting;
 }
 
 @Controller("render")
@@ -77,6 +80,7 @@ export class RenderController {
       scaleWidth: body.scaleWidth,
       fps: body.fps,
       loudness: body.loudness,
+      audioEnhance: body.audioEnhance,
     };
     return this.render.create("transcode", {
       input: upload.path,
@@ -119,12 +123,30 @@ export class RenderController {
       videoPath?: string;
       videoUrl?: string;
       plan?: import("@openreel/plugin-sdk").VideogenPlan;
+      project?: unknown;
       count?: number;
       times?: number[];
       range?: [number, number];
       noSheet?: boolean;
+      /** Optional enhancement preset to preview in the audio report (read-only). */
+      audioEnhance?: import("@openreel/plugin-sdk").AudioEnhanceSetting;
     },
   ): Promise<unknown> {
+    if (body?.project && !body.jobId && !body.videoPath && !body.videoUrl) {
+      const validation = validateProjectDocument(body.project);
+      return {
+        ok: validation.valid,
+        issues: validation.issues.map((issue) => ({
+          code: "plan-structure",
+          severity: "error",
+          message: formatProjectDocumentIssue(issue),
+          path: issue.path,
+        })),
+        checks: [{ name: "project_document", passed: validation.valid, detail: validation.valid ? `version=${validation.version}` : `${validation.errors.length} issue(s)` }],
+        version: validation.version,
+        migrationsApplied: validation.migrationsApplied,
+      };
+    }
     if (body?.plan && !body.jobId && !body.videoPath && !body.videoUrl) {
       const issues = checkPlanStructure(body.plan);
       return { ok: issues.length === 0, issues, checks: [] };
@@ -161,6 +183,7 @@ export class RenderController {
         ? [Number(body.range[0]), Number(body.range[1])]
         : undefined,
       noSheet: body.noSheet === true,
+      audioEnhance: body.audioEnhance,
     });
   }
 

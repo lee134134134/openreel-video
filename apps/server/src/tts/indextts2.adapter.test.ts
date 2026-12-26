@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
-import { IndexTts2Adapter, indexTts2Urls, joinPauseMs, silenceTrimFilter } from "./indextts2.adapter";
+import { IndexTts2Adapter, buildTtsConcatFilter, indexTts2Urls, joinPauseMs, silenceTrimFilter } from "./indextts2.adapter";
 import { builtinTtsContext } from "./adapter-context";
 import type { TtsChunkCache, TtsChunkCacheEntry } from "./tts-chunk-cache";
 import type {
@@ -152,6 +152,10 @@ const ENV_KEYS = [
   "INDEXTTS2_TRIM_SILENCE",
   "INDEXTTS2_TRIM_SILENCE_DB",
   "INDEXTTS2_TRIM_SILENCE_KEEP_MS",
+  "INDEXTTS2_VERIFY_ASR",
+  "INDEXTTS2_VERIFY_PYTHON",
+  "INDEXTTS2_VERIFY_MODEL",
+  "INDEXTTS2_VERIFY_LANG",
 ];
 
 beforeAll(async () => {
@@ -186,6 +190,8 @@ beforeAll(async () => {
   delete process.env.INDEXTTS2_TRIM_SILENCE;
   delete process.env.INDEXTTS2_TRIM_SILENCE_DB;
   delete process.env.INDEXTTS2_TRIM_SILENCE_KEEP_MS;
+  // These tests mock synthesis only; ASR text-verify is covered separately.
+  process.env.INDEXTTS2_VERIFY_ASR = "0";
 });
 
 afterAll(async () => {
@@ -223,6 +229,30 @@ function isMp3(file: string): boolean {
 }
 
 describe("IndexTts2Adapter", () => {
+  it("builds the final merge filter with optional audioEnhance before loudnorm", () => {
+    expect(buildTtsConcatFilter()).toBe("loudnorm=I=-16:TP=-1.5:LRA=11");
+    expect(buildTtsConcatFilter(false)).toBe("loudnorm=I=-16:TP=-1.5:LRA=11");
+    expect(buildTtsConcatFilter("bogus" as never)).toBe("loudnorm=I=-16:TP=-1.5:LRA=11");
+    expect(buildTtsConcatFilter("voice")).toBe(
+      "highpass=f=80,afftdn=nr=12:nf=-35:tn=1,equalizer=f=220:t=q:w=1:g=-1.5,equalizer=f=3000:t=q:w=1.2:g=2.5,loudnorm=I=-16:TP=-1.5:LRA=11",
+    );
+    expect(buildTtsConcatFilter("denoise")).toBe("afftdn=nr=12:nf=-35:tn=1,loudnorm=I=-16:TP=-1.5:LRA=11");
+  });
+
+  it("synthesizes and merges a short clip with audioEnhance enabled", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    const adapter = new IndexTts2Adapter();
+    const result = await adapter.synthesize(
+      "音频增强合成测试。",
+      { voiceId: "default", audioEnhance: "voice" },
+      { dir: workDir, basename: "enhance" },
+      builtinTtsContext,
+    );
+    expect(fs.existsSync(result.audioPath)).toBe(true);
+    expect(isMp3(result.audioPath)).toBe(true);
+    expect(result.durationSec).toBeGreaterThan(0);
+  }, 90_000);
+
   it("builds the edge-silence trim filter from the configurable threshold", () => {
     // Conservative defaults: trim dead air but keep natural tail decay.
     expect(silenceTrimFilter()).toContain("start_threshold=-50dB");

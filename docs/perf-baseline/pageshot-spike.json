@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-12-26T13:32:27.494Z",
+  "machine": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpuModel": "Apple M6",
+    "cpuCount": 12,
+    "totalMemoryGb": 32,
+    "nodeVersion": "v22.24.0"
+  },
+  "pageshot": {
+    "contract": "__pageShot.frame(t)",
+    "durationSec": 10,
+    "fps": 24,
+    "frames": 240,
+    "resolution": "1280x720",
+    "launchMs": 225.26,
+    "setupMs": 14.29,
+    "warmupMs": 57.03,
+    "captureMs": 14779.61,
+    "perFrameMs": 61.582,
+    "captureFps": 16.24,
+    "totalWallMs": 15019.15,
+    "failures": 0,
+    "failureRate": 0,
+    "failureDetails": [],
+    "screenshotBytesTotal": 41520347,
+    "avgScreenshotBytes": 173001,
+    "determinism": {
+      "timeSec": 1,
+      "screenshotReproduced": true,
+      "stateReproduced": true,
+      "referenceHash": "bf9ff0fe4ccf890176bc42e48e626b98dcf92acfc621213d77c6ef51f15e87a2",
+      "repeatHash": "bf9ff0fe4ccf890176bc42e48e626b98dcf92acfc621213d77c6ef51f15e87a2"
+    },
+    "memory": {
+      "peakJsHeapBytes": 2497446,
+      "peakJsHeapMb": 2.38,
+      "peakChromeRssBytes": 895991808,
+      "peakChromeRssMb": 854.48,
+      "cdp": {
+        "jsHeapUsedSize": 2273468,
+        "jsHeapTotalSize": 3407872,
+        "nodes": 26,
+        "documents": 2
+      }
+    },
+    "chromeVersion": "159.0.8154.113"
+  },
+  "ffmpeg": {
+    "command": "ffmpeg -f lavfi -i testsrc2=size=1280x720:rate=24:duration=10 -c:v libx264 -preset veryfast -pix_fmt yuv420p <out.mp4>",
+    "codec": "libx264",
+    "preset": "veryfast",
+    "source": "lavfi testsrc2 (synthetic)",
+    "frames": 240,
+    "resolution": "1280x720",
+    "fps": 24,
+    "durationSec": 10,
+    "elapsedMs": 198.15,
+    "framesPerSec": 1211.2,
+    "outputBytes": 3126053,
+    "success": true,
+    "error": null
+  },
+  "comparison": {
+    "captureMs": 14779.61,
+    "ffmpegMs": 198.15,
+    "speedRatio": 74.59,
+    "verdict": "PageShot 逐帧截屏耗时约为 FFmpeg 合成渲染的 74.6 倍，且常驻 Chrome 占用内存（峰值 854.48 MB）；不满足“证明收益且不影响主时间线”的接入条件，P2-3-2 不实施接入，不替换 FFmpeg/WebCodecs 主渲染路径。"
+  }
+}

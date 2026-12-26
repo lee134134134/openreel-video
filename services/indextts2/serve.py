@@ -755,6 +755,18 @@ def health():
     }
 
 
+def _clear_torch_cache():
+    try:
+        import gc, torch
+        gc.collect()
+        if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
+            torch.mps.empty_cache()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except Exception:
+        pass
+
+
 @app.post("/tts")
 def tts(body: TtsBody):
     text = (body.text or "").strip()
@@ -763,8 +775,9 @@ def tts(body: TtsBody):
     speed = float(body.speed or 1.0)
     with tempfile.TemporaryDirectory(prefix="indextts2-") as td:
         out_wav = os.path.join(td, "out.wav")
-        try:
-            engine = synthesize(
+
+        def _run():
+            return synthesize(
                 text,
                 out_wav,
                 speed,
@@ -775,21 +788,32 @@ def tts(body: TtsBody):
                 body.promptWav,
                 body.emotionPromptWav,
             )
+
+        try:
+            engine = _run()
         except BusyError as e:
             return JSONResponse({"error": str(e)}, status_code=429)
         except Exception as e:  # noqa: BLE001
-            return JSONResponse({"error": str(e)}, status_code=500)
+            msg = str(e)
+            # M6 32GB: MPS may OOM on long/segmented loads. Auto-fallback to CPU once.
+            device_now = (os.environ.get("INDEXTTS2_DEVICE", "auto") or "auto").lower()
+            if "MPS backend out of memory" in msg and device_now in ("auto", "mps"):
+                global _index_model, _index_kind
+                print("[indextts2] MPS OOM detected; falling back to CPU for stability", flush=True)
+                _index_model = None
+                _index_kind = None
+                os.environ["INDEXTTS2_DEVICE"] = "cpu"
+                _clear_torch_cache()
+                try:
+                    engine = _run()
+                except Exception as e2:  # noqa: BLE001
+                    _clear_torch_cache()
+                    return JSONResponse({"error": str(e2)}, status_code=500)
+            else:
+                _clear_torch_cache()
+                return JSONResponse({"error": msg}, status_code=500)
         data = Path(out_wav).read_bytes()
-        # Free MPS/CUDA cache between requests to avoid OOM on 32GB M6.
-        try:
-            import gc, torch
-            gc.collect()
-            if hasattr(torch, "mps") and hasattr(torch.mps, "empty_cache"):
-                torch.mps.empty_cache()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-        except Exception:
-            pass
+        _clear_torch_cache()
         return Response(
             content=data,
             media_type="audio/wav",

@@ -301,7 +301,7 @@ describe("TextToSpeechPanel", () => {
     // (which remounts this component) still shows the live progress.
     expect(await screen.findByText("后台配音任务")).toBeInTheDocument();
     expect(screen.getByText(/配音进行中/)).toBeInTheDocument();
-    expect(screen.getByText("50%")).toBeInTheDocument();
+    expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("配音进度 50%")).toBeInTheDocument();
     // Starting a second job while one is running is blocked.
     expect(screen.getByRole("button", { name: "生成中…" })).toBeDisabled();

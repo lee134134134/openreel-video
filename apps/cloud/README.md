@@ -1,13 +1,15 @@
 # OpenReel Cloud API
 
-Cloudflare Worker API for OpenReel template storage and sharing.
+Cloudflare Worker API for OpenReel community templates and sharing. Template format and lifecycle spec: `docs/template-format.md`.
 
 ## Features
 
-- **Template Storage**: Upload and store templates in Cloudflare R2
-- **Template Listing**: Browse all available templates
-- **Template Download**: Download individual templates
-- **Template Deletion**: Delete custom templates (built-ins protected)
+- **Template Storage**: Upload template bundles to Cloudflare R2 (initial status `draft`)
+- **Review Lifecycle**: `draft` → `reviewed` → `published` with reviewer audit fields
+- **Template Listing**: Public listing only exposes `published` templates; creators can list their own drafts
+- **Preview Images**: PNG previews stored in R2 and served via `/templates/:id/preview`
+- **Template Deletion**: Creators can delete their own templates (built-ins protected)
+- **Share Links**: Temporary share uploads
 
 ## Setup
 
@@ -24,159 +26,58 @@ npx wrangler r2 bucket create openreel-templates
 npm run deploy
 ```
 
-The worker will be deployed to: `https://openreel-cloud.<your-subdomain>.workers.dev`
-
 ## API Endpoints
 
 ### GET `/`
 Get API information and available endpoints.
 
-**Response:**
-```json
-{
-  "name": "OpenReel Cloud API",
-  "version": "1.0.0",
-  "endpoints": {
-    "templates": {
-      "list": "GET /templates",
-      "get": "GET /templates/:id",
-      "upload": "POST /templates",
-      "delete": "DELETE /templates/:id"
-    }
-  }
-}
-```
-
 ### GET `/templates`
-List all templates.
+List published templates. Legacy records without `status` are treated as published.
 
 **Query Parameters:**
 - `cursor` (optional): Pagination cursor
-
-**Response:**
-```json
-{
-  "templates": [
-    {
-      "id": "template-123",
-      "name": "My Template",
-      "category": "youtube",
-      "description": "A cool template",
-      "thumbnailUrl": null,
-      "placeholderCount": 2,
-      "duration": 30,
-      "createdAt": 1234567890,
-      "tags": ["intro", "animated"],
-      "author": "username"
-    }
-  ],
-  "cursor": "next-page-token",
-  "truncated": false
-}
-```
+- `status` (optional): `draft` / `reviewed` / `published` (draft/reviewed require creator auth and return only your own records)
+- `mine=1` (optional): Return all of your own records regardless of status (requires creator auth)
 
 ### GET `/templates/:id`
-Get a specific template by ID.
+Get a template record. Drafts/reviewed templates are visible only to their creator (auth headers) or a reviewer (`X-Reviewer`).
 
-**Response:**
-```json
-{
-  "id": "template-123",
-  "name": "My Template",
-  "description": "A cool template",
-  "category": "youtube",
-  "settings": {
-    "width": 1920,
-    "height": 1080,
-    "frameRate": 30
-  },
-  "timeline": {
-    "tracks": [...],
-    "graphics": {...}
-  },
-  "placeholders": [...]
-}
-```
+### GET `/templates/:id/preview`
+Get the PNG preview image (same visibility rules as above).
+
+### GET `/templates/scriptable` and GET `/templates/scriptable/:id`
+Published templates for the Web template gallery (`TemplateGallery`).
 
 ### POST `/templates`
-Upload a new template.
+Upload a template bundle (or legacy bare Template JSON) as a `draft`.
 
-**Request Body:**
-```json
-{
-  "id": "template-123",
-  "name": "My Template",
-  "description": "Description",
-  "category": "youtube",
-  "timeline": {...},
-  "placeholders": [...],
-  "tags": ["intro"],
-  "author": "username"
-}
-```
+Requires creator identity headers (`X-User-Id` / `Authorization: Bearer <userId>`, optional `X-Creator-Id`, `X-Creator-Handle`). Body: bundle `{ formatVersion: 1, manifest, template, preview?, skills? }` — see `docs/template-format.md`. Returns `201` with `{ success: true, id, status: "draft" }`; duplicate ID returns `409`; invalid manifest/template/preview returns `400`.
 
-**Response:**
-```json
-{
-  "success": true,
-  "id": "template-123",
-  "message": "Template uploaded successfully"
-}
-```
+### POST `/templates/:id/review`
+Requires authenticated user plus `X-Reviewer` header. Body `{ "decision": "approve" | "reject", "note?": "..." }`. `approve` moves `draft` → `reviewed`; `reject` returns to `draft` with note. Records `reviewedBy`, `reviewedAt`, `reviewNote`. Published templates cannot be re-reviewed (`409`).
+
+### POST `/templates/:id/publish`
+Requires authenticated user plus `X-Reviewer` header. Only `reviewed` → `published`; other states return `409`. Records `publishedBy` / `publishedAt`.
 
 ### DELETE `/templates/:id`
-Delete a template.
+Requires creator identity and ownership. Built-in IDs (`builtin-*`) return `403`. Deletes the template record, preview and bundled skill files.
 
-**Response:**
-```json
-{
-  "success": true,
-  "message": "Template deleted successfully"
-}
-```
+### POST `/shares`, GET `/shares/:id`, GET `/shares/:id/download`
+Temporary share uploads and downloads stored in `SHARES_BUCKET`.
 
 ### GET `/health`
-Health check endpoint.
-
-**Response:**
-```json
-{
-  "status": "healthy",
-  "timestamp": 1234567890
-}
-```
+Health check endpoint: `{ "status": "healthy", "timestamp": 1234567890 }`.
 
 ## R2 Configuration
 
-The worker uses Cloudflare R2 for storage with the following configuration:
-
-- **Bucket Name**: `openreel-templates`
-- **Binding**: `TEMPLATES_BUCKET`
-- **Access**: Via Cloudflare Workers R2 API (no direct S3 access needed)
-
-## CORS
-
-CORS is configured to allow requests from:
-- `http://localhost:5173` (local development)
-- `https://app.openreel.video` (production)
-- `https://*.openreel-3pq.pages.dev` (Cloudflare Pages previews)
-
-## Local Development
-
-```bash
-npm run dev
-```
-
-The worker will be available at `http://localhost:8787`
-
-## Environment Variables
-
-Set in `wrangler.jsonc`:
-- `ENVIRONMENT`: `production` or `development`
+- Template records: `<id>.json`
+- Previews: `previews/<id>.png`
+- Template skills: `template-skills/<id>/<relative-path>`
+- Shares: `shares/<shareId>` in `SHARES_BUCKET`
 
 ## Security Notes
 
-- Built-in templates (IDs starting with `builtin-`) cannot be deleted
-- Template IDs must be unique
-- All uploads are validated for required fields (id, name, timeline)
-- CORS is restricted to OpenReel domains only
+- Built-in templates (`builtin-*` IDs) cannot be deleted.
+- Uploads require creator auth and start as `draft`; public list/get only expose `published` records.
+- Template bundle validation requires `manifest.id === template.id`, required manifest fields (id/title/version/aspect/source/license), PNG preview when declared, and safe `skills/*.md` paths.
+- CORS allows localhost and OpenReel domains only; allowed request headers include `X-User-Id`, `X-Creator-Id`, `X-Creator-Handle`, `X-Reviewer`.
