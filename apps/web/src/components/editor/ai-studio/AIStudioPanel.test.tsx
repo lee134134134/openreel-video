@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { AIStudioPanel } from "./AIStudioPanel";
 
+const jobStoreMocks = vi.hoisted(() => ({
+  loadJobs: vi.fn(),
+  resetJobs: vi.fn(),
+  startNewConversation: vi.fn(),
+}));
+
 vi.mock("./chat/ChatModeSwitch", () => ({ ChatModeSwitch: () => <div data-testid="chat-mode-switch" /> }));
 vi.mock("./ServerUnreachableBanner", () => ({ ServerUnreachableBanner: () => null }));
 vi.mock("./ServerChatThread", () => ({ ServerChatThread: () => <div data-testid="video-thread" /> }));
@@ -43,7 +49,7 @@ vi.mock("../../../stores/skills-store", () => ({
 
 vi.mock("../../../stores/videogen-jobs-store", () => ({
   useVideogenJobsStore: (selector: (state: Record<string, unknown>) => unknown) =>
-    selector({ loadJobs: vi.fn(), resetJobs: vi.fn() }),
+    selector(jobStoreMocks),
 }));
 
 vi.mock("../inspector/hooks/useTtsJobs", () => ({
@@ -91,5 +97,13 @@ describe("AIStudioPanel unified creation entry", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "爆款复刻" }));
     expect(screen.getByTestId("remix-panel")).toBeTruthy();
+  });
+
+  it("starts a fresh generation thread and resets the visible jobs", async () => {
+    render(<AIStudioPanel />);
+
+    fireEvent.click(screen.getByRole("button", { name: "新创作" }));
+
+    expect(jobStoreMocks.startNewConversation).toHaveBeenCalledOnce();
   });
 });

@@ -24,7 +24,7 @@ vi.mock("./project-store", () => ({
   },
 }));
 
-import { useVideogenJobsStore } from "./videogen-jobs-store";
+import { isJobVisibleSince, useVideogenJobsStore } from "./videogen-jobs-store";
 
 const store = () => useVideogenJobsStore.getState();
 
@@ -47,7 +47,7 @@ describe("videogen-jobs-store", () => {
   beforeEach(() => {
     localStorage.clear();
     store().resetJobs();
-    useVideogenJobsStore.setState({ projectPlanIds: {} });
+    useVideogenJobsStore.setState({ projectPlanIds: {}, jobsCreatedAfterByProject: {} });
     h.projectId = "project-web";
     vi.clearAllMocks();
   });
@@ -79,6 +79,19 @@ describe("videogen-jobs-store", () => {
     store().resetJobs();
 
     expect(store().planIds).toEqual({ j1: "plan-1" });
+  });
+
+  it("starts a fresh thread by clearing current jobs and persisting a project cutoff", () => {
+    vi.spyOn(Date, "now").mockReturnValue(2_000);
+    useVideogenJobsStore.setState({ jobs: { old: sampleJob("old") }, errors: { old: "error" } });
+
+    store().startNewConversation();
+
+    expect(store().jobs).toEqual({});
+    expect(store().errors).toEqual({});
+    expect(store().jobsCreatedAfterByProject["project-web"]).toBe(2_000);
+    expect(isJobVisibleSince({ ...sampleJob("old"), createdAt: new Date(1_000).toISOString() }, 2_000)).toBe(false);
+    expect(isJobVisibleSince({ ...sampleJob("new"), createdAt: new Date(2_001).toISOString() }, 2_000)).toBe(true);
   });
 
   it("loadJobs passes project id to listVideogenJobs", async () => {

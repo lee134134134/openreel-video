@@ -124,6 +124,15 @@ interface ScriptBody {
   projectId?: string;
 }
 
+interface OralizeCheckpoint {
+  version: 1;
+  phase: "initial" | "expansion";
+  initialParts?: Array<string | null>;
+  script?: string;
+  expansionPasses?: number;
+  expansionParts?: Array<string | null>;
+}
+
 interface ScriptDraftBody {
   projectId?: string;
   script?: string;
@@ -343,6 +352,15 @@ export class TtsController implements OnModuleInit {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
     const projectId = String(body?.projectId ?? "").trim() || undefined;
+    // A retried request (for example after a lost response or a quick refresh)
+    // must attach to the same live job, not enqueue a second full rewrite.
+    const active = await this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND);
+    const duplicate = active.find((candidate) =>
+      candidate.projectId === projectId &&
+      String(candidate.input?.markdown ?? candidate.input?.text ?? "").trim() === markdown &&
+      normalizeMinChars(candidate.input?.minChars) === normalizeMinChars(body?.minChars),
+    );
+    if (duplicate) return duplicate;
     const job = await this.generationJobs.create(
       ORALIZE_JOB_KIND,
       { ...body, markdown, text: undefined, projectId },
@@ -383,6 +401,24 @@ export class TtsController implements OnModuleInit {
       error: "用户取消",
     });
     return updated ?? job;
+  }
+
+  /** Resume a cancelled/failed oral-script job from its durable checkpoint. */
+  @Post("script/jobs/:id/resume")
+  async resumeScriptJob(@Param("id") id: string): Promise<unknown> {
+    const job = await this.generationJobs.get<ScriptBody, OralizeCheckpoint>(id);
+    if (!job) throw new NotFoundException("口播稿任务不存在或已过期");
+    if (job.status === "done" || job.status === "queued" || job.status === "running") return job;
+    if (!job.input) throw new BadRequestException("任务缺少输入，无法恢复");
+    const queued = await this.generationJobs.update(id, {
+      status: "queued",
+      stage: "从检查点恢复",
+      error: "",
+    });
+    void this.runOralizeJob(id, job.input).catch((err) => {
+      console.warn(`[tts] resumed oralize job ${id} failed: ${String((err as Error)?.message ?? err).slice(0, 240)}`);
+    });
+    return queued ?? job;
   }
 
   /**
@@ -641,6 +677,7 @@ export class TtsController implements OnModuleInit {
       await this.persistOralizeDraft(jobId, body, existing.output);
       return existing.output;
     }
+    if (existing?.status === "cancelled") return null;
     await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
     const isCancelled = async (): Promise<boolean> => {
       const row = await this.generationJobs.get(jobId);
@@ -660,6 +697,11 @@ export class TtsController implements OnModuleInit {
           })().catch(() => undefined);
         },
         isCancelled,
+        existing?.state as OralizeCheckpoint | undefined,
+        async (state) => {
+          if (await isCancelled()) return;
+          await this.generationJobs.update(jobId, { state });
+        },
       );
       // A user-cancelled job keeps its cancelled status and does not overwrite
       // the saved draft.
@@ -722,6 +764,8 @@ export class TtsController implements OnModuleInit {
     body: ScriptBody,
     onProgress?: (progress: number, stage?: string) => void,
     shouldStop?: () => Promise<boolean>,
+    checkpoint?: OralizeCheckpoint,
+    saveCheckpoint?: (state: OralizeCheckpoint) => Promise<void>,
   ): Promise<unknown> {
     const markdown = String(body?.markdown ?? body?.text ?? "").trim();
     if (!markdown) throw new BadRequestException("markdown 不能为空");
@@ -752,20 +796,41 @@ export class TtsController implements OnModuleInit {
     const startedAt = Date.now();
     const budgetLeft = (): number => ORALIZE_BUDGET_MS - (Date.now() - startedAt);
     let fallbackSections = 0;
-    let finishedSections = 0;
-    const reportSectionDone = (value: string): string => {
+    const savedInitial = checkpoint?.initialParts?.length === sections.length
+      ? [...checkpoint.initialParts]
+      : Array<string | null>(sections.length).fill(null);
+    let finishedSections = savedInitial.filter((part) => part !== null).length;
+    let checkpointWrite = Promise.resolve();
+    const persist = (state: OralizeCheckpoint): void => {
+      if (!saveCheckpoint) return;
+      checkpointWrite = checkpointWrite.then(() => saveCheckpoint(state)).catch(() => undefined);
+    };
+    const reportSectionDone = (value: string, index: number): string => {
+      savedInitial[index] = value;
       finishedSections += 1;
+      persist({ version: 1, phase: "initial", initialParts: [...savedInitial] });
       onProgress?.(
         0.05 + 0.2 * (finishedSections / sections.length),
         `生成口播稿（初稿 ${finishedSections}/${sections.length} 段）`,
       );
       return value;
     };
-    const parts = await mapPool(sections, concurrency, async (section, index) => {
+    let parts: string[];
+    if (checkpoint?.phase === "expansion" && checkpoint.script) {
+      parts = [];
+    } else {
+      parts = await mapPool(sections, concurrency, async (section, index) => {
+        const saved = savedInitial[index];
+        if (saved !== null) return saved;
       try {
-        if ((shouldStop && (await shouldStop())) || budgetLeft() < 30_000) {
+        if (shouldStop && (await shouldStop())) {
+          // Leave cancelled sections uncheckpointed so a later resume retries
+          // them instead of treating raw source text as a completed rewrite.
+          return toSpokenNarration(section);
+        }
+        if (budgetLeft() < 30_000) {
           fallbackSections += 1;
-          return reportSectionDone(toSpokenNarration(section));
+          return reportSectionDone(toSpokenNarration(section), index);
         }
         const result = await this.complete({
           model: "",
@@ -790,23 +855,32 @@ export class TtsController implements OnModuleInit {
           // truncated). Keep the document flowing with the source text
           // instead of turning the whole script empty.
           fallbackSections += 1;
-          return reportSectionDone(toSpokenNarration(section));
+          return reportSectionDone(toSpokenNarration(section), index);
         }
-        return reportSectionDone(content);
+        return reportSectionDone(content, index);
       } catch (err) {
         // One bad section must not lose the whole document.
         fallbackSections += 1;
         console.warn(
           `[tts] oralize section ${index + 1}/${sections.length} failed: ${String((err as Error)?.message ?? err).slice(0, 200)}`,
         );
-        return reportSectionDone(toSpokenNarration(section));
+        return reportSectionDone(toSpokenNarration(section), index);
       }
-    });
+      });
+      await checkpointWrite;
+    }
 
-    let script = mergeOralScript(parts);
+    let script = checkpoint?.phase === "expansion" && checkpoint.script
+      ? checkpoint.script
+      : mergeOralScript(parts);
     if (!script) throw new BadRequestException("大模型没有返回口播稿，请重试");
     onProgress?.(0.25, "生成口播稿（初稿完成）");
-    let passes = 0;
+    const checkpointPass = Number(checkpoint?.expansionPasses ?? 0);
+    const hasPartialExpansion = checkpoint?.phase === "expansion" &&
+      Array.isArray(checkpoint.expansionParts);
+    let passes = checkpoint?.phase === "expansion"
+      ? Math.max(0, checkpointPass - (hasPartialExpansion ? 1 : 0))
+      : 0;
     let stoppedEarly = "";
     const MAX_PASSES = 10;
     while (spokenCharCount(script) < minChars && passes < MAX_PASSES) {
@@ -822,6 +896,19 @@ export class TtsController implements OnModuleInit {
       const before = spokenCharCount(script);
       const slices = splitScriptSlices(script);
       if (!slices.length) break;
+      const savedExpansion = checkpoint?.phase === "expansion" &&
+        Number(checkpoint.expansionPasses ?? 0) === passes &&
+        checkpoint.expansionParts?.length === slices.length
+        ? [...checkpoint.expansionParts]
+        : Array<string | null>(slices.length).fill(null);
+      persist({
+        version: 1,
+        phase: "expansion",
+        script,
+        expansionPasses: passes,
+        expansionParts: [...savedExpansion],
+      });
+      await checkpointWrite;
       const gap = minChars - before;
       const share = Math.ceil(gap / slices.length);
       let finishedSlices = 0;
@@ -833,14 +920,20 @@ export class TtsController implements OnModuleInit {
         );
         return value;
       };
-      const expanded = await mapPool(slices, concurrency, async (slice) => {
+      const expanded = await mapPool(slices, concurrency, async (slice, index) => {
+        if (savedExpansion[index] !== null) return savedExpansion[index]!;
         const target = Math.min(
           Math.round(slice.length * 2 + 400),
           slice.length + share + 500,
           ORALIZE_SECTION_TARGET_CHARS * 2,
         );
         try {
-          if ((shouldStop && (await shouldStop())) || budgetLeft() < 60_000) {
+          if (shouldStop && (await shouldStop())) {
+            return slice;
+          }
+          if (budgetLeft() < 60_000) {
+            savedExpansion[index] = slice;
+            persist({ version: 1, phase: "expansion", script, expansionPasses: passes, expansionParts: [...savedExpansion] });
             return reportSliceDone(slice);
           }
           const result = await this.complete({
@@ -852,14 +945,23 @@ export class TtsController implements OnModuleInit {
           });
           // Never let an expansion pass shrink the script.
           const content = String(result.content ?? "").trim();
-          return reportSliceDone(content.length >= slice.length ? content : slice);
+          const value = content.length >= slice.length ? content : slice;
+          savedExpansion[index] = value;
+          persist({ version: 1, phase: "expansion", script, expansionPasses: passes, expansionParts: [...savedExpansion] });
+          return reportSliceDone(value);
         } catch (err) {
           fallbackSections += 1;
           console.warn(`[tts] oralize expansion failed: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+          savedExpansion[index] = slice;
+          persist({ version: 1, phase: "expansion", script, expansionPasses: passes, expansionParts: [...savedExpansion] });
           return reportSliceDone(slice);
         }
       });
+      await checkpointWrite;
       script = mergeOralScript(expanded);
+      checkpoint = { version: 1, phase: "expansion", script, expansionPasses: passes };
+      persist(checkpoint);
+      await checkpointWrite;
       onProgress?.(
         0.25 + 0.65 * (passes / MAX_PASSES),
         `生成口播稿（扩写第 ${passes} 轮 · ${spokenCharCount(script)} 字）`,

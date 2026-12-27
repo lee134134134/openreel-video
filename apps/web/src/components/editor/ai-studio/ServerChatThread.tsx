@@ -6,6 +6,8 @@ import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { StoryboardPlanCard } from "./StoryboardPlanCard";
 import { RenderJobChip } from "./RenderJobChip";
 import { RenderedVideoCard } from "./RenderedVideoCard";
+import { useProjectStore } from "../../../stores/project-store";
+import { isJobVisibleSince } from "../../../stores/videogen-jobs-store";
 import type { VideogenJobDTO } from "@openreel/plugin-sdk";
 
 const SUGGESTIONS = [
@@ -26,6 +28,8 @@ function useThreadItems(): ThreadItem[] {
   const messages = useServerChatStore((state) => state.messages);
   const plans = useServerChatStore((state) => state.plans);
   const jobs = useVideogenJobsStore((state) => state.jobs);
+  const jobsCreatedAfter = useVideogenJobsStore((state) => state.jobsCreatedAfterByProject);
+  const projectId = useProjectStore((state) => state.project.id);
   return useMemo(() => {
     const items: ThreadItem[] = [];
     messages.forEach((message, index) => {
@@ -34,11 +38,13 @@ function useThreadItems(): ThreadItem[] {
     plans.forEach((artifact, index) => {
       items.push({ kind: "plan", at: artifact.createdAt, order: index, artifact });
     });
-    Object.values(jobs).forEach((job, index) => {
-      items.push({ kind: "job", at: Date.parse(job.createdAt) || 0, order: index, job });
-    });
+    Object.values(jobs)
+      .filter((job) => isJobVisibleSince(job, jobsCreatedAfter[projectId] ?? 0))
+      .forEach((job, index) => {
+        items.push({ kind: "job", at: Date.parse(job.createdAt) || 0, order: index, job });
+      });
     return items.sort((a, b) => a.at - b.at || a.order - b.order);
-  }, [messages, plans, jobs]);
+  }, [messages, plans, jobs, jobsCreatedAfter, projectId]);
 }
 
 export function ServerChatThread(): JSX.Element {

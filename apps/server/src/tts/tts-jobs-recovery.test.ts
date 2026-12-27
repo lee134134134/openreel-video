@@ -195,6 +195,45 @@ describe("TtsController job recovery", () => {
     expect(db.rows.get("permanent-failure")?.status).toBe("failed");
   });
 
+  it("continues oral-script generation from the saved section checkpoint", async () => {
+    const llm = {
+      config: { apiKey: "test-key" },
+      complete: vi.fn(),
+    };
+    const controller = new TtsController(
+      { list: () => [] } as unknown as TtsRegistry,
+      {} as StorageService,
+      llm as unknown as OpencodeClient,
+      {} as DatabaseService,
+      {} as never,
+    );
+    const generate = (
+      controller as unknown as {
+        generateOralScript(
+          body: unknown,
+          onProgress?: unknown,
+          shouldStop?: unknown,
+          checkpoint?: unknown,
+          saveCheckpoint?: (state: unknown) => Promise<void>,
+        ): Promise<{ script: string }>;
+      }
+    ).generateOralScript.bind(controller);
+    const saved: unknown[] = [];
+    const checkpointScript = "检查点中已完成的口播改写。".repeat(1_000);
+
+    const output = await generate(
+      { markdown: "原始文档内容。", minChars: 5 },
+      undefined,
+      undefined,
+      { version: 1, phase: "initial", initialParts: [checkpointScript] },
+      async (state) => { saved.push(state); },
+    );
+
+    expect(output.script).toContain("检查点中已完成的口播改写。");
+    expect(llm.complete).not.toHaveBeenCalled();
+    expect(saved).toHaveLength(0);
+  });
+
   it("cancels a queued job and resumes it without losing its input", async () => {
     const db = new FakeDb();
     db.rows.set("job-1", {

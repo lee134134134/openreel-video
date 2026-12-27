@@ -66,6 +66,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
   const sending = useServerChatStore((state) => state.sending);
   const loadJobs = useVideogenJobsStore((state) => state.loadJobs);
   const resetJobs = useVideogenJobsStore((state) => state.resetJobs);
+  const startNewConversation = useVideogenJobsStore((state) => state.startNewConversation);
   const projectId = useProjectStore((state) => state.project.id);
   const syncProject = useServerChatStore((state) => state.syncProject);
   const { activeJobs } = useTtsJobs();
@@ -96,7 +97,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
 
   const handleNewCreation = useCallback(async () => {
     startNewChat();
-    resetJobs();
+    startNewConversation();
     toast.success("已开始新创作", "对话、分镜大纲与成片列表已清空，可以直接输入新需求。");
     try {
       const session = await createAgentSession("新创作");
@@ -104,7 +105,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
     } catch {
       // A fresh session is optional — the next turn creates one automatically.
     }
-  }, [resetJobs, startNewChat]);
+  }, [startNewConversation, startNewChat]);
 
   const skillCategory = SKILL_CATEGORY_BY_TAB[tab];
   const categoryInfo = SKILL_CATEGORIES.find((entry) => entry.id === skillCategory);

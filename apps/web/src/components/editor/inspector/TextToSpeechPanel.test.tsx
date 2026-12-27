@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { TextToSpeechPanel } from "./TextToSpeechPanel";
 import {
   checkTtsIntegrity,
+  cancelOralizeJob,
   createDigitalHumanVideo,
   fetchScriptAudio,
   getOralizeJob,
@@ -10,6 +11,7 @@ import {
   listOralizeJobs,
   listScriptDraftVersions,
   restoreScriptDraftVersion,
+  resumeOralizeJob,
   saveScriptDraft,
   startOralizeMarkdown,
 } from "../../../services/server-ai/tts";
@@ -108,6 +110,7 @@ vi.mock("./hooks/useTtsActions", () => ({
 
 vi.mock("../../../services/server-ai/tts", () => ({
   checkTtsIntegrity: vi.fn(),
+  cancelOralizeJob: vi.fn(),
   createDigitalHumanVideo: vi.fn(),
   getScriptDraft: vi.fn(),
   fetchScriptAudio: vi.fn(),
@@ -116,6 +119,7 @@ vi.mock("../../../services/server-ai/tts", () => ({
   listOralizeJobs: vi.fn(),
   listScriptDraftVersions: vi.fn(),
   restoreScriptDraftVersion: vi.fn(),
+  resumeOralizeJob: vi.fn(),
   saveScriptDraft: vi.fn(),
   ttsWorkspaceId: () => "workspace-test",
 }));
@@ -124,6 +128,8 @@ const getScriptDraftMock = vi.mocked(getScriptDraft);
 const startOralizeMarkdownMock = vi.mocked(startOralizeMarkdown);
 const getOralizeJobMock = vi.mocked(getOralizeJob);
 const listOralizeJobsMock = vi.mocked(listOralizeJobs);
+const cancelOralizeJobMock = vi.mocked(cancelOralizeJob);
+const resumeOralizeJobMock = vi.mocked(resumeOralizeJob);
 const saveScriptDraftMock = vi.mocked(saveScriptDraft);
 const fetchScriptAudioMock = vi.mocked(fetchScriptAudio);
 const checkTtsIntegrityMock = vi.mocked(checkTtsIntegrity);
@@ -155,6 +161,8 @@ describe("TextToSpeechPanel", () => {
     saveScriptDraftMock.mockResolvedValue({ script: "" });
     listOralizeJobsMock.mockResolvedValue([]);
     getOralizeJobMock.mockResolvedValue({ id: "job-1", status: "running" });
+    cancelOralizeJobMock.mockResolvedValue({ id: "job-1", status: "cancelled" });
+    resumeOralizeJobMock.mockResolvedValue({ id: "job-1", status: "queued" });
     checkTtsIntegrityMock.mockResolvedValue({ warnings: [], issues: [], chars: 0 });
     createDigitalHumanVideoMock.mockResolvedValue({ id: "job-digital-12345678", state: "running" });
     listScriptDraftVersionsMock.mockResolvedValue([]);
@@ -230,7 +238,7 @@ describe("TextToSpeechPanel", () => {
     // second click cannot start another job.
     const generating = await screen.findByRole("button", { name: /AI 改写中/ });
     expect(generating).toBeDisabled();
-    expect(screen.getByText(/期间按钮不可重复点击/)).toBeInTheDocument();
+    expect(screen.getByText(/刷新页面会继续同一任务/)).toBeInTheDocument();
 
     // A duplicate click while the request is in flight must be ignored.
     fireEvent.click(generating);
@@ -271,6 +279,44 @@ describe("TextToSpeechPanel", () => {
     // Loading state is shown while the running job is polled.
     expect(await screen.findByRole("button", { name: /AI 改写中/ })).toBeDisabled();
     await waitFor(() => expect(screen.getByText("刷新后恢复的口播稿")).toBeInTheDocument(), { timeout: 4000 });
+  });
+
+  it("offers checkpoint resume for an interrupted job without starting a new rewrite", async () => {
+    listOralizeJobsMock.mockResolvedValue([
+      { id: "job-interrupted", status: "cancelled", projectId: "workspace-test" } as any,
+    ]);
+    resumeOralizeJobMock.mockResolvedValue({
+      id: "job-interrupted",
+      status: "queued",
+      projectId: "workspace-test",
+    });
+    let polls = 0;
+    getOralizeJobMock.mockImplementation(async () => {
+      polls += 1;
+      if (polls === 1) return { id: "job-interrupted", status: "running" } as any;
+      return {
+        id: "job-interrupted",
+        status: "done",
+        output: {
+          script: "从检查点继续完成的口播稿",
+          chars: 14,
+          minChars: 5_000,
+          meetsMinimum: false,
+          sections: 2,
+          expansionPasses: 0,
+        },
+      } as any;
+    });
+
+    render(<TextToSpeechPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "继续未完成的口播稿改写" }));
+
+    await waitFor(() => expect(resumeOralizeJobMock).toHaveBeenCalledWith("job-interrupted"));
+    expect(startOralizeMarkdownMock).not.toHaveBeenCalled();
+    await waitFor(
+      () => expect(screen.getByText("从检查点继续完成的口播稿")).toBeInTheDocument(),
+      { timeout: 4000 },
+    );
   });
 
   it("shows a running background job after a remount and locks duplicate generation", async () => {

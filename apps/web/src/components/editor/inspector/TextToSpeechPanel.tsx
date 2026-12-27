@@ -31,6 +31,7 @@ import { AudioResult } from "./AudioResult";
 import { TtsJobsCard } from "./TtsJobsCard";
 import {
   checkTtsIntegrity,
+  cancelOralizeJob,
   createDigitalHumanVideo,
   getScriptDraft,
   fetchScriptAudio,
@@ -38,6 +39,7 @@ import {
   listOralizeJobs,
   listScriptDraftVersions,
   restoreScriptDraftVersion,
+  resumeOralizeJob,
   saveScriptDraft,
   startOralizeMarkdown,
   ttsWorkspaceId,
@@ -119,6 +121,7 @@ export const TextToSpeechPanel: React.FC = () => {
   const [oralizeStage, setOralizeStage] = useState<string | null>(null);
   const [oralizeProgress, setOralizeProgress] = useState<number | null>(null);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
+  const [recoverableOralizeJobId, setRecoverableOralizeJobId] = useState<string | null>(null);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
   const [oralMode, setOralMode] = useState<OralMode>("audio");
@@ -148,13 +151,16 @@ export const TextToSpeechPanel: React.FC = () => {
     void listOralizeJobs()
       .then((jobs) => {
         if (cancelled || oralizeJobIdRef.current) return;
-        const active = (Array.isArray(jobs) ? jobs : []).find(
+        const projectJobs = (Array.isArray(jobs) ? jobs : []).filter((job) => job.projectId === projectId);
+        const active = projectJobs.find(
           (job) =>
-            job.projectId === projectId &&
             (job.status === "queued" || job.status === "running"),
         );
         if (active) {
           pollOralizeJob(active.id, ORAL_TARGET_CHARS);
+        } else {
+          const interrupted = projectJobs.find((job) => job.status === "cancelled" || job.status === "failed");
+          setRecoverableOralizeJobId(interrupted?.id ?? null);
         }
       })
       .catch(() => undefined);
@@ -445,6 +451,7 @@ export const TextToSpeechPanel: React.FC = () => {
           oralizeInFlightRef.current = false;
           oralizeJobIdRef.current = null;
           setIsOralizing(false);
+          setRecoverableOralizeJobId(null);
           setOralizeStage(null);
           setOralizeProgress(null);
           applyOralizeResult(job.output, job.output.minChars || targetMinChars);
@@ -455,6 +462,7 @@ export const TextToSpeechPanel: React.FC = () => {
           oralizeInFlightRef.current = false;
           oralizeJobIdRef.current = null;
           setIsOralizing(false);
+          setRecoverableOralizeJobId(job.id);
           setOralizeStage(null);
           setOralizeProgress(null);
           setError(job.error || "生成口播稿失败");
@@ -515,12 +523,44 @@ export const TextToSpeechPanel: React.FC = () => {
         skills: useSkillsStore.getState().activeSkillInputs("tts"),
         projectId,
       });
+      setRecoverableOralizeJobId(null);
       // Poll in background; survives remount because server owns the job.
       pollOralizeJob(job.id, ORAL_TARGET_CHARS);
     } catch (err) {
       oralizeInFlightRef.current = false;
       setIsOralizing(false);
       setError(err instanceof Error ? err.message : "生成口播稿失败");
+    }
+  };
+
+  const handleCancelOralize = async (): Promise<void> => {
+    const jobId = oralizeJobIdRef.current;
+    if (!jobId) return;
+    try {
+      await cancelOralizeJob(jobId);
+      stopOralizePoll();
+      oralizeJobIdRef.current = null;
+      oralizeInFlightRef.current = false;
+      setIsOralizing(false);
+      setOralizeStage(null);
+      setOralizeProgress(null);
+      setRecoverableOralizeJobId(jobId);
+      setOralizeNote("任务已中断，已完成的改写会保留；可继续任务。");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "中断口播稿任务失败");
+      // The server did not confirm cancellation; keep observing the same job.
+      if (oralizeJobIdRef.current === jobId) pollOralizeJob(jobId, ORAL_TARGET_CHARS);
+    }
+  };
+
+  const handleResumeOralize = async (): Promise<void> => {
+    if (!recoverableOralizeJobId || oralizeInFlightRef.current) return;
+    try {
+      const resumed = await resumeOralizeJob(recoverableOralizeJobId);
+      setRecoverableOralizeJobId(null);
+      pollOralizeJob(resumed.id, ORAL_TARGET_CHARS);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "恢复口播稿任务失败");
     }
   };
 
@@ -771,9 +811,27 @@ export const TextToSpeechPanel: React.FC = () => {
               {oralizeStage ? ` · ${oralizeStage}` : ""}
               {oralizeProgress !== null ? `（${Math.round(oralizeProgress * 100)}%）` : ""}
               ，已用时 {formatMinutes(oralizeElapsed)}。
-              期间按钮不可重复点击，完成后会自动填入下方口播稿。
+              刷新页面会继续同一任务；中断后可从已保存的分段继续。
             </Text>
           </div>
+        )}
+        {isOralizing && (
+          <Button
+            label="中断改写（保留进度）"
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleCancelOralize()}
+            className="w-full"
+          />
+        )}
+        {!isOralizing && recoverableOralizeJobId && (
+          <Button
+            label="继续未完成的口播稿改写"
+            variant="secondary"
+            size="sm"
+            onClick={() => void handleResumeOralize()}
+            className="w-full"
+          />
         )}
       </Card>
 

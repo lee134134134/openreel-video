@@ -55,6 +55,14 @@ export async function listOralizeJobs(): Promise<OralizeJob[]> {
   return apiRequest<OralizeJob[]>("/tts/script/jobs");
 }
 
+export async function cancelOralizeJob(id: string): Promise<OralizeJob> {
+  return apiRequest<OralizeJob>(`/tts/script/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function resumeOralizeJob(id: string): Promise<OralizeJob> {
+  return apiRequest<OralizeJob>(`/tts/script/jobs/${encodeURIComponent(id)}/resume`, { method: "POST" });
+}
+
 export interface NarrationCue {
   index: number;
   text: string;

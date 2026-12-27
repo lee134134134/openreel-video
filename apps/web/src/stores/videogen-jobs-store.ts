@@ -18,9 +18,11 @@ interface VideogenJobsState {
   jobs: Record<string, VideogenJobDTO>;
   planIds: Record<string, string>;
   projectPlanIds: Record<string, Record<string, string>>;
+  jobsCreatedAfterByProject: Record<string, number>;
   errors: Record<string, string>;
   starting: boolean;
   resetJobs: () => void;
+  startNewConversation: () => void;
   loadJobs: (projectId?: string) => Promise<void>;
   startJob: (plan: VideogenPlan, planArtifactId?: string) => Promise<VideogenJobDTO>;
   retryJob: (jobId: string) => Promise<void>;
@@ -41,6 +43,7 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
       jobs: {},
       planIds: {},
       projectPlanIds: {},
+      jobsCreatedAfterByProject: {},
       errors: {},
       starting: false,
 
@@ -53,6 +56,20 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
           planIds: projectId ? state.projectPlanIds[projectId] ?? {} : {},
           errors: {},
           starting: false,
+        }));
+      },
+      startNewConversation: () => {
+        subscriptions.forEach((unsubscribe) => unsubscribe());
+        subscriptions.clear();
+        const projectId = useProjectStore.getState().project?.id;
+        set((state) => ({
+          jobs: {},
+          planIds: projectId ? state.projectPlanIds[projectId] ?? {} : {},
+          errors: {},
+          starting: false,
+          jobsCreatedAfterByProject: projectId
+            ? { ...state.jobsCreatedAfterByProject, [projectId]: Date.now() }
+            : state.jobsCreatedAfterByProject,
         }));
       },
       loadJobs: async (projectId) => {
@@ -156,14 +173,23 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
     }),
     {
       name: "openreel-videogen-planids",
-      // Only persist the per-project plan→job bindings; jobs themselves are
-      // reloaded from the server on project switch.
+      // Jobs are reloaded from the server; persist a per-project creation
+      // cutoff so old results do not reappear in a newly started thread.
       partialize: (state) => ({
         projectPlanIds: trimProjectPlanIds(state.projectPlanIds, MAX_PROJECT_PLAN_IDS),
+        jobsCreatedAfterByProject: Object.fromEntries(
+          Object.entries(state.jobsCreatedAfterByProject).slice(-MAX_PROJECT_PLAN_IDS),
+        ),
       }),
     },
   ),
 );
+
+export function isJobVisibleSince(job: VideogenJobDTO, createdAfter: number): boolean {
+  if (!createdAfter) return true;
+  const createdAt = Date.parse(job.createdAt);
+  return !Number.isFinite(createdAt) || createdAt >= createdAfter;
+}
 
 async function applyEvent(
   jobId: string,
