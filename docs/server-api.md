@@ -85,7 +85,7 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | GET | /api/videogen/adapters | Registered videogen adapters (builtin + plugins) |
 | GET | /api/videogen/device | 硬件自动路由判定：`{id,label,platform,arch,memoryGb,chip?,route,realVideo,videoEngines,reason}`（Intel → `legacy`；Apple Silicon ≥30GB / M6 32GB → `fastmetal`） |
 | POST | /api/videogen/plans | {brief, sceneCount?, aspectRatio?, styleHint?, skills?} → VideogenPlan via LLM (+ prompt director)；自动加载 `video-script` 路由技能 |
-| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}；自动加载 `video-script` 路由技能。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
+| POST | /api/videogen/scripts | {article, title?, targetDurationSec?, narrationChars?, speechRatio?, narrationProfile?, sceneCount?, aspectRatio?, styleHint?, language?, skills?, keyImages?, keyImageMode?} → {script, plan}；自动加载 `video-script` 路由技能。默认旁白配置：`narrationChars=3500`、`speechRatio=0.88`、`narrationProfile="通用解说/图文 · 自然节奏 · 说话占 88%"`（除非显式覆盖）。`keyImageMode`：`auto` / `keyframe`（逐镜关键帧）/ `reference`（通用参考）/ `character`（数字人/主角形象锁）/ `style`（画面风格与精致度锁） |
 | POST | /api/videogen/ppt | {markdown, title?, slideCount?, aspectRatio?, voiceId?, language?, skills?, presenter?, createJob?, adapterId?, projectId?} → {deck, plan, warning?}；`createJob=true` 时再返回 `job`。MD → 一屏一观点幻灯片分镜 + 每页口播稿；`presenter`（`{position: "left-top"|"right-top"|"left-bottom"|"right-bottom", faceImage?, label?}`）在每页角落渲染数字人小窗 |
 | GET | /api/videogen/jobs | Job list (DTO in plugin-sdk/videogen.ts) |
 | GET | /api/videogen/jobs/:id | Job detail |
@@ -93,7 +93,7 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 | POST | /api/videogen/jobs | {plan, adapterId?} → create + queue |
 | POST | /api/videogen/jobs/:id/run | Execute pipeline now |
 | POST | /api/videogen/jobs/:id/upscale | `{loudness?}`（默认 `short-video` = -14 LUFS / -1 dBTP；传 `false` 关闭）。480p 审片 → 720p 发布版：ffmpeg Lanczos 上采样 + libx264/yuv420p + AAC，输出 `<base>-720p.mp4`，返回 `{jobId,url,sourceUrl,resolution,width,height,aspectRatio,durationSec,codec}` |
-| POST | /api/videogen/jobs/:id/clips | {count?=2, targetDurationSec?=60, aspectRatio?="9:16", loudness?}（默认 `short-video` 响度标准化；`false` 关闭）→ 从长成片均匀切 1–2 分钟短视频（对齐分镜边界，9:16 居中裁切），返回 `{jobId,sourceUrl,aspectRatio,targetDurationSec,clips[]}`；供快手/抖音/小红书发布 |
+| POST | /api/videogen/jobs/:id/clips | {count?=2（1–4）, targetDurationSec?=300（15–300，≤5 分钟）, aspectRatio?="9:16", loudness?}（默认 `short-video` 响度标准化；`false` 关闭）→ 从长成片均匀切 5 分钟以内短视频（对齐分镜边界，9:16 居中裁切，源片短于单段时长合并为 1 段），返回 `{jobId,sourceUrl,aspectRatio,targetDurationSec,clips[]}`；供快手/抖音/小红书发布（`POST /api/publish` 可用 `videoPath: clip.url` + `manualConfirm: true` 或转人工确认记录） |
 | GET | /api/videogen/jobs/:id/events | SSE progress events |
 
 ComfyUI 环境与受控安装（详见 `comfyui/environment.ts` / `comfyui/installer.ts`）：

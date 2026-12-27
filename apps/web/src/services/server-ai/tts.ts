@@ -4,7 +4,7 @@ import { apiRequest, resolveServerUrl } from "./api";
 export interface OralizeInput {
   /** Source Markdown/plain-text document. */
   markdown: string;
-  /** Minimum spoken length; the server defaults to 15k. */
+  /** Minimum spoken length; the server defaults to 5,000 (standard pace). */
   minChars?: number;
   /** Tone guidance, e.g. "轻松科普" / "第一人称测评". */
   style?: string;

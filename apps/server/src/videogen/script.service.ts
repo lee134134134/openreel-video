@@ -50,6 +50,33 @@ interface ScriptSectionCheckpoint {
   synopsis?: string;
 }
 
+/** Default long-form video narration profile: explainer text style, natural pace, ~88% speech. */
+export const DEFAULT_NARRATION_CHARS = 3_500;
+export const DEFAULT_SPEECH_RATIO = 0.88;
+export const DEFAULT_NARRATION_PROFILE = "通用解说/图文 · 自然节奏 · 说话占 88%";
+/** Average Chinese speech rate used by validatePlan/estimate helpers (chars per second). */
+const NARRATION_CHARS_PER_SEC = 4.5;
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+  const num = Number(value);
+  if (!Number.isFinite(num) || num <= 0) return fallback;
+  return Math.min(max, Math.max(min, num));
+}
+
+interface ScriptNarrationConfig {
+  narrationChars: number;
+  speechRatio: number;
+  narrationProfile: string;
+}
+
+function resolveNarrationConfig(input: Pick<AdaptArticleArgs, "narrationChars" | "speechRatio" | "narrationProfile">): ScriptNarrationConfig {
+  return {
+    narrationChars: Math.round(clampNumber(input.narrationChars, 200, 30_000, DEFAULT_NARRATION_CHARS)),
+    speechRatio: clampNumber(input.speechRatio, 0.4, 0.98, DEFAULT_SPEECH_RATIO),
+    narrationProfile: String(input.narrationProfile ?? "").trim() || DEFAULT_NARRATION_PROFILE,
+  };
+}
+
 interface ScriptJobState {
   /** Completed sections, in article order; the resume cursor. */
   sections?: ScriptSectionCheckpoint[];
@@ -170,6 +197,7 @@ export class ScriptService {
   private async runScriptJob(jobId: string, input: AdaptArticleArgs): Promise<VideogenScriptResult> {
     const article = String(input.article ?? "").trim();
     const sections = splitScriptSections(article, SCRIPT_SECTION_CHARS);
+    const narration = resolveNarrationConfig(input);
     const request: ProposePlanInput = {
       brief: article,
       // Kept only as an optional hint for the offline fallback. The LLM is
@@ -178,6 +206,9 @@ export class ScriptService {
       aspectRatio: input.aspectRatio,
       styleHint: input.styleHint,
       language: input.language,
+      narrationChars: narration.narrationChars,
+      speechRatio: narration.speechRatio,
+      narrationProfile: narration.narrationProfile,
     };
     const job = await this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
     const state: ScriptJobState = job?.state ?? {};
@@ -412,10 +443,20 @@ export class ScriptService {
         visualPrompt: scene.visualPrompt,
         motion: scene.motion,
       }));
+    const narrationProfile = String(request.narrationProfile ?? "").trim() || DEFAULT_NARRATION_PROFILE;
+    const speechRatio = Number(request.speechRatio) > 0 ? Number(request.speechRatio) : DEFAULT_SPEECH_RATIO;
+    const wholeNarrationChars = Number(request.narrationChars) > 0 ? Number(request.narrationChars) : DEFAULT_NARRATION_CHARS;
+    const wholeArticleChars = Math.max(1, String(request.brief ?? "").length);
+    const sectionNarrationChars = sectionCount > 1
+      ? Math.max(120, Math.round(wholeNarrationChars * (section.text.length / wholeArticleChars)))
+      : wholeNarrationChars;
     const sectionRequest: ProposePlanInput = {
       ...request,
       brief: section.text,
       sceneCount: undefined,
+      narrationChars: sectionNarrationChars,
+      speechRatio,
+      narrationProfile,
     };
 
     const structured = await completeStructuredJson(this.client, {
@@ -424,7 +465,15 @@ export class ScriptService {
       messages: [
         {
           role: "system",
-          content: this.sectionSystemPrompt(section, sectionCount, isFirst, input.skills, input.keyImageMode),
+          content: this.sectionSystemPrompt(
+            section,
+            sectionCount,
+            isFirst,
+            input,
+            sectionNarrationChars,
+            speechRatio,
+            narrationProfile,
+          ),
         },
         {
           role: "user",
@@ -436,6 +485,10 @@ export class ScriptService {
             aspectRatio: input.aspectRatio,
             styleHint: input.styleHint,
             language: input.language,
+            narrationProfile,
+            speechRatio,
+            // Target narration characters for THIS section (whole film split by article length).
+            targetNarrationChars: sectionNarrationChars,
             sectionIndex: section.index + 1,
             sectionCount,
             article: section.text,
@@ -487,9 +540,16 @@ export class ScriptService {
     section: ScriptSection,
     sectionCount: number,
     isFirst: boolean,
-    skills?: AdaptArticleArgs["skills"],
-    keyImageMode?: AdaptArticleArgs["keyImageMode"],
+    input: AdaptArticleArgs,
+    targetNarrationChars: number,
+    speechRatio: number,
+    narrationProfile: string,
   ): string {
+    const skills = input.skills;
+    const keyImageMode = input.keyImageMode;
+    const speechPercent = Math.round(speechRatio * 100);
+    const speechSec = Math.round(targetNarrationChars / NARRATION_CHARS_PER_SEC);
+    const totalSec = Math.round(speechSec / speechRatio);
     const format = isFirst
       ? `只输出严格 JSON，不要 Markdown：{title,logline,synopsis,options:{title,aspectRatio,fps,resolution,language,ttsVoiceId},continuityBible,characters:[{id,name,appearance,anchorPrompt,seed}],scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],estimatedDurationSec}。fps 默认 24（只能 24/30/60）；resolution 默认 480（审片档，可选 480/720/1080/2160）；aspectRatio 只能 16:9/9:16/1:1/4:5；emotion 用 neutral/calm；ttsVoiceId 留空。`
       : `只输出严格 JSON，不要 Markdown：{scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo,emotion,characters}],characters:[{id,name,appearance,anchorPrompt,seed}]}。characters 只列本段新增人物，已有角色不要重复定义；本段 scene.index 从 0 开始，系统会统一重排。`;
@@ -500,7 +560,8 @@ export class ScriptService {
       "角色原则：识别全片反复出现的人物，为每人写固定外观（年龄、发型、脸型、服装、体态）与锚点肖像提示词；同一人物在所有镜头中的描述必须逐字一致。",
       "分镜原则：每个镜头必须是可实拍的写实动态画面（地点、时间、天气、人物、动作、道具、光源方向、景别、焦段）；镜头之间有景别递进、动作匹配或视线匹配；全片复用同一 continuityBible。requiresVideo 必须为 true。",
       "镜头数量原则：本段需要几个镜头就写几个镜头，完全由台词和关键分镜的需要决定；禁止套用固定镜头数，禁止为了压缩数量删掉关键信息，也禁止为了凑数重复画面。场景时长按台词长度与动作需要决定，不设固定上限。",
-      "若输入里给了 sceneCountHint 或 targetDurationSec，它们只是全片参考目标，不是上限；镜头数量和单镜时长仍由本段台词与分镜需要决定。",
+      `若输入里给了 sceneCountHint 或 targetDurationSec，它们只是全片参考目标，不是上限；镜头数量和单镜时长仍由本段台词与分镜需要决定。`,
+      `旁白体量与节奏原则：本段 narration（台词/解说词）合计目标约 ${targetNarrationChars} 字，风格为「${narrationProfile}」——通用解说/图文风格，口语化自然语速、信息密度稳定、用画面可对应的具体事实与例子展开；说话时间约占全片 ${speechPercent}%（本段台词朗读约 ${speechSec} 秒，全片节奏约 ${totalSec} 秒），因此每镜 durationSec 应比纯朗读时间略长，留出画面停顿与呼吸感（约 ${Math.max(0, 100 - speechPercent)}% 非说话时间）。各镜 narration 字数按本段目标分配，允许 ±10% 浮动，不要为凑字数重复或注水。`,
       "24fps 原则：默认 fps=24；按 24 帧连贯运动设计，通过关键帧/帧序列生成连贯画面，禁止静止图片感、禁止呆板 PPT 感。",
       "禁止：幻灯片、PPT、卡片、信息图、图表、画面内文字、字幕、logo、水印、卡通、动漫、插画、3D 渲染、静止图展示。",
       sectionCount > 1

@@ -211,12 +211,12 @@ describe("RenderedVideoCard", () => {
     });
 
     render(<RenderedVideoCard job={job} />);
-    fireEvent.click(screen.getByText("切 1 分钟短视频"));
+    fireEvent.click(screen.getByText("切 ≤5 分钟短视频"));
 
     expect(await screen.findByLabelText("短视频切片")).toBeTruthy();
     expect(screen.getByText(/验证画面 · 切片 1 · 1:00/)).toBeTruthy();
     const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
-    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 2, targetDurationSec: 60, aspectRatio: "9:16", loudness: "short-video" });
+    expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 1, targetDurationSec: 300, aspectRatio: "9:16", loudness: "short-video" });
   });
 
   it("passes loudness=false when the AI Studio loudness normalization toggle is off", async () => {
@@ -228,11 +228,144 @@ describe("RenderedVideoCard", () => {
     });
     render(<RenderedVideoCard job={job} />);
     fireEvent.click(screen.getByLabelText("720p 与切片响度标准化"));
-    fireEvent.click(screen.getByText("切 1 分钟短视频"));
+    fireEvent.click(screen.getByText("切 ≤5 分钟短视频"));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
       expect(post).toBeTruthy();
       expect(JSON.parse(String(post?.[1]?.body)).loudness).toBe(false);
+    });
+  });
+
+  it("slices stored long videos into ≤5 minute clips when 5 分钟 is selected", async () => {
+    const longJob = { ...job, durationSec: 720 } as unknown as VideogenJobDTO;
+    const fetchMock = mockFetch((url) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/clips")) {
+        return new Response(JSON.stringify({ clips: [] }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return undefined;
+    });
+    render(<RenderedVideoCard job={longJob} />);
+    fireEvent.click(screen.getByLabelText("切片时长").querySelector("button:nth-of-type(2)")!);
+    fireEvent.click(screen.getByText("切 3 分钟短视频"));
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(([input]) => String(input).endsWith("/api/videogen/jobs/job-1/clips"));
+      expect(post).toBeTruthy();
+      expect(JSON.parse(String(post?.[1]?.body))).toEqual({ count: 4, targetDurationSec: 180, aspectRatio: "9:16", loudness: "short-video" });
+    });
+  });
+
+  it("publishes the finished video to YouTube and Bilibili with explicit manual confirmation", async () => {
+    const fetchMock = mockFetch((url, init) => {
+      if (url.endsWith("/api/publish") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            id: `rec-${body.connectorId}`,
+            connectorId: body.connectorId,
+            platform: body.connectorId.replace("publish-", ""),
+            state: "queued_remote",
+            title: body.title,
+            videoPath: "jobs/abc-720p.mp4",
+            url: `https://example.com/${body.connectorId}`,
+            createdAt: "2026-12-27T00:00:00.000Z",
+            updatedAt: "2026-12-27T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+
+    render(<RenderedVideoCard job={approvedJob} />);
+    fireEvent.click(screen.getByText("发布到 YouTube"));
+    expect(await screen.findByText(/YouTube · 已上传待平台处理/)).toBeTruthy();
+    fireEvent.click(screen.getByText("发布到 B站"));
+    expect(await screen.findByText(/B站 · 已上传待平台处理/)).toBeTruthy();
+
+    const posts = fetchMock.mock.calls
+      .filter(([input]) => String(input).endsWith("/api/publish"))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(posts[0]).toMatchObject({
+      connectorId: "publish-youtube",
+      videogenJobId: "job-1",
+      title: "验证画面",
+      privacy: "public",
+      manualConfirm: true,
+    });
+    expect(posts[1]).toMatchObject({
+      connectorId: "publish-bilibili",
+      videogenJobId: "job-1",
+      manualConfirm: true,
+    });
+  });
+
+  it("publishes a sliced clip to Kuaishou and Douyin via its clip url", async () => {
+    const fetchMock = mockFetch((url, init) => {
+      if (url.endsWith("/api/videogen/jobs/job-1/clips")) {
+        return new Response(
+          JSON.stringify({
+            jobId: "job-1",
+            sourceUrl: "/api/files/jobs/abc.mp4",
+            aspectRatio: "9:16",
+            targetDurationSec: 300,
+            clips: [
+              {
+                index: 0,
+                title: "验证画面 · 切片 1",
+                url: "/api/files/jobs/abc-clip-1-9x16.mp4",
+                startSec: 0,
+                endSec: 3,
+                durationSec: 3,
+                aspectRatio: "9:16",
+                width: 720,
+                height: 1280,
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/api/publish") && init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return new Response(
+          JSON.stringify({
+            id: `rec-${body.connectorId}`,
+            connectorId: body.connectorId,
+            platform: body.connectorId.replace("publish-", ""),
+            state: "queued_remote",
+            title: body.title,
+            videoPath: body.videoPath,
+            url: `https://example.com/${body.connectorId}`,
+            createdAt: "2026-12-27T00:00:00.000Z",
+            updatedAt: "2026-12-27T00:00:00.000Z",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return undefined;
+    });
+
+    render(<RenderedVideoCard job={job} />);
+    fireEvent.click(screen.getByText("切 ≤5 分钟短视频"));
+    fireEvent.click(await screen.findByText("发布快手"));
+    expect(await screen.findByText("已发布")).toBeTruthy();
+    fireEvent.click(screen.getByText("发布抖音"));
+    await waitFor(() => expect(screen.getAllByText("已发布").length).toBe(2));
+
+    const posts = fetchMock.mock.calls
+      .filter(([input]) => String(input).endsWith("/api/publish"))
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(posts).toHaveLength(2);
+    expect(posts[0]).toMatchObject({
+      connectorId: "publish-kuaishou",
+      videoPath: "/api/files/jobs/abc-clip-1-9x16.mp4",
+      title: "验证画面 · 切片 1",
+      manualConfirm: true,
+    });
+    expect(posts[1]).toMatchObject({
+      connectorId: "publish-douyin",
+      videoPath: "/api/files/jobs/abc-clip-1-9x16.mp4",
+      manualConfirm: true,
     });
   });
 

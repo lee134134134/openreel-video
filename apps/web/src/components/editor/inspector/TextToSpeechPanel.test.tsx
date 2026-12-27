@@ -174,7 +174,7 @@ describe("TextToSpeechPanel", () => {
     cleanup();
   });
 
-  it("highlights the selected target length and disables action buttons while generating", async () => {
+  it("uses a single natural-speed 5,000-char target and disables action buttons while generating", async () => {
     const pendingJob = deferred<{ id: string; status: "queued" | "running"; projectId: string }>();
     startOralizeMarkdownMock.mockReturnValue(pendingJob.promise as any);
     // Poll returns running until we flip it.
@@ -188,7 +188,7 @@ describe("TextToSpeechPanel", () => {
         output: {
           script: "生成好的口播稿内容。",
           chars: 10,
-          minChars: 2_200,
+          minChars: 5_000,
           meetsMinimum: false,
           sections: 1,
           expansionPasses: 0,
@@ -198,26 +198,25 @@ describe("TextToSpeechPanel", () => {
 
     render(<TextToSpeechPanel />);
 
-    // The restored document enables the generate button (default: 10 分钟).
+    // The restored document enables the generate button (fixed 5,000-char target).
     const generateDefault = await screen.findByRole("button", {
-      name: "AI 生成口播稿（10 分钟）",
+      name: "AI 生成口播稿（约 5,000 字）",
     });
     await waitFor(() => expect(generateDefault).not.toBeDisabled());
 
-    const tenMinutes = screen.getByRole("button", { name: "10 分钟" });
-    expect(tenMinutes).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(tenMinutes);
+    // Single standard/natural-speed mode: no duration presets to choose from.
+    expect(screen.getByText("标准 / 自然语速")).toBeInTheDocument();
+    expect(screen.getByText(/目标约 5,000 字/)).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "口播稿目标时长" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "10 分钟" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "长文 2.5 万字" })).not.toBeInTheDocument();
 
-    expect(tenMinutes).toHaveAttribute("aria-pressed", "true");
-    const generateTen = screen.getByRole("button", { name: "AI 生成口播稿（10 分钟）" });
-    expect(generateTen).not.toBeDisabled();
-
-    fireEvent.click(generateTen);
+    fireEvent.click(generateDefault);
 
     await waitFor(() =>
       expect(startOralizeMarkdownMock).toHaveBeenCalledWith(
         expect.objectContaining({
-          minChars: 2_200,
+          minChars: 5_000,
           markdown: expect.stringContaining("测试文档"),
           projectId: "workspace-test",
         }),
@@ -227,12 +226,10 @@ describe("TextToSpeechPanel", () => {
     // Start request resolved to a job -> polling begins.
     pendingJob.resolve({ id: "job-oralize-1", status: "queued", projectId: "workspace-test" });
 
-    // Loading state: the generate button turns into a disabled spinner and
-    // every preset is locked, so a second click cannot start another job.
+    // Loading state: the generate button turns into a disabled spinner, so a
+    // second click cannot start another job.
     const generating = await screen.findByRole("button", { name: /AI 改写中/ });
     expect(generating).toBeDisabled();
-    expect(screen.getByRole("button", { name: "10 分钟" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "3 分钟" })).toBeDisabled();
     expect(screen.getByText(/期间按钮不可重复点击/)).toBeInTheDocument();
 
     // A duplicate click while the request is in flight must be ignored.
@@ -241,7 +238,7 @@ describe("TextToSpeechPanel", () => {
 
     jobDone = true;
     await waitFor(() => expect(screen.getByText("生成好的口播稿内容。")).toBeInTheDocument(), { timeout: 4000 });
-    expect(screen.getByRole("button", { name: "AI 生成口播稿（10 分钟）" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "AI 生成口播稿（约 5,000 字）" })).not.toBeDisabled();
   });
 
   it("resumes an active oralize job after a remount (refresh)", async () => {
@@ -261,7 +258,7 @@ describe("TextToSpeechPanel", () => {
         output: {
           script: "刷新后恢复的口播稿",
           chars: 9,
-          minChars: 25000,
+          minChars: 5_000,
           meetsMinimum: false,
           sections: 1,
           expansionPasses: 0,

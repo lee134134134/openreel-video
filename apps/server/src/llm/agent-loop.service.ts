@@ -109,7 +109,8 @@ export class AgentLoopService {
       resolveSkillPromptText(activeSkills) +
       "\n\n" +
       resolveWorkflowContractText(workflow) +
-      "\n\n调用 propose_videogen_plan / adapt_article_to_video / revise_videogen_plan / analyze_reference / remix_reference_plan 时，把当前激活的技能列表作为 skills 参数传入，确保分镜生成也加载相同技能。";
+      "\n\n调用 propose_videogen_plan / adapt_article_to_video / revise_videogen_plan / analyze_reference / remix_reference_plan 时，把当前激活的技能列表作为 skills 参数传入，确保分镜生成也加载相同技能。" +
+      "视频生成默认旁白配置（用户上传 MD 文档或提供文章要求生成剧本与台词时）：调用 adapt_article_to_video 并传入 narrationChars=3500、speechRatio=0.88、narrationProfile=\"通用解说/图文 · 自然节奏 · 说话占 88%\"，除非用户明确指定其他字数、风格或时长；其他分镜/技能/连续性逻辑保持不变。";
     const messages: LlmChatMessage[] = [{ role: "system", content: systemPrompt }, ...history.slice(-20)];
     const toolDefs = this.tools.definitions();
 

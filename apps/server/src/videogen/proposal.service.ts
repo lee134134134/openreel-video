@@ -13,6 +13,12 @@ export interface ProposePlanInput {
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;
   language?: string;
+  /** Target narration length in characters (long-form explainer scripts). */
+  narrationChars?: number;
+  /** Share of the total runtime occupied by speech, e.g. 0.88. */
+  speechRatio?: number;
+  /** Narration style profile label, e.g. "通用解说/图文 · 自然节奏". */
+  narrationProfile?: string;
   /** Creative skills to load for this plan. Defaults to the director skill. */
   skills?: SkillInput[];
   /** User key images (absolute paths or /api/files URLs) attached to scenes. */

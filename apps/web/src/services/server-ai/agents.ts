@@ -34,6 +34,8 @@ export interface PublishParams {
   uploadId?: string;
   videogenJobId?: string;
   startTimeISO?: string;
+  /** User explicitly confirmed the third-party publish (needed for manual-confirm platforms). */
+  manualConfirm?: boolean;
 }
 
 export type VideogenJobEvent = Partial<VideogenJobDTO> & {
@@ -60,6 +62,12 @@ export interface AdaptArticleInput {
   article: string;
   title?: string;
   targetDurationSec?: number;
+  /** Target narration length in characters (~3,500 for 通用解说/图文). */
+  narrationChars?: number;
+  /** Speech share of the total runtime (0.88 = 说话占 88%). */
+  speechRatio?: number;
+  /** Narration style profile label. */
+  narrationProfile?: string;
   sceneCount?: number;
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;

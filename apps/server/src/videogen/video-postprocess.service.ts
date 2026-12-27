@@ -17,7 +17,7 @@ import { dimsFor } from "./videogen.service";
 export interface ExtractClipsInput {
   /** Number of short clips to cut (1–4, default 2). */
   count?: number;
-  /** Target length of each clip in seconds (15–120, default 60). */
+  /** Target length of each clip in seconds (15–300, default 300 = ≤5 分钟). */
   targetDurationSec?: number;
   /** Output canvas of the cut-down clips (default 9:16 for short-video platforms). */
   aspectRatio?: VideogenAspectRatio;
@@ -43,7 +43,7 @@ const MIN_CLIP_SEC = 5;
 /**
  * Post-processing on a finished job video:
  *  - 480p review cut → 720p publish rendition (lanczos upscale + H.264/AAC).
- *  - 1–2 minute short-video cut-downs cropped to 9:16 (Kuaishou/Douyin/XHS).
+ *  - Up to 5 minute short-video cut-downs cropped to 9:16 (Kuaishou/Douyin/XHS).
  *
  * Runs are serialized in-process so two clicks never fight for CPU, and the
  * outputs land next to the source in `<data>/jobs/` so `/api/files/jobs/…`
@@ -64,7 +64,7 @@ export class VideoPostprocessService {
     return this.enqueue(() => this.runUpscale(job, options));
   }
 
-  /** Cut one or more 1–2 minute short clips out of a finished long video. */
+  /** Cut one or more up-to-5-minute short clips out of a finished long video. */
   extractClips(job: VideogenJobDTO, input: ExtractClipsInput = {}): Promise<ExtractClipsResult> {
     return this.enqueue(() => this.runExtractClips(job, input));
   }
@@ -149,7 +149,7 @@ export class VideoPostprocessService {
     const aspectRatio: VideogenAspectRatio = CLIP_ASPECTS.has(input.aspectRatio as VideogenAspectRatio)
       ? (input.aspectRatio as VideogenAspectRatio)
       : "9:16";
-    const targetDurationSec = Math.max(15, Math.min(120, Math.round(Number(input.targetDurationSec) || 60)));
+    const targetDurationSec = Math.max(15, Math.min(300, Math.round(Number(input.targetDurationSec) || 300)));
     const requestedCount = Math.max(1, Math.min(MAX_CLIPS, Math.round(Number(input.count) || 2)));
     const clipLength = Math.min(targetDurationSec, Math.max(MIN_CLIP_SEC, totalSec));
     const count = totalSec <= clipLength + 0.5 ? 1 : requestedCount;

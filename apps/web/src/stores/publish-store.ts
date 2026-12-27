@@ -128,6 +128,9 @@ export const usePublishStore = create<PublishState>()((set, get) => ({
         uploadId: draft.uploadId,
         videogenJobId: draft.videogenJobId,
         startTimeISO: draft.scheduledAt ? new Date(draft.scheduledAt).toISOString() : undefined,
+        // Step 4「确认发布」is the user's explicit confirmation; pass it through
+        // so manual-confirm platforms (Bilibili, Douyin, Kuaishou…) upload now.
+        manualConfirm: true,
       });
       set((state) => ({ publishing: false, records: [record, ...state.records] }));
       return record;

@@ -234,6 +234,12 @@ export interface AdaptArticleArgs {
   title?: string;
   /** Target length of the finished film; used to budget scene count. */
   targetDurationSec?: number;
+  /** Target narration length in characters (e.g. 3500 for a long-form explainer). */
+  narrationChars?: number;
+  /** Share of the total runtime occupied by speech, e.g. 0.88 (说话占 88%). */
+  speechRatio?: number;
+  /** Narration style profile label, e.g. "通用解说/图文 · 自然节奏". */
+  narrationProfile?: string;
   sceneCount?: number;
   aspectRatio?: VideogenAspectRatio;
   styleHint?: string;

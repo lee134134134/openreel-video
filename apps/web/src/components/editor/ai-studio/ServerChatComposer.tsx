@@ -15,6 +15,11 @@ import { toast } from "../../../stores/notification-store";
 
 export type KeyImageUseMode = "auto" | "character" | "style" | "keyframe";
 
+/** Default long-form narration profile for 视频生成: ~3,500 chars, natural pace, 88% speech. */
+export const DEFAULT_NARRATION_CHARS = 3_500;
+export const DEFAULT_SPEECH_RATIO = 0.88;
+export const DEFAULT_NARRATION_PROFILE = "通用解说/图文 · 自然节奏 · 说话占 88%";
+
 const KEY_IMAGE_MODES: ReadonlyArray<{ id: KeyImageUseMode; label: string; hint: string }> = [
   { id: "auto", label: "自动判断", hint: "图片够每个镜头一张就逐镜当关键帧，否则当参考图" },
   { id: "character", label: "数字人 / 角色参考", hint: "锁定人物面部、发型与服装，全片保持同一个数字人主角" },
@@ -72,6 +77,9 @@ export function ServerChatComposer(): JSX.Element {
           article,
           title: undefined,
           targetDurationSec: undefined,
+          narrationChars: DEFAULT_NARRATION_CHARS,
+          speechRatio: DEFAULT_SPEECH_RATIO,
+          narrationProfile: DEFAULT_NARRATION_PROFILE,
           skills: useSkillsStore.getState().activeSkillInputs("video"),
           keyImages: keyImageUrls.length ? keyImageUrls : undefined,
           keyImageMode: keyImageUrls.length ? keyImageMode : undefined,
@@ -110,8 +118,12 @@ export function ServerChatComposer(): JSX.Element {
       }
     }
 
+    const narrationHint = docs.length
+      ? `【默认旁白配置】${DEFAULT_NARRATION_PROFILE}，台词约 ${DEFAULT_NARRATION_CHARS.toLocaleString()} 字；调用 adapt_article_to_video 时传入 narrationChars=${DEFAULT_NARRATION_CHARS}、speechRatio=${DEFAULT_SPEECH_RATIO}、narrationProfile="${DEFAULT_NARRATION_PROFILE}"。`
+      : "";
     const message = [
       quote && !text ? "请按我的后续要求优化这支成片。" : text,
+      narrationHint,
       buildAttachmentContext(attachments, descriptions),
     ].filter(Boolean).join("\n\n");
     setValue("");
@@ -215,7 +227,7 @@ export function ServerChatComposer(): JSX.Element {
       )}
       {articleMode && (
         <div className="mb-2 rounded-md border border-accent/30 bg-accent-soft px-2.5 py-1.5 text-[10px] leading-relaxed text-accent" aria-label="文章改编模式">
-          粘贴一篇文章（可选附上关键图片），AI 会自动改写成剧本：识别反复出现的人物、锁定形象、拆分镜头并规范提示词。生成后分镜卡片可直接确认渲染。
+          粘贴一篇文章（可选附上关键图片），AI 会按「{DEFAULT_NARRATION_PROFILE}」约 {DEFAULT_NARRATION_CHARS.toLocaleString()} 字改写成剧本：识别反复出现的人物、锁定形象、拆分镜头并规范提示词。生成后分镜卡片可直接确认渲染。
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             {keyImages.map((image) => (
               <span key={image.id} className="inline-flex max-w-40 items-center gap-1 rounded border border-accent/40 bg-bg-1/60 px-1.5 py-0.5 text-[10px] text-fg-muted">

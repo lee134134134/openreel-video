@@ -56,10 +56,16 @@ export class PublishService {
       return upload.path;
     }
     if (input.videogenJobId) {
-      const row = await this.db.get<Record<string, unknown>>("SELECT video_path FROM videogen_jobs WHERE id = ?", [
-        input.videogenJobId,
-      ]);
-      const stored = row?.video_path === undefined || row?.video_path === null ? null : String(row.video_path);
+      const row = await this.db.get<Record<string, unknown>>(
+        "SELECT video_path, publish_video_path FROM videogen_jobs WHERE id = ?",
+        [input.videogenJobId],
+      );
+      // Prefer the 720p publish rendition generated after review; fall back to
+      // the 480p review cut when no publish rendition exists yet.
+      const publishStored = row?.publish_video_path === undefined || row?.publish_video_path === null
+        ? ""
+        : String(row.publish_video_path).trim();
+      const stored = publishStored || (row?.video_path === undefined || row?.video_path === null ? "" : String(row.video_path));
       if (!stored) throw new BadRequestException("该生成任务尚未产出成片，请等待渲染完成");
       return this.absolutize(stored);
     }
@@ -70,9 +76,20 @@ export class PublishService {
   }
 
   private absolutize(stored: string): string {
-    if (path.isAbsolute(stored)) return stored;
+    const raw = stored.trim();
+    if (path.isAbsolute(raw)) return raw;
+    // Accept server URLs such as "/api/files/jobs/<id>-clip-1-9x16.mp4".
+    let candidate = raw;
+    const marker = candidate.indexOf("/api/files/");
+    if (marker >= 0) {
+      candidate = candidate.slice(marker + "/api/files/".length).split("?")[0]!.split("#")[0]!;
+      try { candidate = decodeURIComponent(candidate); } catch { /* keep raw segment */ }
+      if (path.isAbsolute(candidate)) return candidate;
+    }
     // rel paths look like "jobs/<id>.mp4" or "uploads/<file>"
-    const resolved = this.storage.resolveDataFile(stored) ?? this.storage.resolveDataFile(`jobs/${stored}`);
+    const resolved = this.storage.resolveDataFile(candidate)
+      ?? this.storage.resolveDataFile(`jobs/${candidate}`)
+      ?? this.storage.resolveDataFile(`jobs/${path.basename(candidate)}`);
     if (resolved) return resolved;
     throw new BadRequestException(`成片文件不存在: ${stored}`);
   }

@@ -8,7 +8,6 @@ import {
   FileText,
   Upload,
   Pencil,
-  Check,
   Share2,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
@@ -51,24 +50,9 @@ import { MediaReviewPanel } from "../ai-studio/MediaReviewPanel";
 import { copyTextToClipboard, formatReviewTimecode } from "../ai-studio/media-review-format";
 import type { ElevenLabsVoice } from "./tts-types";
 
-/** Long-form target spoken length (2.5万字) for the optional long preset. */
-const MIN_ORAL_CHARS = 25_000;
-/** Default target: ~10 minutes of speech, a realistic length for a normal
- * article. The 2.5万字 long preset stays available but is not the default. */
-const DEFAULT_ORAL_CHARS = 2_200;
-
-/**
- * Target-length presets for the oral script. The value is the minimum spoken
- * character count the server aims for (Chinese speech ≈ 220 chars/minute).
- */
-const ORAL_TARGET_PRESETS = [
-  { id: "60s", label: "短视频 1 分钟", minChars: 220 },
-  { id: "3min", label: "3 分钟", minChars: 700 },
-  { id: "10min", label: "10 分钟", minChars: 2_200 },
-  { id: "long", label: "长文 2.5 万字", minChars: MIN_ORAL_CHARS },
-] as const;
-
-type OralTargetPreset = (typeof ORAL_TARGET_PRESETS)[number];
+/** Fixed spoken-script target: standard/natural speaking pace, ~5,000
+ * characters (about 20 minutes of Chinese speech). There is only one mode. */
+const ORAL_TARGET_CHARS = 5_000;
 
 /** Elapsed durations are shown in minutes (e.g. 12 分 30 秒) instead of raw `s`. */
 function formatMinutes(seconds: number): string {
@@ -135,7 +119,6 @@ export const TextToSpeechPanel: React.FC = () => {
   const [oralizeStage, setOralizeStage] = useState<string | null>(null);
   const [oralizeProgress, setOralizeProgress] = useState<number | null>(null);
   const [oralizeNote, setOralizeNote] = useState<string | null>(null);
-  const [oralizeTarget, setOralizeTarget] = useState<number>(DEFAULT_ORAL_CHARS);
   const [scriptOpen, setScriptOpen] = useState(false);
   const [scriptDraft, setScriptDraft] = useState("");
   const [oralMode, setOralMode] = useState<OralMode>("audio");
@@ -171,7 +154,7 @@ export const TextToSpeechPanel: React.FC = () => {
             (job.status === "queued" || job.status === "running"),
         );
         if (active) {
-          pollOralizeJob(active.id, DEFAULT_ORAL_CHARS);
+          pollOralizeJob(active.id, ORAL_TARGET_CHARS);
         }
       })
       .catch(() => undefined);
@@ -513,7 +496,7 @@ export const TextToSpeechPanel: React.FC = () => {
     }
   };
 
-  const handleOralize = async (targetMinChars: number = oralizeTarget): Promise<void> => {
+  const handleOralize = async (): Promise<void> => {
     if (oralizeInFlightRef.current) return;
     if (!docSource.trim()) {
       setError("请先上传 MD/文本 文档");
@@ -528,22 +511,18 @@ export const TextToSpeechPanel: React.FC = () => {
     try {
       const job = await startOralizeMarkdown({
         markdown: docSource,
-        minChars: targetMinChars,
+        minChars: ORAL_TARGET_CHARS,
         skills: useSkillsStore.getState().activeSkillInputs("tts"),
         projectId,
       });
       // Poll in background; survives remount because server owns the job.
-      pollOralizeJob(job.id, targetMinChars);
+      pollOralizeJob(job.id, ORAL_TARGET_CHARS);
     } catch (err) {
       oralizeInFlightRef.current = false;
       setIsOralizing(false);
       setError(err instanceof Error ? err.message : "生成口播稿失败");
     }
   };
-
-  const selectedOralPreset: OralTargetPreset =
-    ORAL_TARGET_PRESETS.find((preset) => preset.minChars === oralizeTarget) ??
-    ORAL_TARGET_PRESETS[ORAL_TARGET_PRESETS.length - 1];
 
   const generateDisabled =
     isGenerating ||
@@ -750,39 +729,19 @@ export const TextToSpeechPanel: React.FC = () => {
             源文档 {docSource.length.toLocaleString()} 字 · 将分段改写为口语化口播稿
           </Text>
         )}
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
-              目标时长
-            </Text>
-            <Text type="supporting" color="secondary" className="text-[9px]">
-              已选：{selectedOralPreset.label} · 目标约 {selectedOralPreset.minChars.toLocaleString()} 字
-            </Text>
-          </div>
-          <div className="grid grid-cols-2 gap-1.5" role="group" aria-label="口播稿目标时长">
-            {ORAL_TARGET_PRESETS.map((preset) => {
-              const selected = oralizeTarget === preset.minChars;
-              return (
-                <Button
-                  key={preset.id}
-                  label={preset.label}
-                  variant={selected ? "primary" : "secondary"}
-                  size="sm"
-                  onClick={() => setOralizeTarget(preset.minChars)}
-                  isDisabled={isOralizing}
-                  aria-pressed={selected}
-                  endContent={selected ? <Check size={11} aria-hidden /> : undefined}
-                  className={`text-[9px] ${selected ? "ring-1 ring-primary/50" : ""}`}
-                />
-              );
-            })}
-          </div>
+        <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 px-2 py-1.5">
+          <Text type="label" color="secondary" weight="medium" className="text-[10px] text-fg-2">
+            标准 / 自然语速
+          </Text>
+          <Text type="supporting" color="secondary" className="text-[9px]">
+            目标约 {ORAL_TARGET_CHARS.toLocaleString()} 字（约 20 分钟）
+          </Text>
         </div>
         <Button
           label={
             isOralizing
               ? `AI 改写中… ${formatMinutes(oralizeElapsed)}`
-              : `AI 生成口播稿（${selectedOralPreset.label}）`
+              : `AI 生成口播稿（约 ${ORAL_TARGET_CHARS.toLocaleString()} 字）`
           }
           icon={
             isOralizing ? (
@@ -793,7 +752,7 @@ export const TextToSpeechPanel: React.FC = () => {
           }
           variant="primary"
           size="md"
-          onClick={() => void handleOralize(oralizeTarget)}
+          onClick={() => void handleOralize()}
           isDisabled={isOralizing || !docSource.trim()}
           isLoading={isOralizing}
           aria-busy={isOralizing}
@@ -808,7 +767,7 @@ export const TextToSpeechPanel: React.FC = () => {
           <div className="flex items-start gap-2 rounded-md border border-primary/30 bg-primary/5 px-2 py-1.5">
             <Loader2 size={12} className="mt-0.5 shrink-0 animate-spin text-primary" aria-hidden />
             <Text type="supporting" className="text-[9px] leading-relaxed text-fg-2">
-              正在生成「{selectedOralPreset.label}」口播稿
+              正在生成口播稿（标准语速 · 约 {ORAL_TARGET_CHARS.toLocaleString()} 字）
               {oralizeStage ? ` · ${oralizeStage}` : ""}
               {oralizeProgress !== null ? `（${Math.round(oralizeProgress * 100)}%）` : ""}
               ，已用时 {formatMinutes(oralizeElapsed)}。
@@ -848,12 +807,12 @@ export const TextToSpeechPanel: React.FC = () => {
       <div className="flex items-center justify-between">
         <Text
           type="supporting"
-          className={`text-[9px] ${spokenChars >= oralizeTarget ? "text-green-400" : "text-amber-400"}`}
+          className={`text-[9px] ${spokenChars >= ORAL_TARGET_CHARS ? "text-green-400" : "text-amber-400"}`}
         >
-          {spokenChars.toLocaleString()} / {oralizeTarget.toLocaleString()} 字
+          {spokenChars.toLocaleString()} / {ORAL_TARGET_CHARS.toLocaleString()} 字
         </Text>
         <Text type="supporting" color="secondary" className="text-[9px]">
-          {spokenChars >= oralizeTarget ? "已达到目标字数" : "低于目标字数，仍可生成"}
+          {spokenChars >= ORAL_TARGET_CHARS ? "已达到目标字数" : "低于目标字数，仍可生成"}
         </Text>
       </div>
 
@@ -1107,7 +1066,7 @@ export const TextToSpeechPanel: React.FC = () => {
           header={
             <DialogHeader
               title="口播稿"
-              subtitle={`${draftChars.toLocaleString()} 字 · 目标 ${oralizeTarget.toLocaleString()} 字`}
+              subtitle={`${draftChars.toLocaleString()} 字 · 目标 ${ORAL_TARGET_CHARS.toLocaleString()} 字`}
               onOpenChange={(open) => {
                 if (!open) setScriptOpen(false);
               }}
@@ -1171,7 +1130,7 @@ export const TextToSpeechPanel: React.FC = () => {
           footer={
             <LayoutFooter hasDivider className="justify-between">
               <Text type="supporting" color="secondary" className="text-[11px]">
-                {draftChars.toLocaleString()} / {oralizeTarget.toLocaleString()} 字
+                {draftChars.toLocaleString()} / {ORAL_TARGET_CHARS.toLocaleString()} 字
               </Text>
               <div className="flex items-center gap-2">
                 <Button label="取消" variant="secondary" size="sm" onClick={() => setScriptOpen(false)} />

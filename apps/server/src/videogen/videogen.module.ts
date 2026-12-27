@@ -322,7 +322,7 @@ export class VideogenController {
     return rendition;
   }
 
-  /** 长成片 → 1–2 分钟短视频切片（默认 9:16 竖屏，供快手/抖音/小红书发布）。 */
+  /** 长成片 → 5 分钟以内短视频切片（默认 9:16 竖屏，供快手/抖音/小红书发布）。 */
   @Post("jobs/:id/clips")
   async clips(@Param("id") id: string, @Body() body: ExtractClipsInput): Promise<unknown> {
     const job = await this.videogen.get(id);
@@ -940,6 +940,9 @@ export class VideogenModule implements OnModuleInit {
           article: { type: "string", description: "原文全文" },
           title: { type: "string" },
           targetDurationSec: { type: "number" },
+          narrationChars: { type: "number", description: "目标旁白字数（默认 3500；上传 MD 生成通用解说/图文长视频剧本时使用）" },
+          speechRatio: { type: "number", description: "说话时间占全片比例（默认 0.88，即说话占 88%）" },
+          narrationProfile: { type: "string", description: "旁白风格（默认「通用解说/图文 · 自然节奏 · 说话占 88%」）" },
           sceneCount: { type: "number" },
           aspectRatio: { type: "string" },
           styleHint: { type: "string" },
@@ -956,6 +959,9 @@ export class VideogenModule implements OnModuleInit {
           article,
           title: args.title ? String(args.title) : undefined,
           targetDurationSec: Number(args.targetDurationSec) || undefined,
+          narrationChars: Number(args.narrationChars) || undefined,
+          speechRatio: Number(args.speechRatio) || undefined,
+          narrationProfile: args.narrationProfile ? String(args.narrationProfile) : undefined,
           sceneCount: Number(args.sceneCount) || undefined,
           aspectRatio: args.aspectRatio as AdaptArticleArgs["aspectRatio"],
           styleHint: args.styleHint ? String(args.styleHint) : undefined,

@@ -14,7 +14,7 @@
 import type { SkillInput } from "@openreel/plugin-sdk";
 import { resolveSkillPromptText } from "../llm/workflow-skills";
 
-export const DEFAULT_MIN_ORAL_CHARS = 25_000;
+export const DEFAULT_MIN_ORAL_CHARS = 5_000;
 export const MAX_MIN_ORAL_CHARS = 60_000;
 /** Characters of source Markdown sent to the model per section. */
 export const SECTION_CHARS = 3_200;

@@ -4,6 +4,7 @@ import { ToolcraftButton as Button } from "@openreel/ui";
 import { SUBTITLE_STYLE_PRESETS } from "@openreel/core";
 import type { VideoEvalReport, VideogenClipRendition, VideogenJobDTO, VideogenReviewStatus, VideogenUpscaleRendition } from "@openreel/plugin-sdk";
 import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
+import { publish as publishToPlatform } from "../../../services/server-ai/agents";
 import { useProjectStore } from "../../../stores/project-store";
 import { useTimelineStore } from "../../../stores/timeline-store";
 import { useUIStore } from "../../../stores/ui-store";
@@ -17,6 +18,30 @@ interface JobAssets {
   characters: Array<{ id: string; name: string; appearance: string; anchorUrl?: string }>;
   stills: Array<{ sceneIndex: number; url: string }>;
   lastFrames: Array<{ sceneIndex: number; url: string }>;
+}
+
+const CLIP_SECONDS_OPTIONS: ReadonlyArray<{ seconds: number; label: string }> = [
+  { seconds: 60, label: "1 分钟" },
+  { seconds: 180, label: "3 分钟" },
+  { seconds: 300, label: "5 分钟" },
+];
+
+type DirectPublishTarget = "youtube" | "bilibili";
+type ClipPublishPlatform = "kuaishou" | "douyin";
+
+const DIRECT_PUBLISH_CONNECTORS: Record<DirectPublishTarget, { connectorId: string; label: string }> = {
+  youtube: { connectorId: "publish-youtube", label: "YouTube" },
+  bilibili: { connectorId: "publish-bilibili", label: "B站" },
+};
+
+const CLIP_PUBLISH_CONNECTORS: Record<ClipPublishPlatform, { connectorId: string; label: string }> = {
+  kuaishou: { connectorId: "publish-kuaishou", label: "快手" },
+  douyin: { connectorId: "publish-douyin", label: "抖音" },
+};
+
+interface PublishOutcome {
+  state: string;
+  url?: string;
 }
 
 export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element | null {
@@ -33,9 +58,12 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const [reviewing, setReviewing] = useState<VideogenReviewStatus | null>(null);
   const [upscaling, setUpscaling] = useState(false);
   const [slicing, setSlicing] = useState(false);
+  const [clipSeconds, setClipSeconds] = useState(300);
   const [normalizeLoudness, setNormalizeLoudness] = useState(true);
   const [rendition, setRendition] = useState<VideogenUpscaleRendition | null>(job.publishRendition ?? null);
   const [clips, setClips] = useState<VideogenClipRendition[]>([]);
+  const [publishingTarget, setPublishingTarget] = useState<string | null>(null);
+  const [published, setPublished] = useState<Record<string, PublishOutcome>>({});
   const [assets, setAssets] = useState<JobAssets | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoTimeSec, setVideoTimeSec] = useState(0);
@@ -393,8 +421,73 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-1">
           <Button label="转 720p 发布版" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={upscaling} isDisabled={!canUpscale} onClick={() => void upscale720()} />
-          <Button label="切 1 分钟短视频" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={slicing} onClick={() => void sliceClips()} />
+          <Button
+            label={`切 ${clipSeconds === 300 ? "≤5 分钟" : `${clipSeconds / 60} 分钟`}短视频`}
+            size="sm"
+            variant="secondary"
+            className="whitespace-nowrap px-1.5 text-[10px]"
+            isLoading={slicing}
+            onClick={() => void sliceClips()}
+          />
         </div>
+        <div className="mt-1.5 flex items-center gap-1 text-[9px] text-fg-muted" aria-label="切片时长">
+          <span className="shrink-0">切片时长</span>
+          {CLIP_SECONDS_OPTIONS.map((option) => (
+            <button
+              key={option.seconds}
+              type="button"
+              aria-pressed={clipSeconds === option.seconds}
+              disabled={slicing || publishingTarget !== null}
+              onClick={() => setClipSeconds(option.seconds)}
+              className={`rounded border px-1.5 py-0.5 transition-colors disabled:opacity-50 ${
+                clipSeconds === option.seconds
+                  ? "border-accent/60 bg-accent-soft text-accent"
+                  : "border-border text-fg-muted hover:border-accent/40 hover:text-fg"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-1.5 grid grid-cols-2 gap-1" aria-label="一键发布 YouTube 与 B站">
+          {(["youtube", "bilibili"] as const).map((target) => {
+            const meta = DIRECT_PUBLISH_CONNECTORS[target];
+            const busy = publishingTarget === target;
+            return (
+              <Button
+                key={target}
+                label={busy ? `正在发布 ${meta.label}…` : `发布到 ${meta.label}`}
+                size="sm"
+                variant="ghost"
+                className="whitespace-nowrap border border-red-500/30 bg-red-500/10 px-1.5 text-[10px] text-red-600 hover:bg-red-500/20 dark:text-red-400"
+                isLoading={busy}
+                isDisabled={publishingTarget !== null}
+                onClick={() => void publishDirect(target)}
+              />
+            );
+          })}
+        </div>
+        {published.youtube || published.bilibili ? (
+          <div className="mt-1.5 space-y-0.5 rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[10px]" aria-label="一键发布状态">
+            {(["youtube", "bilibili"] as const).map((target) => {
+              const outcome = published[target];
+              if (!outcome) return null;
+              const meta = DIRECT_PUBLISH_CONNECTORS[target];
+              return (
+                <div key={target} className="flex items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-fg-2">
+                    {meta.label} · {outcome.state === "failed" ? "发布失败" : outcome.state === "queued_remote" ? "已上传待平台处理" : outcome.state === "published" ? "已发布" : outcome.state}
+                  </span>
+                  {outcome.url ? (
+                    <a href={outcome.url} target="_blank" rel="noreferrer" className="shrink-0 text-accent underline-offset-2 hover:underline">
+                      打开
+                    </a>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
         <label className="mt-1.5 flex items-center gap-1.5 text-[9px] text-fg-muted" aria-label="720p 与切片响度标准化">
           <input
             type="checkbox"
@@ -424,20 +517,49 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         )}
         {clips.length > 0 && (
           <div className="mt-2 space-y-1 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="短视频切片">
-            <div className="text-[10px] font-medium text-fg-muted">短视频切片（9:16 · 1 分钟）</div>
+            <div className="text-[10px] font-medium text-fg-muted">短视频切片（9:16 · 每段 ≤{clipSeconds / 60} 分钟）</div>
             {clips.map((clip) => (
-              <div key={clip.index} className="flex items-center justify-between gap-2 text-[10px]">
-                <span className="min-w-0 truncate text-fg-2">
-                  {clip.title} · {formatDuration(clip.durationSec)}
-                </span>
-                <a
-                  href={resolveServerUrl(clip.url)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="shrink-0 text-accent underline-offset-2 hover:underline"
-                >
-                  打开
-                </a>
+              <div key={clip.index} className="space-y-1 border-b border-border/60 pb-1 last:border-b-0 last:pb-0">
+                <div className="flex items-center justify-between gap-2 text-[10px]">
+                  <span className="min-w-0 truncate text-fg-2">
+                    {clip.title} · {formatDuration(clip.durationSec)}
+                  </span>
+                  <a
+                    href={resolveServerUrl(clip.url)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="shrink-0 text-accent underline-offset-2 hover:underline"
+                  >
+                    打开
+                  </a>
+                </div>
+                <div className="flex flex-wrap items-center gap-1" aria-label={`切片 ${clip.index + 1} 发布`}>
+                  {(["kuaishou", "douyin"] as const).map((platform) => {
+                    const meta = CLIP_PUBLISH_CONNECTORS[platform];
+                    const key = `${clip.index}:${platform}`;
+                    const busy = publishingTarget === key;
+                    const outcome = published[key];
+                    return (
+                      <span key={platform} className="inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={publishingTarget !== null}
+                          onClick={() => void publishClip(clip, platform)}
+                          className="rounded border border-orange-500/40 bg-orange-500/10 px-1.5 py-0.5 text-[9px] text-orange-600 transition-colors hover:bg-orange-500/20 disabled:opacity-50 dark:text-orange-400"
+                        >
+                          {busy ? `发布${meta.label}中…` : `发布${meta.label}`}
+                        </button>
+                        {outcome?.url ? (
+                          <a href={outcome.url} target="_blank" rel="noreferrer" className="text-[9px] text-accent underline-offset-2 hover:underline">
+                            已发布
+                          </a>
+                        ) : outcome ? (
+                          <span className="text-[9px] text-fg-muted">{outcome.state}</span>
+                        ) : null}
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
             ))}
           </div>
@@ -620,29 +742,105 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     }
   }
 
-  /** Cut 1-minute 9:16 short clips for Kuaishou / Douyin / Xiaohongshu publishing. */
+  /** Cut ≤5 minute 9:16 short clips for Kuaishou / Douyin publishing. */
   async function sliceClips() {
     if (slicing) return;
     setSlicing(true);
     try {
+      const sourceDuration = videoDurationSec || job.durationSec || job.plan?.estimatedDurationSec || clipSeconds;
+      const count = Math.max(1, Math.min(4, Math.ceil(sourceDuration / clipSeconds)));
       const result = await apiRequest<{ clips: VideogenClipRendition[] }>(
         `/videogen/jobs/${encodeURIComponent(job.id)}/clips`,
         {
           method: "POST",
           body: JSON.stringify({
-            count: 2,
-            targetDurationSec: 60,
+            count,
+            targetDurationSec: clipSeconds,
             aspectRatio: "9:16",
             loudness: normalizeLoudness ? "short-video" : false,
           }),
         },
       );
       setClips(result.clips ?? []);
-      toast.success("短视频切片已生成", `${result.clips?.length ?? 0} 段 · 9:16 竖屏 1 分钟`);
+      setPublished((current) => {
+        const next = { ...current };
+        for (const key of Object.keys(next)) if (key.includes(":")) delete next[key];
+        return next;
+      });
+      toast.success("短视频切片已生成", `${result.clips?.length ?? 0} 段 · 9:16 竖屏 · 每段 ≤${clipSeconds / 60} 分钟`);
     } catch (error) {
       toast.error("切短视频失败", error instanceof Error ? error.message : undefined);
     } finally {
       setSlicing(false);
+    }
+  }
+
+  function buildPublishDescription(): string {
+    const narration = (job.plan?.scenes ?? [])
+      .map((scene) => String(scene.narration || "").trim())
+      .filter(Boolean)
+      .join("\n");
+    return (narration || title).slice(0, 4500);
+  }
+
+  /** Explicit one-click publish of the finished video to YouTube or Bilibili. */
+  async function publishDirect(target: DirectPublishTarget) {
+    if (publishingTarget) return;
+    const meta = DIRECT_PUBLISH_CONNECTORS[target];
+    setPublishingTarget(target);
+    try {
+      const record = await publishToPlatform({
+        connectorId: meta.connectorId,
+        videogenJobId: job.id,
+        title: title.slice(0, 100),
+        description: buildPublishDescription(),
+        tags: ["OpenReel", "AI视频", "电影级"],
+        privacy: "public",
+        manualConfirm: true,
+      });
+      setPublished((current) => ({
+        ...current,
+        [target]: { state: String(record.state ?? ""), url: record.url },
+      }));
+      toast.success(
+        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 发布已提交`,
+        record.url ?? (record.state === "failed" ? record.error ?? "请检查连接器凭据" : `状态：${record.state}`),
+      );
+    } catch (error) {
+      toast.error(`${meta.label} 发布失败`, error instanceof Error ? error.message : undefined);
+    } finally {
+      setPublishingTarget(null);
+    }
+  }
+
+  /** Explicit one-click publish of a sliced short clip to Kuaishou or Douyin. */
+  async function publishClip(clip: VideogenClipRendition, platform: ClipPublishPlatform) {
+    const meta = CLIP_PUBLISH_CONNECTORS[platform];
+    const key = `${clip.index}:${platform}`;
+    if (publishingTarget) return;
+    setPublishingTarget(key);
+    try {
+      const record = await publishToPlatform({
+        connectorId: meta.connectorId,
+        videoPath: clip.url,
+        title: `${title} · 切片 ${clip.index + 1}`.slice(0, 100),
+        description: buildPublishDescription(),
+        tags: ["OpenReel", "AI视频", "短视频"],
+        privacy: "public",
+        manualConfirm: true,
+      });
+      setPublished((current) => ({
+        ...current,
+        [key]: { state: String(record.state ?? ""), url: record.url },
+      }));
+      toast.success(
+        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 发布已提交`,
+        record.url ?? (record.state === "failed" ? record.error ?? "请检查连接器凭据" : `状态：${record.state}`),
+      );
+    } catch (error) {
+      toast.error(`${meta.label} 发布失败`, error instanceof Error ? error.message : undefined);
+    } finally {
+      setPublishingTarget(null);
     }
   }
 
