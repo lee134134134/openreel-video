@@ -497,7 +497,7 @@ export class VideogenController {
     const [videoDurationSec, audioDurationSec, quality] = await Promise.all([
       probeVideoDurationUse(ffprobe, result.path).catch(() => undefined),
       probeVideoDurationUse(ffprobe, audio).catch(() => undefined),
-      this.probeLipSyncQuality(result.path),
+      this.probeLipSyncQuality(result.path, audio),
     ]);
     const durationDriftSec =
       typeof videoDurationSec === "number" && typeof audioDurationSec === "number"
@@ -517,6 +517,7 @@ export class VideogenController {
       blackRatio: quality.blackRatio,
       mouthMotionScore: quality.mouthMotionScore,
       ...(quality.mouthOpen ? { mouthOpen: quality.mouthOpen } : {}),
+      ...(quality.audioSync ? { audioSync: quality.audioSync } : {}),
       warning: warnings[0],
       warnings: warnings.length ? warnings : undefined,
     };
@@ -619,7 +620,7 @@ export class VideogenController {
     const [videoDurationSec, audioDurationSec, quality] = await Promise.all([
       probeVideoDurationUse(ffprobe, videoPath).catch(() => undefined),
       probeVideoDurationUse(ffprobe, audio).catch(() => undefined),
-      this.probeLipSyncQuality(videoPath),
+      this.probeLipSyncQuality(videoPath, audio),
     ]);
     const durationDriftSec =
       typeof videoDurationSec === "number" && typeof audioDurationSec === "number"
@@ -642,6 +643,7 @@ export class VideogenController {
       blackRatio: quality.blackRatio,
       mouthMotionScore: quality.mouthMotionScore,
       ...(quality.mouthOpen ? { mouthOpen: quality.mouthOpen } : {}),
+      ...(quality.audioSync ? { audioSync: quality.audioSync } : {}),
       warning: warnings[0],
       warnings: warnings.length ? warnings : undefined,
     };
@@ -669,7 +671,7 @@ export class VideogenController {
     return null;
   }
 
-  private async probeLipSyncQuality(videoPath: string): Promise<{ freezeRatio?: number; blackRatio?: number; mouthMotionScore?: number; mouthOpen?: Record<string, unknown>; warnings: string[] }> {
+  private async probeLipSyncQuality(videoPath: string, audioPath?: string): Promise<{ freezeRatio?: number; blackRatio?: number; mouthMotionScore?: number; mouthOpen?: Record<string, unknown>; audioSync?: Record<string, unknown>; warnings: string[] }> {
     const warnings: string[] = [];
     const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
     try {
@@ -729,11 +731,59 @@ export class VideogenController {
       } catch {
         /* optional */
       }
-      return { freezeRatio, blackRatio, mouthMotionScore, ...(mouthOpen ? { mouthOpen } : {}), warnings };
+      let audioSync: Record<string, unknown> | undefined;
+      if (audioPath) {
+        try {
+          const score = await this.probeLipSyncAudioSync(videoPath, audioPath);
+          if (score) {
+            audioSync = score;
+            if (score["ok"] !== true) {
+              warnings.push("口型—音频同步筛查无有效结果（样本不足或信号变化不足）");
+            } else {
+              const offsetMs = typeof score["offsetMs"] === "number" ? score["offsetMs"] as number : undefined;
+              const confidence = typeof score["confidence"] === "number" ? score["confidence"] as number : 0;
+              if (typeof offsetMs === "number" && Math.abs(offsetMs) > 100 && confidence >= 0.35) {
+                warnings.push(`口型/音频疑似不同步：视频运动相对音频偏移 ${offsetMs}ms（相关置信度 ${confidence.toFixed(2)}；轻量筛查，非 SyncNet）`);
+              }
+            }
+          } else {
+            warnings.push("口型—音频同步筛查未执行（Python、脚本或 ffmpeg 不可用）");
+          }
+        } catch {
+          warnings.push("口型—音频同步筛查失败；其他视频质量检查仍继续");
+        }
+      }
+      return { freezeRatio, blackRatio, mouthMotionScore, ...(mouthOpen ? { mouthOpen } : {}), ...(audioSync ? { audioSync } : {}), warnings };
     } catch (err) {
       warnings.push(`质检跳过（ffmpeg 不可用或超时）: ${String((err as Error)?.message ?? err).slice(0, 160)}`);
       return { warnings };
     }
+  }
+
+  private async probeLipSyncAudioSync(videoPath: string, audioPath: string): Promise<Record<string, unknown> | undefined> {
+    const candidates = [
+      (process.env["LIPSYNC_PYTHON"] ?? "").trim(),
+      "/Volumes/HD/ComfyUI/.venv/bin/python",
+      "python3",
+    ].filter((value): value is string => Boolean(value));
+    const script = [
+      path.join(process.cwd(), "scripts", "lipsync_sync_score.py"),
+      path.resolve(process.cwd(), "..", "scripts", "lipsync_sync_score.py"),
+      path.resolve(__dirname, "../../../../scripts/lipsync_sync_score.py"),
+    ].find((candidate) => fs.existsSync(candidate));
+    if (!script) return undefined;
+    for (const py of candidates) {
+      try {
+        const { stdout } = await execFileAsync(py, [script, videoPath, audioPath], { timeout: 240_000, maxBuffer: 2 * 1024 * 1024 });
+        const line = String(stdout || "").trim().split(/\n/).filter(Boolean).pop() ?? "";
+        if (!line) continue;
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        if (parsed["ok"] === true || parsed["ok"] === false) return parsed;
+      } catch {
+        // try next Python runtime
+      }
+    }
+    return undefined;
   }
 
   private resolveMediaPath(value: string): string {

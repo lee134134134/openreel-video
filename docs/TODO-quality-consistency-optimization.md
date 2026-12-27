@@ -145,7 +145,7 @@
 ### P2 — 重型能力补完（需用户确认模型/依赖安装）
 
 #### P2-1 接入真实口型驱动工作流（替换占位 `lipsync.json`）
-- **现状（2026-12-27 更新）**：`apps/server/comfy-workflows/lipsync.json` 已替换为真实 MuseTalk API 工作流（`MuseTalkRun + SaveImage`，无 VHS 依赖，保留 `__VIDEO_PATH__/__AUDIO_PATH__/__PREFIX__` token）；`POST /api/videogen/lipsync` 服务端接线已可发现（待实机 HTTP 验收）。LatentSync 未安装（用户选择方案1）。
+- **现状（2026-12-27 更新）**：`apps/server/comfy-workflows/lipsync.json` 是 `MuseTalkRun + SaveImage` API 工作流（无 VHS 依赖，含 `__VIDEO_PATH__/__AUDIO_PATH__/__PREFIX__` token）。本轮 `comfy_validate_workflow` 静态校验为 `ok=true`、`missingNodes=[]`、`missingModels=[]`；这只证明当前节点/模型可被发现，不等于重新完成推理验收。MuseTalk 节点可在 ComfyUI `/object_info` 中发现，但本机 ComfyUI Python 3.13 环境仍有 `mmdet` 缺失、`chumpy` 导入报 `inspect.getargspec` 不存在；需核对这些是否为当前节点路径的硬依赖。TTS health 的 `fallback=macos-say` 也不满足 IndexTTS2 正式验收条件。LatentSync 未安装（用户选择 MuseTalk）。
 - **前置确认**：安装 MuseTalk / LatentSync / MuseTalk-MLX 节点与权重涉及数 GB 下载，**执行前须先向用户确认**并走白名单工具（`comfy_auto_install_deps` / `bootstrap.mjs --yes`）。本轮用户已确认 MuseTalk 下载/安装与“不要人工介入”。
 - **任务**：
   - [x] 在 M6 本地打通 1 套真实口型引擎（ComfyUI MuseTalk 节点，API 格式 `lipsync.json`，保留 token）。
@@ -164,11 +164,11 @@
 - **问题定位**：`apps/server/src/videogen/videogen.module.ts`（约 L637-L667）目前只测 `durationDriftSec`、`freezeRatio`、`blackRatio`。
 - **任务**：
   - [x] 增加轻量 ffmpeg 嘴部帧差 `mouthMotionScore` 代理并在 lipsync 结果中暴露；该代理不等同于 SyncNet/MediaPipe 同步量化。
-  - [ ] 增加**口型—音频同步检测**：优先集成 SyncNet（LSE-D / LSE-C），或先用轻量版 MediaPipe 唇部开合高度曲线 vs 音频 RMS 包络互相关计算偏移延迟（门槛建议 `|offset| ≤ 100ms`）与静音段闭口率。
+  - [x] 增加**轻量口型—音频同步筛查**：`scripts/lipsync_sync_score.py` 以 ffmpeg 抽取固定下脸 ROI 帧差与音频 RMS 包络，互相关估计偏移；两条 lipsync 服务路径把结果放入 `audioSync`，仅在相关置信度 `>=0.35` 且 `|offset|>100ms` 时加 warning。stdlib 单测覆盖 0ms、合成 500ms 延迟、常数信号拒绝。**这是运动代理启发式，不是 SyncNet/唇形识别；尚无真实成片 A/B，不得作为自动拦截或准确率结论。**
   - [ ] 增加**唇周清晰度与抖动检测**：裁嘴部 ROI 计算帧间拉普拉斯方差（防糊嘴）与边界闪烁。
   - [ ] 增加**人脸 ID 一致性检测**（与 P1-2 共用）：每镜抽帧与参考人脸做 ArcFace/InsightFace 余弦相似度（建议门槛 `≥ 0.60`），并检测头部大角度偏转（侧脸 >30° 时告警易崩嘴）。
   - [ ] 在数字人成片卡片上回显上述指标与异常时间段。
-- **验收**：人为构造“音频平移 500ms”和“更换他人脸”两个负例，质检能准确拦截并标出原因。
+- **验收**：当前仅完成信号函数合成序列测试；仍须对真实短片和人为音频平移 500ms 的媒体负例做 A/B，人工确认假阳性/假阴性。更换他人脸负例、人脸 ID 检测、嘴部清晰度/闪烁检测、前端回显均未完成，因此 P2-2 整体仍为进行中。
 
 #### P2-3 数字人内容分轨编排（A-roll 口播 + B-roll / PPT）
 - **目标**：解决“同一个口型视频硬演复杂剧情导致口型、动作、场景三崩”的问题。
@@ -233,3 +233,4 @@ curl -s -X POST http://127.0.0.1:4000/api/videogen/jobs/<jobId>/eval | jq
 | 2026-12-27（续，代码收口） | P0-5/P1-1/P1-4 | `indextts2.adapter.ts` cacheIdentity 增加宿主机引用音频 sha1（size+mtime+sha1）防同路径换音色命中旧缓存；同段 text-verify 连续2次失败/重试耗尽抛 TtsTextVerifyError 触发按标点拆分重合成。`script.service.ts` 接入 PlanAuditService rules 审核（非阻断，audit 挂 plan/state）。`services/indextts2/serve.py` 清理未使用 style 字段内部透传（API 仍兼容接收）。验证：`pnpm -C apps/server exec tsc --noEmit` pass；定向 vitest 6 files / 36 tests pass。 |
 | 2026-12-27（续2，自动执行） | P0-5/P1-1/P1-4 | 按“全部执行、不要人工介入”继续：envsitter 收紧 `INDEXTTS2_TEMPERATURE=0.65`、`INDEXTTS2_TOP_P=0.8`、`INDEXTTS2_TOP_K=30`（CHUNK_CHARS 已为280）；扩展默认发音表（ASR/OCR/GPU/CPU/NPU/SDK/CLI/URL/HTTP/HTTPS/JSON/SQL/CSV/PDF/PPT/ROI/KPI/CRM/ERP 等）；RenderedVideoCard 增加“锁定通过镜头/重跑问题镜头”按钮（基于 plan.audit + sceneStatus，顺序调用 updateScene/regenerateScene）。验证：server+web `tsc --noEmit` pass；定向 vitest 2 files/10 tests + 6 files/36 tests pass。未执行 P2 下载/安装（GB模型/ComfyUI节点需白名单安装与明确确认，且有失败回滚风险）。 |
 | 2026-12-27（续3，P2-1/P2-2轻量） | P2-1/P2-2/P1细化 | 按“建议顺序继续执行”：启动本地 indextts2 容器（已有镜像，cpu，health ok）；干声(macOS say Tingting 5.43s，indexTTS2 /tts 直调120s超时未产出)→`POST /api/videogen/lipsync` 成功产出 5.48s 768x768 25fps mp4（drift 0.054s, freezeRatio=0, blackRatio=0, ffprobe 133帧 h264+aac）→ffmpeg 回混合成测试床音轨（合成正弦低频床，**非 Pixabay 授权音乐，仅管道验收**）得到 `/tmp/e2e_lipsync_bgm_mix.mp4` 5.426s。P2-2 轻量：`videogen.module.ts` probeLipSyncQuality 增加 mouthMotionScore（下脸区域帧差 YDIF 均值，ffmpeg，无新依赖）并在 lipsync 返回中暴露。P1-4：`textMismatchSignature` + adapter 同类错读计数 + 回归测试。P1-3：TtsJobsCard 显示平均文本/声纹相似度。验证：server+web tsc pass；定向 vitest 6 files/37 tests pass。未做：人工口型目检、真实 Pixabay BGM 入库、SyncNet/MediaPipe/InsightFace 模型质检、P2-3 分轨编排。 |
+| 2026-12-27（续4，P2-1/P2-2再核验） | P2-1/P2-2 | MuseTalk 安装/模型核对：现有 MuseTalk 相关 8 个文件均在本地且已算 SHA-256（文件存在/哈希可复核；无法据此证明未知来源权重可信）；ComfyUI 0.50.0 / Python 3.13.18 可达，`MuseTalkRun` 等节点已在 `/object_info` 注册。`comfy_validate_workflow(lipsync.json)` 返回 `ok=true, missingNodes=[], missingModels=[]`，属于静态校验，不代表推理通过。运行环境探查仍发现 `mmdet` 缺失、`chumpy` 因 Python 3.13 的 `inspect.getargspec` 兼容性报错；白名单安装器对已存在节点目录只 skip，未用手工 pip 绕过。当前 TTS health `fallback=macos-say`，不满足正式 IndexTTS2 验收。P2-2 新增 `scripts/lipsync_sync_score.py`，以 ffmpeg 下脸帧差/RMS 互相关输出 `audioSync` 轻量筛查值；`scripts/test_lipsync_sync_score.py` 3/3 pass（对齐 0ms、合成 500ms lag、常数信号拒绝），`pnpm -C apps/server exec tsc --noEmit` pass，4s synthetic MP4 的 ffmpeg 解码 smoke 可输出 JSON（低置信度 `.2422`，不是样片验证）。未做真实渲染 A/B、口型人工目检、人脸 ID/唇周清晰度/闪烁检测或前端回显；不得将 P2-1/P2-2 标为整体完成。 |
