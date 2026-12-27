@@ -304,11 +304,11 @@ export class VideogenService {
   }
 
   async list(projectId?: string): Promise<VideogenJobDTO[]> {
-    // Jobs created before jobs carried a project id (legacy agent runs) are
-    // included in every project view. Hiding them made finished videos look
-    // deleted after a refresh; their files are still on disk.
+    // Keep unassigned legacy jobs available in the global list, but do not leak
+    // completed history into every project's thread. Still expose unfinished
+    // legacy work in project views so a refresh can recover it.
     const query = projectId
-      ? "SELECT id FROM videogen_jobs WHERE project_id = ? OR project_id IS NULL ORDER BY created_at DESC LIMIT 100"
+      ? "SELECT id FROM videogen_jobs WHERE project_id = ? OR (project_id IS NULL AND state IN ('queued', 'running', 'draft')) ORDER BY created_at DESC LIMIT 100"
       : "SELECT id FROM videogen_jobs ORDER BY created_at DESC LIMIT 100";
     const rows = await this.db.query<Record<string, unknown>>(query, projectId ? [projectId] : []);
     const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));

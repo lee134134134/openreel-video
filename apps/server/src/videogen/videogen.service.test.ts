@@ -27,18 +27,24 @@ describe("VideogenService project scoping", () => {
     await db.onModuleDestroy();
   });
 
-  it("list returns the project's jobs plus legacy unassigned jobs, never another project's", async () => {
+  it("keeps project lists isolated while preserving unassigned legacy jobs in the global list", async () => {
     await service.create(plan, undefined, "p1");
     await service.create(plan, undefined, "p2");
-    await service.create(plan);
+    const legacyDone = await service.create(plan);
+    const legacyRunning = await service.create(plan);
+    await service.update(legacyDone.id, { state: "done" });
+    await service.update(legacyRunning.id, { state: "running" });
 
     const p1Jobs = await service.list("p1");
     const allJobs = await service.list();
 
     expect(p1Jobs).toHaveLength(2);
     expect(p1Jobs.map((job) => job.projectId ?? null).sort()).toEqual([null, "p1"].sort());
+    expect(p1Jobs.some((job) => job.id === legacyRunning.id)).toBe(true);
+    expect(p1Jobs.some((job) => job.id === legacyDone.id)).toBe(false);
     expect(p1Jobs.some((job) => job.projectId === "p2")).toBe(false);
-    expect(allJobs).toHaveLength(3);
+    expect(allJobs).toHaveLength(4);
+    expect(allJobs.filter((job) => job.projectId === undefined)).toHaveLength(2);
   });
 
   it("defaults plans without an aspect ratio to landscape 16:9", async () => {
