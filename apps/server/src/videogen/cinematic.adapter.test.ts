@@ -391,3 +391,45 @@ describe("cinematic adapter", () => {
     expect(warnings.some((w) => w.includes("FastMetal T2V 失败"))).toBe(true);
   });
 });
+
+describe("cinematic reference keyframe routing (P0-1)", () => {
+  it("treats character/style referenceRole as reference image (not verbatim keyframe)", () => {
+    const dir = tempDir();
+    const face = pngFixture(dir);
+    const tts = new TtsRegistry();
+    tts.register(new MockTtsAdapter());
+    const adapter = new CinematicAdapter(tts, new SettingsService());
+    const find = (adapter as any).findUserKeyframe.bind(adapter) as (scene: any) => string | undefined;
+
+    expect(
+      find({
+        index: 0,
+        narration: "n",
+        durationSec: 2,
+        visualPrompt: "v",
+        shotSpec: { referenceImage: face, referenceRole: "character" },
+      }),
+    ).toBeUndefined();
+
+    expect(
+      find({
+        index: 0,
+        narration: "n",
+        durationSec: 2,
+        visualPrompt: "v",
+        shotSpec: { referenceImage: face, referenceRole: "style" },
+      }),
+    ).toBeUndefined();
+
+    // explicit keyframe (no referenceRole) is still used verbatim
+    expect(
+      find({
+        index: 0,
+        narration: "n",
+        durationSec: 2,
+        visualPrompt: "v",
+        referenceImage: face,
+      }),
+    ).toBe(face);
+  });
+});

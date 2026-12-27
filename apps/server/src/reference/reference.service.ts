@@ -7,16 +7,21 @@ import { SettingsService } from "../config/settings.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { VideogenService } from "../videogen/videogen.service";
+import { PromptDirectorService } from "../videogen/prompt-director.service";
+import { PlanAuditService } from "../videogen/plan-audit.service";
 import { probeVideoDurationUse, run } from "../render/ffmpeg.utils";
+import { transcribeAudioWithLocalAsr } from "../tts/tts-verify";
 import {
   buildDeterministicAnalysis,
   buildDeterministicRemixPlan,
+  computeRemixFidelity,
   normalizeAnalysisPayload,
   normalizeRemixPlan,
   parseReferenceJson,
   type AnalyzeReferenceInput,
   type ReferenceAnalysis,
   type ReferenceAnalysisPayload,
+  type RemixFidelityReport,
   type RemixInput,
 } from "./reference.types";
 
@@ -43,6 +48,8 @@ export class ReferenceService {
     private readonly client: OpencodeClient,
     private readonly videogen: VideogenService,
     private readonly settings: SettingsService,
+    private readonly director: PromptDirectorService,
+    private readonly planAudit: PlanAuditService,
   ) {}
 
   async list(query?: string): Promise<ReferenceAnalysis[]> {
@@ -77,21 +84,52 @@ export class ReferenceService {
     let durationSec: number | undefined;
     let cuts: number[] = [];
     let resolvedVideo: string | undefined;
+    let transcript: string | undefined;
+    let transcriptSegments: Array<{ startSec: number; endSec: number; text: string }> | undefined;
+    let keyframePaths: string[] | undefined;
+    let contactSheetPath: string | undefined;
+    const id = crypto.randomUUID();
     if (videoPath) {
       resolvedVideo = this.resolvePath(videoPath);
       if (!fs.existsSync(resolvedVideo)) throw new NotFoundException(`参考视频不存在: ${videoPath}`);
       durationSec = await this.probeDuration(resolvedVideo).catch(() => undefined);
       cuts = await this.detectCuts(resolvedVideo).catch(() => []);
+      // P1-5: best-effort audio transcript (local ASR). Non-fatal when unavailable.
+      try {
+        const asr = await this.extractVideoTranscript(resolvedVideo);
+        if (asr?.transcript) {
+          transcript = asr.transcript;
+          transcriptSegments = asr.segments;
+        }
+      } catch (err) {
+        this.logger.warn(`参考视频转写失败（已跳过）: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+      }
+      // P1-5: best-effort keyframes/contact sheet for visual review.
+      try {
+        const frames = await this.extractKeyframes(resolvedVideo, id, durationSec, cuts);
+        keyframePaths = frames.keyframePaths.length ? frames.keyframePaths : undefined;
+        contactSheetPath = frames.contactSheetPath;
+      } catch (err) {
+        this.logger.warn(`参考视频抽帧失败（已跳过）: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+      }
     }
 
+    const effectiveText = text || transcript || "";
     const title = String(input.title ?? "").trim()
-      || (videoPath ? path.basename(videoPath) : text.split(/\r?\n/).find((line) => line.trim())?.slice(0, 80))
+      || (videoPath ? path.basename(videoPath) : effectiveText.split(/\r?\n/).find((line) => line.trim())?.slice(0, 80))
       || "未命名参考";
 
     let payload: ReferenceAnalysisPayload;
     const fallback = (): ReferenceAnalysisPayload => {
-      const deterministic = buildDeterministicAnalysis({ title, text, durationSec, cuts });
-      return { ...deterministic, tags: this.mergeTags(deterministic.tags, input.tags) };
+      const deterministic = buildDeterministicAnalysis({ title, text: effectiveText, durationSec, cuts });
+      return {
+        ...deterministic,
+        tags: this.mergeTags(deterministic.tags, input.tags),
+        ...(transcript ? { transcript } : {}),
+        ...(transcriptSegments?.length ? { transcriptSegments } : {}),
+        ...(keyframePaths?.length ? { keyframePaths } : {}),
+        ...(contactSheetPath ? { contactSheetPath } : {}),
+      };
     };
 
     if (!hasOpencodeCredentials(this.client)) {
@@ -117,18 +155,24 @@ export class ReferenceService {
                 "要求：rhythm 覆盖全片且时间连续，每拍写清画面/信息变化、运镜与声音提示，tension 随节奏递进，replicationFormula 用一句话写出可复刻模板，全部用中文。" +
                 (skillPrompt ? `\n\n已加载 AI FDE Hub 技能（必须遵守）：\n${skillPrompt}` : ""),
             },
-            { role: "user", content: JSON.stringify({ title, text: text || undefined, durationSec, cuts }) },
+            { role: "user", content: JSON.stringify({ title, text: effectiveText || undefined, durationSec, cuts, transcript: transcript || undefined, transcriptSegments: transcriptSegments?.slice(0, 120) }) },
           ],
         });
         payload = normalizeAnalysisPayload(parseReferenceJson(result.content), title);
-        payload = { ...payload, tags: this.mergeTags(payload.tags, input.tags) };
+        payload = {
+          ...payload,
+          tags: this.mergeTags(payload.tags, input.tags),
+          ...(transcript ? { transcript, hook: payload.hook || transcriptSegments?.find((s) => s.startSec < 3.2)?.text?.slice(0, 120) || payload.hook } : {}),
+          ...(transcriptSegments?.length ? { transcriptSegments } : {}),
+          ...(keyframePaths?.length ? { keyframePaths } : {}),
+          ...(contactSheetPath ? { contactSheetPath } : {}),
+        };
       } catch (err) {
         this.logger.warn(`爆款复刻拆解 LLM 失败，使用确定性拆解: ${String((err as Error)?.message ?? err)}`);
         payload = fallback();
       }
     }
 
-    const id = crypto.randomUUID();
     const now = this.db.now();
     await this.db.run(
       `INSERT INTO reference_analyses
@@ -151,59 +195,79 @@ export class ReferenceService {
   }
 
   /** 保留参考节奏骨架，把台词与画面替换为新主题，产出可渲染的新计划。 */
-  async remixPlan(input: RemixInput): Promise<VideogenPlan> {
+  async remixPlan(input: RemixInput): Promise<VideogenPlan & { fidelity?: RemixFidelityReport }> {
     const analysis = await this.get(String(input.analysisId ?? ""));
     if (!analysis) throw new NotFoundException(`爆款复刻记录不存在: ${input.analysisId}`);
     const topic = String(input.topic ?? "").trim();
     if (!topic) throw new Error("topic 不能为空");
     const remix: RemixInput = { ...input, topic };
 
-    if (!hasOpencodeCredentials(this.client)) return buildDeterministicRemixPlan(analysis, remix);
-    try {
-      const skillPrompt = resolveWorkflowSkillPrompt({
-        workflow: "remix",
-        skills: input.skills,
-        text: topic,
-      });
-      const result = await this.client.complete({
-        model: "",
-        maxTokens: 5000,
-        reasoningEffort: "low",
-        messages: [
-          {
-            role: "system",
-            content:
-              "你是短片导演。基于参考片的节奏骨架复刻一支新主题短片，只输出严格 JSON 的 VideogenPlan：{options:{title,aspectRatio,fps,resolution,language},scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo:true}],continuityBible,estimatedDurationSec}。保留参考节奏的拍数与相对时长、情绪递进与运镜意图；台词和画面全部换成新主题；visualPrompt 必须是可实拍的写实场景（地点、主体、光线、景别），motion 只能是 zoom-in/zoom-out/pan-left/pan-right/pan-up/pan-down/dynamic；每个场景 1-60 秒。" +
-              (skillPrompt ? `\n\n已加载 AI FDE Hub 技能（必须遵守）：\n${skillPrompt}` : ""),
-          },
-          {
-            role: "user",
-            content: JSON.stringify({
-              topic,
-              title: input.title,
-              sceneCount: input.sceneCount,
-              aspectRatio: input.aspectRatio,
-              reference: {
-                pacing: analysis.pacing,
-                hook: analysis.hook,
-                summary: analysis.summary,
-                rhythm: analysis.rhythm,
-                cameraMoves: analysis.cameraMoves,
-                retentionTricks: analysis.retentionTricks,
-              },
-            }),
-          },
-        ],
-      });
-      return normalizeRemixPlan(parseReferenceJson(result.content), {
-        topic,
-        title: input.title,
-        aspectRatio: input.aspectRatio,
-      });
-    } catch (err) {
-      this.logger.warn(`复刻 LLM 失败，使用确定性模板: ${String((err as Error)?.message ?? err)}`);
-      return buildDeterministicRemixPlan(analysis, remix);
+    let plan: VideogenPlan;
+    if (!hasOpencodeCredentials(this.client)) {
+      plan = buildDeterministicRemixPlan(analysis, remix);
+    } else {
+      try {
+        const skillPrompt = resolveWorkflowSkillPrompt({
+          workflow: "remix",
+          skills: input.skills,
+          text: topic,
+        });
+        const result = await this.client.complete({
+          model: "",
+          maxTokens: 5000,
+          reasoningEffort: "low",
+          messages: [
+            {
+              role: "system",
+              content:
+                "你是短片导演。基于参考片的节奏骨架复刻一支新主题短片，只输出严格 JSON 的 VideogenPlan：{options:{title,aspectRatio,fps,resolution,language},scenes:[{index,narration,subtitle,durationSec,visualPrompt,motion,motionDescription,beats,requiresVideo:true}],continuityBible,estimatedDurationSec}。保留参考节奏的拍数与相对时长、情绪递进与运镜意图；台词和画面全部换成新主题；visualPrompt 必须是可实拍的写实场景（地点、主体、光线、景别），motion 只能是 zoom-in/zoom-out/pan-left/pan-right/pan-up/pan-down/dynamic；每个场景 1-60 秒。" +
+                (skillPrompt ? `\n\n已加载 AI FDE Hub 技能（必须遵守）：\n${skillPrompt}` : ""),
+            },
+            {
+              role: "user",
+              content: JSON.stringify({
+                topic,
+                title: input.title,
+                sceneCount: input.sceneCount,
+                aspectRatio: input.aspectRatio,
+                reference: {
+                  pacing: analysis.pacing,
+                  hook: analysis.hook,
+                  summary: analysis.summary,
+                  rhythm: analysis.rhythm,
+                  cameraMoves: analysis.cameraMoves,
+                  retentionTricks: analysis.retentionTricks,
+                },
+              }),
+            },
+          ],
+        });
+        plan = normalizeRemixPlan(parseReferenceJson(result.content), {
+          topic,
+          title: input.title,
+          aspectRatio: input.aspectRatio,
+        });
+      } catch (err) {
+        this.logger.warn(`复刻 LLM 失败，使用确定性模板: ${String((err as Error)?.message ?? err)}`);
+        plan = buildDeterministicRemixPlan(analysis, remix);
+      }
     }
+
+    // P0-4: normalize through PromptDirector so remix shots get promptPack/seed/continuity.
+    try {
+      plan = await this.director.direct(plan, { skills: input.skills, text: topic });
+    } catch (err) {
+      this.logger.warn(`复刻 PromptDirector 规范化失败，保留原计划: ${String((err as Error)?.message ?? err)}`);
+    }
+
+    const fidelity = computeRemixFidelity(analysis, plan);
+    let audit: unknown = undefined;
+    try {
+      audit = await this.planAudit.audit(plan, { semantic: false });
+    } catch (err) {
+      this.logger.warn(`复刻分镜 Pre-flight 审核失败（已跳过）: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+    }
+    return Object.assign(plan, { fidelity, ...(audit ? { audit } : {}) });
   }
 
   /** 复刻并直接创建/排队渲染任务。 */
@@ -226,6 +290,75 @@ export class ReferenceService {
     if (raw.startsWith("/api/files/")) return path.join(this.settings.settings.dataDir, raw.slice("/api/files/".length));
     if (raw.startsWith("uploads/") || raw.startsWith("jobs/")) return path.join(this.settings.settings.dataDir, raw);
     return path.isAbsolute(raw) ? raw : path.resolve(process.cwd(), raw);
+  }
+
+  /** P1-5: best-effort local ASR transcript from reference video audio. */
+  private async extractVideoTranscript(videoPath: string): Promise<{ transcript: string; segments?: Array<{ startSec: number; endSec: number; text: string }> } | null> {
+    const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+    const dir = fs.mkdtempSync(path.join(this.settings.settings.dataDir, ".ref-asr-"));
+    const wav = path.join(dir, "audio.wav");
+    try {
+      const extracted = await run(
+        ["-y", "-hide_banner", "-i", videoPath, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
+        { command: ffmpeg, timeoutSec: 120 },
+      );
+      if (extracted.code !== 0 || !fs.existsSync(wav)) return null;
+      const asr = await transcribeAudioWithLocalAsr(wav, { timestamps: true });
+      if (!asr?.transcript?.trim()) return null;
+      return {
+        transcript: asr.transcript.trim(),
+        segments: (asr.segments ?? []).map((s) => ({ startSec: s.startSec, endSec: s.endSec, text: s.text })).filter((s) => s.text),
+      };
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  /** P1-5: extract keyframes at cut midpoints and build a simple contact sheet. */
+  private async extractKeyframes(
+    videoPath: string,
+    analysisId: string,
+    durationSec: number | undefined,
+    cuts: number[],
+  ): Promise<{ keyframePaths: string[]; contactSheetPath?: string }> {
+    const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+    const dir = path.join(this.settings.settings.dataDir, "uploads", "reference", analysisId);
+    fs.mkdirSync(dir, { recursive: true });
+    const total = Math.max(1, durationSec ?? cuts[cuts.length - 1] ?? 8);
+    const boundaries = cuts.length >= 2 ? cuts.slice(0, 12) : Array.from({ length: Math.min(6, Math.ceil(total / 3)) }, (_, i) => (total * i) / Math.max(1, Math.min(6, Math.ceil(total / 3))));
+    const points: number[] = [];
+    for (let i = 0; i < boundaries.length; i++) {
+      const start = Math.max(0, boundaries[i] ?? 0);
+      const end = Math.max(start + 0.2, boundaries[i + 1] ?? total);
+      points.push(Math.min(total - 0.05, start + (end - start) / 2));
+      if (points.length >= 12) break;
+    }
+    if (!points.length) points.push(Math.min(total * 0.5, total - 0.05));
+    const keyframePaths: string[] = [];
+    for (let i = 0; i < points.length; i++) {
+      const out = path.join(dir, `kf-${String(i + 1).padStart(2, "0")}.jpg`);
+      const res = await run(
+        ["-y", "-hide_banner", "-ss", points[i].toFixed(3), "-i", videoPath, "-frames:v", "1", "-q:v", "3", out],
+        { command: ffmpeg, timeoutSec: 30 },
+      );
+      if (res.code === 0 && fs.existsSync(out)) keyframePaths.push(out);
+    }
+    let contactSheetPath: string | undefined;
+    if (keyframePaths.length >= 2) {
+      const sheet = path.join(dir, "contact-sheet.jpg");
+      const cols = Math.min(4, keyframePaths.length);
+      // scale each to 480 wide then tile
+      const inputs = keyframePaths.flatMap((p) => ["-i", p]);
+      const filter = `tile=${cols}x${Math.ceil(keyframePaths.length / cols)}:padding=6:margin=6,scale=1920:-2`;
+      const res = await run(
+        ["-y", "-hide_banner", ...inputs, "-filter_complex", filter, "-frames:v", "1", "-q:v", "3", sheet],
+        { command: ffmpeg, timeoutSec: 60 },
+      );
+      if (res.code === 0 && fs.existsSync(sheet)) contactSheetPath = sheet;
+    } else if (keyframePaths.length === 1) {
+      contactSheetPath = keyframePaths[0];
+    }
+    return { keyframePaths, contactSheetPath };
   }
 
   private probeDuration(videoPath: string): Promise<number> {

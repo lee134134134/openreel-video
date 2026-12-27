@@ -4,6 +4,7 @@ const ALLOWED_EMOTIONS = ["neutral", "calm", "gentle", "serious", "friendly"] as
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { PromptDirectorService } from "./prompt-director.service";
+import { PlanAuditService } from "./plan-audit.service";
 import { applyKeyImages, type KeyImageMode } from "./key-images";
 
 export interface ProposePlanInput {
@@ -370,6 +371,7 @@ export class ProposalService {
     private readonly client: OpencodeClient,
     /** Optional so unit tests can exercise the raw planner without a second LLM pass. */
     private readonly director?: PromptDirectorService,
+    private readonly planAudit?: PlanAuditService,
   ) {}
 
   async proposePlan(input: ProposePlanInput | GenerateVideogenPlanArgs): Promise<VideogenPlan> {
@@ -377,7 +379,18 @@ export class ProposalService {
     if (!request.brief) throw new Error("brief 不能为空");
     const withKeyImages = (plan: VideogenPlan): VideogenPlan =>
       applyKeyImages(plan, request.keyImages, request.keyImageMode);
-    if (!hasOpencodeCredentials(this.client)) return withKeyImages(await this.direct(fallbackPlan(request), request.skills));
+    const finalize = async (plan: VideogenPlan): Promise<VideogenPlan> => {
+      const out = withKeyImages(await this.direct(plan, request.skills));
+      if (!this.planAudit) return out;
+      try {
+        const audit = await this.planAudit.audit(out, { semantic: false });
+        return Object.assign(out, { audit });
+      } catch (err) {
+        this.logger.warn(`计划 Pre-flight 审核失败（已跳过）: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+        return out;
+      }
+    };
+    if (!hasOpencodeCredentials(this.client)) return finalize(fallbackPlan(request));
     try {
       const structured = await completeStructuredJson(this.client, {
         // Empty model lets the client use the auto-discovered free model of
@@ -415,10 +428,10 @@ export class ProposalService {
         onRepair: (error, attempt) =>
           this.logger.warn(`视频计划 JSON 不合法（第 ${attempt} 次修复）: ${error.slice(0, 200)}`),
       });
-      return withKeyImages(await this.direct(structured.value, request.skills));
+      return finalize(structured.value);
     } catch (err) {
       this.logger.warn(`LLM plan failed, using deterministic fallback: ${String((err as Error)?.message ?? err)}`);
-      return withKeyImages(await this.direct(fallbackPlan(request), request.skills));
+      return finalize(fallbackPlan(request));
     }
   }
 

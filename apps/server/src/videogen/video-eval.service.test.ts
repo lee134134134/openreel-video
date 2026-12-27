@@ -116,4 +116,61 @@ describe("video quality self-check", () => {
     expect(typeof report.audio?.rmsLevelDb).toBe("number");
     expect(report.checks?.find((check) => check.name === "audio_signal")?.passed).toBe(true);
   }, 60_000);
+
+  it("samples every scene interval and includes narration/visual prompt in vision review (P0-3)", async () => {
+    const prev = process.env.VIDEO_EVAL_VISION;
+    process.env.VIDEO_EVAL_VISION = "1";
+    try {
+      const video = await makeVideo("vision-scenes.mp4", "testsrc2=s=640x360");
+      const scenePlan: VideogenPlan = {
+        options: { title: "场景审查", aspectRatio: "16:9", fps: 30, resolution: 480 },
+        estimatedDurationSec: 2,
+        scenes: [
+          { index: 0, narration: "第一镜讲部署流程", visualPrompt: "工程师在机房部署服务器", durationSec: 1, characters: ["c1"] },
+          { index: 1, narration: "第二镜讲监控告警", visualPrompt: "大屏展示监控图表", durationSec: 1, characters: [] },
+        ],
+      };
+      const calls: any[] = [];
+      const llm = {
+        config: { apiKey: "test" },
+        complete: async (req: any) => {
+          calls.push(req);
+          return {
+            content: JSON.stringify({
+              visualQuality: 80,
+              watchability: 78,
+              dynamism: 70,
+              sync: 75,
+              overall: 76,
+              notes: "ok",
+              issues: [],
+              suggestions: [],
+              sceneReviews: [
+                { index: 0, timeSec: 0.5, contentMatch: 90, visualQuality: 80, continuity: 80, issues: [], suggestion: "ok" },
+                { index: 1, timeSec: 1.5, contentMatch: 88, visualQuality: 79, continuity: 82, issues: [], suggestion: "ok" },
+              ],
+            }),
+          };
+        },
+      } as unknown as OpencodeClient;
+      const settings = { settings: { ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" } } as unknown as SettingsService;
+      const svc = new VideoEvalService(settings, llm);
+      const report = await (svc as any).visionReview(video, scenePlan, 2, path.join(dir, "vision-out"), "ffmpeg");
+
+      expect(calls.length).toBe(1);
+      const promptText = JSON.stringify(calls[0].messages);
+      expect(promptText).toContain("第一镜讲部署流程");
+      expect(promptText).toContain("工程师在机房部署服务器");
+      expect(promptText).toContain("第二镜讲监控告警");
+      expect(promptText).toContain("大屏展示监控图表");
+      // one frame per scene midpoint
+      const imageParts = (calls[0].messages?.[0]?.content ?? []).filter((p: any) => p.type === "image_url");
+      expect(imageParts.length).toBe(2);
+      expect(report?.sceneReviews?.length).toBe(2);
+      expect(report?.sceneReviews?.[0]?.index).toBe(0);
+    } finally {
+      if (prev === undefined) delete process.env.VIDEO_EVAL_VISION;
+      else process.env.VIDEO_EVAL_VISION = prev;
+    }
+  }, 60_000);
 });

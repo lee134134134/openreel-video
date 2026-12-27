@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import type { VideogenCharacter, VideogenClip, VideogenPlan, VideogenScenePlan } from "@openreel/plugin-sdk";
@@ -27,6 +27,7 @@ import {
 import { ComfyUiService } from "./comfyui/service";
 import { FastmetalService } from "./fastmetal/service";
 import { detectDeviceProfile } from "./device-route";
+import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import {
   CINEMATIC_LAW,
   CINEMATIC_NEGATIVE_PROMPT,
@@ -169,6 +170,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     private readonly comfy: ComfyUiService = new ComfyUiService(),
     private readonly parallax: ParallaxMotionService = new ParallaxMotionService(settings),
     private readonly fastmetal: FastmetalService = new FastmetalService(),
+    @Optional() private readonly llm?: OpencodeClient,
   ) {}
 
   /** Preflight: lock character identities with reusable anchor portraits. */
@@ -349,6 +351,58 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     }
     still = await this.normalizeStillResolution(still, options.width, options.height, options.outDir, index, imageWarnings);
 
+    // Gate 2: optional multimodal keyframe audit before spending minutes on I2V/FLF2V.
+    // Enabled via VIDEOGEN_KEYFRAME_AUDIT=1 when LLM credentials are configured.
+    let keyframeAudit: { score: number; passed: boolean; attempts: number; issues: string[] } | undefined;
+    if (
+      process.env.VIDEOGEN_KEYFRAME_AUDIT === "1" &&
+      this.llm &&
+      hasOpencodeCredentials(this.llm) &&
+      (imageEngine === "comfyui" || imageEngine === "cloud" || imageEngine === "cloud-fallback")
+    ) {
+      const maxRetries = Math.max(0, Math.min(2, Math.floor(Number(process.env.VIDEOGEN_KEYFRAME_AUDIT_RETRIES ?? 2))));
+      for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+        const audit = await this.auditKeyframeStill(still, scene, options.continuity).catch(() => null);
+        if (!audit) break;
+        keyframeAudit = { score: audit.score, passed: audit.passed, attempts: attempt + 1, issues: audit.issues };
+        if (audit.passed) break;
+        const msg = `第 ${index + 1} 镜首帧审图未通过（${audit.score}分，第${attempt + 1}次）：${audit.issues.join("；")}`;
+        this.logger.warn(msg);
+        imageWarnings.push(msg);
+        if (attempt >= maxRetries) break;
+        const nextSeed = ((seed ?? 1000) + (attempt + 1) * 7919) % 2_147_483_647;
+        try {
+          if (imageEngine === "comfyui" && useComfy) {
+            const regen = await this.comfy.generateImage({
+              prompt,
+              negativePrompt: negative,
+              width: options.width,
+              height: options.height,
+              seed: nextSeed,
+              output: still,
+              referenceImages: references,
+            });
+            still = regen.path;
+          } else if (imageConfig) {
+            await generateImage(imageConfig, {
+              prompt,
+              width: options.width,
+              height: options.height,
+              output: still,
+              negativePrompt: negative,
+            });
+          } else {
+            break;
+          }
+          await this.assertUsableStill(still, prompt);
+          still = await this.normalizeStillResolution(still, options.width, options.height, options.outDir, index, imageWarnings);
+        } catch (regenError) {
+          imageWarnings.push(`首帧重生失败: ${String((regenError as Error)?.message ?? regenError).slice(0, 160)}`);
+          break;
+        }
+      }
+    }
+
     const shotPath = path.join(options.outDir, `scene-${index}.mp4`);
     const videoPrompt = String(scene.promptPack?.video ?? "").trim()
       || [scene.visualPrompt, scene.motionDescription].filter(Boolean).join("。");
@@ -376,6 +430,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           engine: result.engine,
           still,
           imageEngine,
+          ...(keyframeAudit ? { keyframeAudit } : {}),
           ...(imageWarnings.length ? { imageWarnings } : {}),
           ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
           // Console output is 121 frames @ 24fps (~5.04s); loop under longer narration.
@@ -421,6 +476,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
           engine: result.engine,
           still,
           imageEngine,
+          ...(keyframeAudit ? { keyframeAudit } : {}),
           ...(imageWarnings.length ? { imageWarnings } : {}),
           ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
           chainFrom: firstFrame !== still ? firstFrame : undefined,
@@ -481,7 +537,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         });
         if (await hasVideoStreamUse(this.settings.settings.ffprobePath || "ffprobe", shotPath)) {
           return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-            engine: "frame-sequence", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+            engine: "frame-sequence", still, imageEngine, ...(keyframeAudit ? { keyframeAudit } : {}), ...(imageWarnings.length ? { imageWarnings } : {}),
             ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
           });
         }
@@ -506,7 +562,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
         imageConfig,
       });
       return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-        engine: "frame-sequence", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+        engine: "frame-sequence", still, imageEngine, ...(keyframeAudit ? { keyframeAudit } : {}), ...(imageWarnings.length ? { imageWarnings } : {}),
         ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
       });
     } catch (error) {
@@ -516,7 +572,7 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     }
     await this.animateStill(still, shotPath, options, durationSec, scene.motion);
     return this.clip(scene, shotPath, audio.audioPath, durationSec, {
-      engine: "still-camera-move", still, imageEngine, ...(imageWarnings.length ? { imageWarnings } : {}),
+      engine: "still-camera-move", still, imageEngine, ...(keyframeAudit ? { keyframeAudit } : {}), ...(imageWarnings.length ? { imageWarnings } : {}),
       ...(videoWarnings.length ? { warnings: videoWarnings } : {}),
     });
   }
@@ -639,6 +695,48 @@ export class CinematicAdapter implements LocalVideogenAdapter {
     }
     if (rest) out.push(rest);
     return out;
+  }
+
+  /** Gate 2 multimodal still check (matches narration/visualPrompt, rejects garbled text/deformities). */
+  private async auditKeyframeStill(
+    stillPath: string,
+    scene: VideogenScenePlan,
+    continuity?: string,
+  ): Promise<{ passed: boolean; score: number; issues: string[] } | null> {
+    if (!this.llm || !fs.existsSync(stillPath)) return null;
+    const base64 = fs.readFileSync(stillPath).toString("base64");
+    const minScore = Math.max(40, Math.min(95, Number(process.env.VIDEOGEN_KEYFRAME_AUDIT_MIN_SCORE ?? 65)));
+    const result = await this.llm.complete({
+      model: process.env.VIDEO_EVAL_VISION_MODEL || "",
+      maxTokens: 300,
+      temperature: 0,
+      messages: [
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: [
+                "你是分镜首帧审图官。请检查这张关键帧是否适合进入视频生成：",
+                `旁白：${String(scene.narration ?? "").slice(0, 200)}`,
+                `画面描述：${String(scene.visualPrompt ?? "").slice(0, 260)}`,
+                continuity ? `连续性要求：${continuity.slice(0, 200)}` : "",
+                "重点排查：1) 主体/场景是否与旁白和画面描述一致；2) 是否有乱码文字/水印/PPT卡片；3) 是否明显手脸畸形或卡通感。",
+                "只输出严格 JSON：{score:0..100,passed:boolean,issues:[string]}，不要 Markdown。",
+              ].filter(Boolean).join("\n"),
+            },
+            { type: "image_url", imageUrl: `data:image/png;base64,${base64}` },
+          ],
+        },
+      ],
+    });
+    const match = /\{[\s\S]*\}/.exec(result.content ?? "");
+    if (!match) return null;
+    const json = JSON.parse(match[0]) as Record<string, unknown>;
+    const score = Math.max(0, Math.min(100, Math.round(Number(json.score) || 0)));
+    const issues = Array.isArray(json.issues) ? json.issues.map((v) => String(v).trim()).filter(Boolean).slice(0, 4) : [];
+    const passed = typeof json.passed === "boolean" ? json.passed && score >= minScore : score >= minScore;
+    return { passed, score, issues };
   }
 
   /**

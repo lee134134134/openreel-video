@@ -11,6 +11,22 @@ export interface TextVerifyResult {
   issues: string[];
   backend?: string;
   skipped?: boolean;
+  missingTokens?: string[];
+}
+
+export interface AsrSegment {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
+export interface SpeakerVerifyResult {
+  ok: boolean;
+  /** Cosine similarity -1..1 */
+  similarity: number;
+  backend?: string;
+  issues: string[];
+  skipped?: boolean;
 }
 
 function envNumber(name: string, fallback: number, min: number, max: number): number {
@@ -33,10 +49,44 @@ export function normalizeForCompare(text: string): string {
     .trim();
 }
 
+/** Map pronunciation-table expansions back to canonical tokens so ASR comparison avoids false misses. */
+export function normalizePronunciationEquivalence(text: string): string {
+  return normalizeForCompare(text)
+    .replace(/大语言模型/g, "llm")
+    .replace(/智能体/g, "agent");
+}
+
+/** Extract critical multi-digit Arabic numbers (e.g. years/resolutions/metrics) that must survive TTS. */
+export function extractCriticalNumbers(text: string): string[] {
+  const matches = String(text ?? "").match(/\d{2,}/g) ?? [];
+  return [...new Set(matches)].slice(0, 12);
+}
+
+/** Check critical multi-digit numbers appear in the ASR transcript (best-effort tolerance). */
+export function checkCriticalTokens(expected: string, transcript: string): string[] {
+  const numbers = extractCriticalNumbers(expected);
+  if (!numbers.length) return [];
+  const normActual = normalizeForCompare(transcript);
+  return numbers.filter((num) => !normActual.includes(num));
+}
+
+/**
+ * Stable signature for "same-position misread" detection across retries.
+ * Buckets similarity and keeps a short normalized transcript prefix so a
+ * repeated wrong reading (same wrong token/position) can be detected.
+ */
+export function textMismatchSignature(result: Pick<TextVerifyResult, "similarity" | "transcript" | "missingTokens" | "issues">): string {
+  const sim = Number.isFinite(result.similarity) ? result.similarity.toFixed(2) : "na";
+  const missing = (result.missingTokens ?? []).join(",");
+  const issueKind = (result.issues ?? []).map((i) => String(i).split(":")[0]).sort().join("+") || "ok";
+  const tx = normalizePronunciationEquivalence(String(result.transcript ?? "")).slice(0, 24);
+  return `${issueKind}|${sim}|${missing}|${tx}`;
+}
+
 /** Character-level similarity (Dice coefficient on bigrams) with length guard. */
 export function textSimilarity(expected: string, actual: string): number {
-  const a = normalizeForCompare(expected);
-  const b = normalizeForCompare(actual);
+  const a = normalizePronunciationEquivalence(expected);
+  const b = normalizePronunciationEquivalence(actual);
   if (!a && !b) return 1;
   if (!a || !b) return 0;
   if (a === b) return 1;
@@ -106,17 +156,69 @@ export function pythonCandidates(cwd: string = process.cwd()): string[] {
   return [...new Set(out)];
 }
 
-async function transcribeWithPython(audioPath: string): Promise<{ transcript: string; backend: string } | null> {
+function verifyHttpEndpoints(): string[] {
+  const raw = [process.env.INDEXTTS2_URL ?? "", process.env.INDEXTTS2_FALLBACK_URL ?? ""].join(",");
+  const urls = raw
+    .split(",")
+    .map((entry) => entry.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  return urls.length ? urls : ["http://127.0.0.1:8787"];
+}
+
+async function postVerifyJson<T>(
+  endpoint: string,
+  payload: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<T | null> {
+  try {
+    const res = await fetch(endpoint, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { ok?: boolean } & T;
+    return data?.ok ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+async function transcribeWithPython(
+  audioPath: string,
+  options: { timestamps?: boolean } = {},
+): Promise<{ transcript: string; backend: string; segments?: AsrSegment[] } | null> {
   const model = String(process.env.INDEXTTS2_VERIFY_MODEL ?? "mlx-community/whisper-small-mlx").trim();
   const lang = String(process.env.INDEXTTS2_VERIFY_LANG ?? "zh").trim();
   const timeoutSec = Math.max(30, Math.floor(envNumber("INDEXTTS2_VERIFY_TIMEOUT_SEC", 180, 30, 900)));
   const hfEndpoint = String(process.env.HF_ENDPOINT ?? "https://hf-mirror.com").trim();
+
+  // Prefer persistent /verify endpoint on serve.py so Whisper is not cold-loaded per segment.
+  if (envFlag("INDEXTTS2_VERIFY_HTTP", true)) {
+    for (const base of verifyHttpEndpoints()) {
+      const hit = await postVerifyJson<{ transcript?: string; backend?: string; segments?: AsrSegment[] }>(
+        `${base}/verify`,
+        { audioPath, lang, model, timestamps: Boolean(options.timestamps) },
+        Math.min(180_000, timeoutSec * 1000),
+      );
+      if (hit && typeof hit.transcript === "string") {
+        return {
+          transcript: hit.transcript,
+          backend: hit.backend || "mlx_whisper-http",
+          ...(Array.isArray(hit.segments) ? { segments: hit.segments } : {}),
+        };
+      }
+    }
+  }
+
   const script = `
 import json, os, sys
 audio = sys.argv[1]
 model = sys.argv[2]
 lang = sys.argv[3]
 hf_endpoint = sys.argv[4] if len(sys.argv) > 4 else ''
+want_ts = (sys.argv[5] == '1') if len(sys.argv) > 5 else False
 if hf_endpoint:
     os.environ.setdefault('HF_ENDPOINT', hf_endpoint)
 # Try mlx_whisper (Apple Silicon, preferred on M6)
@@ -124,7 +226,11 @@ try:
     import mlx_whisper
     out = mlx_whisper.transcribe(audio, path_or_hf_repo=model, language=lang if lang else None)
     text = (out.get('text') or '').strip()
-    print(json.dumps({'ok':True,'transcript':text,'backend':'mlx_whisper'}))
+    payload = {'ok':True,'transcript':text,'backend':'mlx_whisper'}
+    if want_ts:
+        segs = out.get('segments') or []
+        payload['segments'] = [{'startSec':round(float(s.get('start',0)),2),'endSec':round(float(s.get('end',0)),2),'text':str(s.get('text','')).strip()} for s in segs if str(s.get('text','')).strip()]
+    print(json.dumps(payload))
     raise SystemExit(0)
 except Exception as e:
     err = str(e)
@@ -133,8 +239,12 @@ try:
     from faster_whisper import WhisperModel
     m = WhisperModel(model if '/' not in model else 'small', device='cpu', compute_type='int8')
     segs, _ = m.transcribe(audio, language=lang if lang else None)
-    text = ''.join(s.text for s in segs).strip()
-    print(json.dumps({'ok':True,'transcript':text,'backend':'faster_whisper'}))
+    seg_list = list(segs)
+    text = ''.join(s.text for s in seg_list).strip()
+    payload = {'ok':True,'transcript':text,'backend':'faster_whisper'}
+    if want_ts:
+        payload['segments'] = [{'startSec':round(float(s.start),2),'endSec':round(float(s.end),2),'text':str(s.text).strip()} for s in seg_list if str(s.text).strip()]
+    print(json.dumps(payload))
     raise SystemExit(0)
 except Exception as e2:
     print(json.dumps({'ok':False,'error':err + ' | ' + str(e2)}))
@@ -142,12 +252,16 @@ except Exception as e2:
 `;
   for (const py of pythonCandidates()) {
     try {
-      const res = await run(["-c", script, audioPath, model, lang, hfEndpoint], { command: py, timeoutSec });
+      const res = await run(["-c", script, audioPath, model, lang, hfEndpoint, options.timestamps ? "1" : "0"], { command: py, timeoutSec });
       const line = (res.stdout || "").trim().split(/\n/).filter(Boolean).pop() ?? "";
       if (!line) continue;
-      const parsed = JSON.parse(line) as { ok?: boolean; transcript?: string; backend?: string; error?: string };
+      const parsed = JSON.parse(line) as { ok?: boolean; transcript?: string; backend?: string; segments?: AsrSegment[]; error?: string };
       if (parsed.ok && typeof parsed.transcript === "string") {
-        return { transcript: parsed.transcript, backend: parsed.backend || "python" };
+        return {
+          transcript: parsed.transcript,
+          backend: parsed.backend || "python",
+          ...(Array.isArray(parsed.segments) ? { segments: parsed.segments } : {}),
+        };
       }
     } catch {
       // try next python
@@ -156,19 +270,35 @@ except Exception as e2:
   return null;
 }
 
+/** Shared local ASR transcription helper (reused by viral-video multimodal analysis). */
+export async function transcribeAudioWithLocalAsr(
+  audioPath: string,
+  options: { timestamps?: boolean } = {},
+): Promise<{ transcript: string; backend: string; segments?: AsrSegment[] } | null> {
+  return transcribeWithPython(audioPath, options);
+}
+
 export function verifyEnabled(): boolean {
   return envFlag("INDEXTTS2_VERIFY_ASR", true);
 }
 
 export function verifyMinSimilarity(): number {
-  return envNumber("INDEXTTS2_VERIFY_MIN_SIMILARITY", 0.58, 0.1, 1);
+  // Raised from 0.58/0.72: normalized-equivalence + critical-number checks
+  // reduce false positives, so a stricter default catches real misreads.
+  return envNumber("INDEXTTS2_VERIFY_MIN_SIMILARITY", 0.82, 0.1, 1);
+}
+
+export function speakerVerifyEnabled(): boolean {
+  return envFlag("INDEXTTS2_VERIFY_SPEAKER", true);
+}
+
+export function minSpeakerSimilarity(): number {
+  return envNumber("INDEXTTS2_MIN_SPEAKER_SIM", 0.65, 0.1, 1);
 }
 
 /**
  * Verify synthesized audio content against expected text.
- * Uses local ASR (mlx_whisper preferred on M6). When enabled but no ASR backend
- * is available, returns ok=false with an actionable issue so bad audio is not
- * silently accepted.
+ * Uses local ASR (persistent /verify HTTP first, then mlx_whisper/faster_whisper CLI).
  */
 export async function verifySegmentText(audioPath: string, expectedText: string): Promise<TextVerifyResult> {
   const expected = String(expectedText ?? "").trim();
@@ -194,12 +324,16 @@ export async function verifySegmentText(audioPath: string, expectedText: string)
   const transcript = String(transcribed.transcript ?? "").trim();
   const similarity = textSimilarity(expected, transcript);
   const minSim = verifyMinSimilarity();
-  const expN = normalizeForCompare(expected).length;
-  const actN = normalizeForCompare(transcript).length;
+  const expN = normalizePronunciationEquivalence(expected).length;
+  const actN = normalizePronunciationEquivalence(transcript).length;
   const lengthRatio = expN === 0 ? 1 : actN / expN;
   const issues: string[] = [];
   if (similarity < minSim) {
     issues.push(`text-mismatch: 转写相似度 ${similarity.toFixed(3)} < ${minSim.toFixed(2)}，疑似错读/漏读/幻觉`);
+  }
+  const missingTokens = checkCriticalTokens(expected, transcript);
+  if (missingTokens.length > 0 && envFlag("INDEXTTS2_VERIFY_NUMBERS", true)) {
+    issues.push(`missing-number: 关键数字可能读错或漏读（未匹配：${missingTokens.join(", ")}）`);
   }
   if (expN >= 12 && lengthRatio < 0.45) {
     issues.push(`transcript-too-short: 转写长度比 ${lengthRatio.toFixed(2)}（${actN}/${expN}），疑似漏读/截断`);
@@ -215,5 +349,102 @@ export async function verifySegmentText(audioPath: string, expectedText: string)
     issues,
     backend: transcribed.backend,
     skipped: false,
+    ...(missingTokens.length ? { missingTokens } : {}),
   };
+}
+
+/**
+ * Verify speaker timbre similarity against the reference voice using the local
+ * CAM++ weights shipped with IndexTTS2 (`checkpoints/hf_cache/campplus_cn_common.bin`).
+ */
+export async function verifySpeakerSimilarity(
+  audioPath: string,
+  referenceWavPath?: string,
+): Promise<SpeakerVerifyResult> {
+  if (!speakerVerifyEnabled()) {
+    return { ok: true, similarity: 1, issues: [], skipped: true };
+  }
+  const ref = String(referenceWavPath ?? "").trim();
+  if (!ref || !fs.existsSync(ref)) {
+    return { ok: true, similarity: 1, issues: [], skipped: true };
+  }
+  const threshold = minSpeakerSimilarity();
+
+  // Prefer persistent /verify-speaker on serve.py.
+  if (envFlag("INDEXTTS2_VERIFY_HTTP", true)) {
+    for (const base of verifyHttpEndpoints()) {
+      const hit = await postVerifyJson<{ similarity?: number; backend?: string }>(
+        `${base}/verify-speaker`,
+        { audioPath, referencePath: ref },
+        60_000,
+      );
+      if (hit && typeof hit.similarity === "number") {
+        const similarity = hit.similarity;
+        const ok = similarity >= threshold;
+        return {
+          ok,
+          similarity,
+          backend: hit.backend || "campplus-http",
+          issues: ok ? [] : [`speaker-mismatch: 声纹相似度 ${similarity.toFixed(3)} < ${threshold.toFixed(2)}，疑似音色漂移`],
+          skipped: false,
+        };
+      }
+    }
+  }
+
+  const script = `
+import json, os, sys
+audio_path, ref_path = sys.argv[1], sys.argv[2]
+try:
+    import librosa, torch, torchaudio
+    from indextts.s2mel.modules.campplus.DTDNN import CAMPPlus
+    root = os.path.dirname(os.path.dirname(os.path.dirname(sys.executable)))
+    candidates = [
+        os.path.join(root, 'checkpoints', 'hf_cache', 'campplus_cn_common.bin'),
+        os.path.abspath('services/indextts2/checkpoints/hf_cache/campplus_cn_common.bin'),
+        os.path.abspath('../services/indextts2/checkpoints/hf_cache/campplus_cn_common.bin'),
+    ]
+    ckpt = next((c for c in candidates if os.path.isfile(c)), None)
+    if not ckpt:
+        print(json.dumps({'ok': False, 'error': 'campplus_cn_common.bin not found'}))
+        raise SystemExit(2)
+    model = CAMPPlus(feat_dim=80, embedding_size=192)
+    model.load_state_dict(torch.load(ckpt, map_location='cpu'))
+    model.eval()
+    def emb(p):
+        w, _ = librosa.load(p, sr=16000, mono=True)
+        t = torch.from_numpy(w).float().unsqueeze(0)
+        f = torchaudio.compliance.kaldi.fbank(t, num_mel_bins=80, dither=0, sample_frequency=16000)
+        f = f - f.mean(dim=0, keepdim=True)
+        with torch.no_grad():
+            e = model(f.unsqueeze(0)).squeeze(0).detach().float()
+        return torch.nn.functional.normalize(e, dim=0)
+    sim = float((emb(audio_path) * emb(ref_path)).sum().item())
+    print(json.dumps({'ok': True, 'similarity': round(sim, 4), 'backend': 'campplus'}))
+except Exception as e:
+    print(json.dumps({'ok': False, 'error': str(e)}))
+    raise SystemExit(2)
+`;
+  for (const py of pythonCandidates()) {
+    try {
+      const res = await run(["-c", script, audioPath, ref], { command: py, timeoutSec: 90 });
+      const line = (res.stdout || "").trim().split(/\n/).filter(Boolean).pop() ?? "";
+      if (!line) continue;
+      const parsed = JSON.parse(line) as { ok?: boolean; similarity?: number; backend?: string };
+      if (parsed.ok && typeof parsed.similarity === "number") {
+        const similarity = parsed.similarity;
+        const ok = similarity >= threshold;
+        return {
+          ok,
+          similarity,
+          backend: parsed.backend || "campplus",
+          issues: ok ? [] : [`speaker-mismatch: 声纹相似度 ${similarity.toFixed(3)} < ${threshold.toFixed(2)}，疑似音色漂移`],
+          skipped: false,
+        };
+      }
+    } catch {
+      // try next python
+    }
+  }
+  return { ok: true, similarity: 1, issues: [], skipped: true };
 }

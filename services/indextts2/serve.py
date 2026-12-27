@@ -124,7 +124,20 @@ class TtsBody(BaseModel):
     styleDegree: float | None = None
     promptWav: str | None = None
     emotionPromptWav: str | None = None
+    # Reserved/informational: IndexTTS-2.5 controls timbre/emotion via promptWav/emo_vector.
     style: str | None = None
+
+
+class VerifyBody(BaseModel):
+    audioPath: str
+    lang: str | None = "zh"
+    model: str | None = None
+    timestamps: bool = False
+
+
+class VerifySpeakerBody(BaseModel):
+    audioPath: str
+    referencePath: str
 
 
 # --------------------------------------------------------------------------
@@ -352,6 +365,71 @@ def resolve_voice_file(voice_id: str | None) -> str | None:
     return None
 
 
+_REF_CHECK_CACHE: dict[str, float] = {}
+
+
+def _check_reference_audio(path: str) -> None:
+    """P1-4 admission check: warn on bad reference audio (non-blocking)."""
+    try:
+        st = os.stat(path)
+        key = f"{path}:{st.st_size}:{int(st.st_mtime)}"
+    except Exception:
+        return
+    now = __import__("time").time()
+    if key in _REF_CHECK_CACHE and now - _REF_CHECK_CACHE[key] < 300:
+        return
+    _REF_CHECK_CACHE[key] = now
+    ffprobe = os.environ.get("FFPROBE_PATH", "ffprobe")
+    try:
+        p = subprocess.run(
+            [ffprobe, "-v", "error", "-select_streams", "a:0",
+             "-show_entries", "stream=sample_rate,channels,duration:format=duration",
+             "-of", "default=noprint_wrappers=1:nokey=0", path],
+            capture_output=True, text=True, timeout=10,
+        )
+        out = (p.stdout or "") + "\n" + (p.stderr or "")
+    except Exception as e:
+        print(f"[indextts2] reference-audio check skipped (ffprobe unavailable): {e}", flush=True)
+        return
+
+    def _num(name: str) -> float | None:
+        m = re.search(rf"{re.escape(name)}=([0-9.]+)", out)
+        return float(m.group(1)) if m else None
+
+    dur = _num("duration")
+    sr = _num("sample_rate")
+    ch = _num("channels")
+    warnings: list[str] = []
+    if dur is not None:
+        if dur < 3.0:
+            warnings.append(f"时长过短({dur:.2f}s < 3s)，音色克隆不稳")
+        elif dur > 15.0:
+            warnings.append(f"时长偏长({dur:.2f}s > 15s)，建议 5-10s 干净样本")
+    if ch is not None and int(ch) != 1:
+        warnings.append(f"非单声道(channels={int(ch)})，建议单声道")
+    ffmpeg = os.environ.get("FFMPEG_PATH", "ffmpeg")
+    try:
+        q = subprocess.run(
+            [ffmpeg, "-hide_banner", "-i", path, "-af", "silencedetect=noise=-35dB:d=0.3,volumedetect", "-f", "null", "-"],
+            capture_output=True, text=True, timeout=20,
+        )
+        qout = q.stderr or ""
+        m = re.search(r"max_volume:\s*(-?[0-9.]+)\s*dB", qout)
+        if m and float(m.group(1)) > -0.3:
+            warnings.append(f"可能削波(max_volume={m.group(1)}dB)")
+        silences = [float(x) for x in re.findall(r"silence_duration:\s*([0-9.]+)", qout)]
+        if dur and silences:
+            silent = sum(silences)
+            if silent / max(dur, 0.001) > 0.35:
+                warnings.append(f"静音占比偏高({silent:.2f}s/{dur:.2f}s)")
+    except Exception:
+        pass
+    if warnings:
+        print(f"[indextts2] reference-audio warning: {path} :: {'; '.join(warnings)}", flush=True)
+    else:
+        print(f"[indextts2] reference-audio ok: {path} (dur={dur}, sr={sr}, ch={ch})", flush=True)
+
+
 def resolve_reference(prompt_wav: str | None) -> str | None:
     """Pick the zero-shot reference voice: request > env > samples/reference.wav."""
     wav = (prompt_wav or env("REF_AUDIO") or env("PROMPT_WAV") or "").strip()
@@ -372,7 +450,9 @@ def resolve_reference(prompt_wav: str | None) -> str | None:
                 path = base / path
                 break
     if path.exists():
-        return str(path.resolve())
+        resolved = str(path.resolve())
+        _check_reference_audio(resolved)
+        return resolved
     print(f"[indextts2] reference audio not found: {wav}", flush=True)
     return None
 
@@ -501,13 +581,83 @@ def index_model():
     return _index_model
 
 
+def inspect_reference_audio(ref_path: str) -> list[str]:
+    """Quick non-blocking health check on the reference voice file."""
+    warnings: list[str] = []
+    if not ref_path or re.match(r"^(https?://|data:)", ref_path) or not os.path.exists(ref_path):
+        return warnings
+    try:
+        import librosa
+        import numpy as np
+
+        wav, sr = librosa.load(ref_path, sr=16000, mono=True)
+        dur = len(wav) / float(sr) if sr else 0.0
+        if dur < 3.0:
+            warnings.append(f"参考音频偏短（{dur:.1f}s < 3s），可能影响音色克隆稳定性")
+        elif dur > 15.0:
+            warnings.append(f"参考音频偏长（{dur:.1f}s > 15s），建议裁剪为 5–10s 干净人声")
+        if len(wav) > 0:
+            rms = float(np.sqrt(np.mean(wav ** 2)))
+            peak = float(np.max(np.abs(wav)))
+            if rms < 0.005:
+                warnings.append("参考音频音量过低或接近静音")
+            if peak >= 0.99:
+                warnings.append("参考音频疑似削波（peak >= 0.99），建议重新录制或限幅")
+    except Exception:
+        pass
+    return warnings
+
+
+_checked_refs: set[str] = set()
+_campplus_verify_model = None
+_verify_lock = threading.Lock()
+
+
+def _get_campplus_model():
+    global _campplus_verify_model
+    if _campplus_verify_model is not None:
+        return _campplus_verify_model
+    if _index_model is not None and hasattr(_index_model, "campplus_model"):
+        _campplus_verify_model = _index_model.campplus_model
+        return _campplus_verify_model
+    import torch
+    from indextts.s2mel.modules.campplus.DTDNN import CAMPPlus
+
+    model_dir = env("MODEL_DIR") or str(SERVICE_DIR / "checkpoints")
+    ckpt = os.path.join(model_dir, "hf_cache", "campplus_cn_common.bin")
+    if not os.path.isfile(ckpt):
+        raise FileNotFoundError(f"CAM++ 权重不存在: {ckpt}")
+    m = CAMPPlus(feat_dim=80, embedding_size=192)
+    m.load_state_dict(torch.load(ckpt, map_location="cpu"))
+    m.eval()
+    _campplus_verify_model = m
+    return m
+
+
+def _extract_speaker_embedding(audio_path: str):
+    import librosa
+    import torch
+    import torchaudio
+
+    wav, _ = librosa.load(audio_path, sr=16000, mono=True)
+    if len(wav) < 1600:
+        raise ValueError("音频过短，无法提取声纹")
+    model = _get_campplus_model()
+    device = next(model.parameters()).device
+    tensor = torch.from_numpy(wav).float().unsqueeze(0).to(device)
+    feat = torchaudio.compliance.kaldi.fbank(tensor, num_mel_bins=80, dither=0, sample_frequency=16000)
+    feat = feat - feat.mean(dim=0, keepdim=True)
+    with torch.no_grad():
+        emb = model(feat.unsqueeze(0)).squeeze(0).detach().float().cpu()
+    return torch.nn.functional.normalize(emb, dim=0)
+
+
 def synthesize_index(
     text: str,
     out_wav: str,
     speed: float,
     emotion: str | None,
     style_degree: float | None,
-    style: str | None,
     prompt_wav: str | None,
     emotion_prompt_wav: str | None = None,
 ) -> str:
@@ -518,6 +668,11 @@ def synthesize_index(
             "IndexTTS2 需要参考音色：把 3–10 秒干净人声放到 services/indextts2/samples/reference.wav，"
             "或设置 INDEXTTS2_REF_AUDIO / 请求里传 promptWav。"
         )
+    if reference not in _checked_refs:
+        _checked_refs.add(reference)
+        ref_warnings = inspect_reference_audio(reference)
+        if ref_warnings:
+            print(f"[indextts2] reference audio warnings ({reference}): {' | '.join(ref_warnings)}", flush=True)
     raw = str(text or "").strip()
     issues = validate_text_integrity(raw)
     if issues:
@@ -666,7 +821,6 @@ def synthesize_say(
     speed: float,
     emotion: str | None,
     style_degree: float | None,
-    style: str | None,
 ) -> str:
     rate, pbas, tail, breath_ms = say_style(float(speed or 1.0), emotion, style_degree)
     spoken = prepare_say_text(naturalize_text(text), pbas, tail, breath_ms)
@@ -696,7 +850,6 @@ def synthesize(
     voice_id: str | None,
     emotion: str | None,
     style_degree: float | None = None,
-    style: str | None = None,
     prompt_wav: str | None = None,
     emotion_prompt_wav: str | None = None,
 ) -> str:
@@ -704,7 +857,7 @@ def synthesize(
         raise BusyError("配音服务正忙（上一段仍在生成），请稍后重试或缩短文本")
     try:
         return _synthesize_engine(
-            text, out_wav, speed, voice_id, emotion, style_degree, style, prompt_wav,
+            text, out_wav, speed, voice_id, emotion, style_degree, prompt_wav,
             emotion_prompt_wav,
         )
     finally:
@@ -718,7 +871,6 @@ def _synthesize_engine(
     voice_id: str | None,
     emotion: str | None,
     style_degree: float | None = None,
-    style: str | None = None,
     prompt_wav: str | None = None,
     emotion_prompt_wav: str | None = None,
 ) -> str:
@@ -730,13 +882,13 @@ def _synthesize_engine(
             prompt_wav = voice_ref
     engine = (env("ENGINE", "auto") or "auto").strip().lower()
     if engine in ("index", "indextts2", "index-tts2", "real"):
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav, emotion_prompt_wav)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav)
     if engine in ("say", "macos"):
-        return synthesize_say(text, out_wav, speed, emotion, style_degree, style)
+        return synthesize_say(text, out_wav, speed, emotion, style_degree)
     # auto: indexTTS2 when installed, otherwise the say fallback.
     if index_available():
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, style, prompt_wav, emotion_prompt_wav)
-    return synthesize_say(text, out_wav, speed, emotion, style_degree, style)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav)
+    return synthesize_say(text, out_wav, speed, emotion, style_degree)
 
 
 @app.get("/health")
@@ -777,6 +929,7 @@ def tts(body: TtsBody):
         out_wav = os.path.join(td, "out.wav")
 
         def _run():
+            # body.style is accepted for backward compat but no engine consumes it.
             return synthesize(
                 text,
                 out_wav,
@@ -784,7 +937,6 @@ def tts(body: TtsBody):
                 body.voiceId,
                 body.emotion,
                 body.styleDegree,
-                body.style,
                 body.promptWav,
                 body.emotionPromptWav,
             )
@@ -819,6 +971,57 @@ def tts(body: TtsBody):
             media_type="audio/wav",
             headers={"x-indextts2-engine": engine},
         )
+
+
+@app.post("/verify")
+def verify_asr(body: VerifyBody):
+    """Persistent local ASR verification endpoint (reuses mlx_whisper model in memory)."""
+    audio_path = (body.audioPath or "").strip()
+    if not audio_path or not os.path.isfile(audio_path):
+        return JSONResponse({"ok": False, "error": f"音频文件不存在: {audio_path}"}, status_code=400)
+    model_name = (body.model or env("VERIFY_MODEL") or "mlx-community/whisper-small-mlx").strip()
+    lang = (body.lang or env("VERIFY_LANG") or "zh").strip() or None
+    os.environ.setdefault("HF_ENDPOINT", os.environ.get("HF_ENDPOINT", "https://hf-mirror.com"))
+    with _verify_lock:
+        try:
+            import mlx_whisper
+
+            out = mlx_whisper.transcribe(audio_path, path_or_hf_repo=model_name, language=lang)
+            text = (out.get("text") or "").strip()
+            payload: dict = {"ok": True, "transcript": text, "backend": "mlx_whisper-http"}
+            if body.timestamps:
+                segs = out.get("segments") or []
+                payload["segments"] = [
+                    {
+                        "startSec": round(float(s.get("start", 0.0)), 2),
+                        "endSec": round(float(s.get("end", 0.0)), 2),
+                        "text": str(s.get("text", "")).strip(),
+                    }
+                    for s in segs
+                    if str(s.get("text", "")).strip()
+                ]
+            return payload
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
+
+
+@app.post("/verify-speaker")
+def verify_speaker(body: VerifySpeakerBody):
+    """Speaker timbre similarity check reusing local CAM++ weights."""
+    audio_path = (body.audioPath or "").strip()
+    ref_path = resolve_reference(body.referencePath) or (body.referencePath or "").strip()
+    if not audio_path or not os.path.isfile(audio_path):
+        return JSONResponse({"ok": False, "error": f"待检音频不存在: {audio_path}"}, status_code=400)
+    if not ref_path or not os.path.isfile(ref_path):
+        return JSONResponse({"ok": False, "error": f"参考音频不存在: {ref_path}"}, status_code=400)
+    with _verify_lock:
+        try:
+            emb_a = _extract_speaker_embedding(audio_path)
+            emb_b = _extract_speaker_embedding(ref_path)
+            sim = float((emb_a * emb_b).sum().item())
+            return {"ok": True, "similarity": round(max(-1.0, min(1.0, sim)), 4), "backend": "campplus-http"}
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "error": str(exc)}, status_code=500)
 
 
 if __name__ == "__main__":

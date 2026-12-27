@@ -59,6 +59,61 @@ describe("transcode executor", () => {
 });
 
 describe("assembly executor clip validation", () => {
+  it.skipIf(!ffmpegReady)("renders a PIP overlay on a videogen-compose output", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-videogen-pip-"));
+    temporary.push(dir);
+    const main = path.join(dir, "main.png");
+    const pip = path.join(dir, "presenter.png");
+    const mainMade = await run([
+      "-y", "-f", "lavfi", "-i", "color=c=0x203040:s=320x240",
+      "-frames:v", "1", "-update", "1", main,
+    ]);
+    const pipMade = await run([
+      "-y", "-f", "lavfi", "-i", "color=c=0x00ff00:s=160x160",
+      "-frames:v", "1", "-update", "1", pip,
+    ]);
+    expect(mainMade.code).toBe(0);
+    expect(pipMade.code).toBe(0);
+
+    const row: RenderJobRow = {
+      id: crypto.randomUUID(), kind: "videogen-compose", state: "queued", progress: 0,
+      outputFormat: "mp4", createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(),
+    };
+    const result = await executeRenderJob(row, {
+      clips: [
+        { path: main, durationSec: 1, shotRole: "aroll" },
+        { path: main, durationSec: 1, shotRole: "broll" },
+        { path: main, durationSec: 1, shotRole: "pip" },
+      ],
+      width: 320,
+      height: 240,
+      fps: 12,
+      pipOverlay: pip,
+      pipPosition: "right-bottom",
+    }, { jobsDir: dir, ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" });
+
+    expect(fs.existsSync(result.outputPath)).toBe(true);
+    expect(await probeVideoDuration(result.outputPath)).toBeCloseTo(3, 1);
+    const samplePixel = async (timeSec: number, filename: string): Promise<Buffer> => {
+      const pixelPath = path.join(dir, filename);
+      const pixel = await run([
+        "-y", "-v", "error", "-ss", String(timeSec), "-i", result.outputPath,
+        "-vf", "crop=2:2:236:156",
+        "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", pixelPath,
+      ]);
+      expect(pixel.code, pixel.stderr).toBe(0);
+      return fs.readFileSync(pixelPath);
+    };
+    const arollPixel = await samplePixel(0.5, "aroll-pixel.rgb");
+    const brollPixel = await samplePixel(1.5, "broll-pixel.rgb");
+    const pipPixel = await samplePixel(2.5, "pip-pixel.rgb");
+    expect(arollPixel[1]).toBeLessThan(100); // no overlay on A-roll
+    expect(brollPixel[1]).toBeLessThan(100); // no overlay on B-roll
+    expect(pipPixel[1]).toBeGreaterThan(180); // green presenter visible during PIP shot
+    expect(pipPixel[1]).toBeGreaterThan(pipPixel[0] * 2);
+    expect(pipPixel[1]).toBeGreaterThan(pipPixel[2] * 2);
+  }, 30000);
+
   it.skipIf(!ffmpegReady)("rejects a streamless clip with a readable error", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-render-test-"));
     temporary.push(dir);

@@ -439,12 +439,42 @@ export class ComfyUiService {
     const image = await client.uploadImage(input.image);
     const audio = await client.uploadAudio(input.audio);
     const template = loadWorkflow(workflowFile);
+    const comfyInput = (name: string): string => {
+      const dir = (this.config() as any)?.baseDir || process['env']['COMFYUI_DIR'] || "";
+      return dir ? path.join(dir, "input", name) : name;
+    };
+    const outDir = path.dirname(input.output);
+    fs.mkdirSync(outDir, { recursive: true });
+    // MuseTalkRun expects a video path; convert a still image to a tiny mp4.
+    let imageVideoPath = input.image;
+    const ext = path.extname(input.image).toLowerCase();
+    if ([".png", ".jpg", ".jpeg", ".webp", ".bmp"].includes(ext)) {
+      const stillMp4 = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-face.mp4`);
+      const ffmpeg = process['env']['FFMPEG_PATH'] || 'ffmpeg';
+      const r = await run([
+        "-y", "-loop", "1", "-i", input.image,
+        "-t", "1", "-r", "25", "-pix_fmt", "yuv420p",
+        "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        stillMp4,
+      ], { command: ffmpeg, timeoutSec: 120 });
+      if (r.code === 0 && fs.existsSync(stillMp4)) imageVideoPath = stillMp4;
+    }
     const prepared = await this.prepare(client, fillWorkflow(template, {
       IMAGE: image,
       SPEAKER_IMAGE: image,
       FIRST_FRAME: image,
       AUDIO: audio,
       DRIVING_AUDIO: audio,
+      // Local absolute paths for nodes that take filesystem paths (e.g. MuseTalkRun).
+      IMAGE_PATH: imageVideoPath,
+      SPEAKER_IMAGE_PATH: imageVideoPath,
+      FIRST_FRAME_PATH: imageVideoPath,
+      VIDEO_PATH: imageVideoPath,
+      SOURCE_IMAGE_PATH: input.image,
+      AUDIO_PATH: input.audio,
+      DRIVING_AUDIO_PATH: input.audio,
+      COMFY_IMAGE_PATH: comfyInput(image),
+      COMFY_AUDIO_PATH: comfyInput(audio),
       PROMPT: input.prompt ?? "natural talking head, accurate lip sync, stable camera",
       NEGATIVE: "",
       SEED: input.seed ?? Math.floor(Math.random() * 2_147_483_647),
@@ -452,8 +482,6 @@ export class ComfyUiService {
       PREFIX: `openreel_${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`,
     }));
 
-    const outDir = path.dirname(input.output);
-    fs.mkdirSync(outDir, { recursive: true });
     const rawBase = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-comfy`);
     const result = await this.runLocked(client, prepared.workflow, rawBase);
     const rawVideo = path.join(outDir, `${path.basename(input.output, path.extname(input.output))}-raw.mp4`);
@@ -576,12 +604,21 @@ export class ComfyUiService {
     fs.mkdirSync(path.dirname(output), { recursive: true });
     const isSequence = files.length > 1 && files.every((file) => /\.(png|jpe?g|webp)$/i.test(file));
     const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
+    const first = files[0] ?? primary;
+    const { seqPattern, startNumber } = (() => {
+      const base = path.basename(first);
+      // ComfyUI SaveImage: prefix_00001_.png ; also name-0001.png / name_0001.png
+      const m = base.match(/^(.*?)(\d+)([^\d]*)(\.[^.]+)$/);
+      if (!m) return { seqPattern: base, startNumber: 0 };
+      const [, head, num, tail, ext] = m;
+      return { seqPattern: `${head}%0${num.length}d${tail}${ext}`, startNumber: parseInt(num, 10) || 0 };
+    })();
     const args = isSequence
       ? [
           "-y",
           "-framerate", String(Math.max(1, Math.round(fps))),
-          "-start_number", "0",
-          "-i", path.join(path.dirname(files[0]), `${path.basename(files[0]).replace(/-\d+(?=\.[^.]+$)/, "-%04d")}`),
+          "-start_number", String(startNumber),
+          "-i", path.join(path.dirname(first), seqPattern),
           "-c:v", "libx264",
           "-preset", "medium",
           "-crf", "18",

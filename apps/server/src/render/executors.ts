@@ -209,6 +209,9 @@ async function normalizeSegments(raw: unknown, ffprobePath: string): Promise<Ass
         : undefined,
       loop: item.loop === true,
       still: item.still ? String(item.still) : undefined,
+      shotRole: item.shotRole === "aroll" || item.shotRole === "broll" || item.shotRole === "pip"
+        ? item.shotRole
+        : undefined,
     };
     if (!segment.durationSec && segment.endSec === undefined) {
       if (/\.(png|jpe?g|webp|gif)$/i.test(filePath)) segment.durationSec = 5;
@@ -575,6 +578,69 @@ export async function executeRenderJob(
       }
       if (!fs.existsSync(encodeTarget) || !isUsableChunkFile(encodeTarget)) {
         throw new Error("FFmpeg 合成未产出有效输出文件");
+      }
+      // P2-3 minimal: optional PIP overlay (static image/video) in corner for videogen-compose.
+      const pipOverlayRaw = typeof (payload as any).pipOverlay === "string" ? String((payload as any).pipOverlay).trim() : "";
+      const pipOverlayResolved = (() => {
+        if (!pipOverlayRaw) return "";
+        if (fs.existsSync(pipOverlayRaw)) return pipOverlayRaw;
+        if (pipOverlayRaw.startsWith("/api/files/")) {
+          const dataDir = path.dirname(options.jobsDir);
+          const p = path.join(dataDir, pipOverlayRaw.slice("/api/files/".length));
+          if (fs.existsSync(p)) return p;
+        }
+        const abs = path.isAbsolute(pipOverlayRaw) ? pipOverlayRaw : path.resolve(process.cwd(), pipOverlayRaw);
+        return fs.existsSync(abs) ? abs : "";
+      })();
+      if (pipOverlayResolved) {
+        const pipPosRaw = String((payload as any).pipPosition ?? "right-bottom");
+        const pipPos = ["left-top", "right-top", "left-bottom", "right-bottom"].includes(pipPosRaw)
+          ? pipPosRaw
+          : "right-bottom";
+        const roleMetadataPresent = segments.some((segment) => segment.shotRole !== undefined);
+        const pipIntervals: Array<{ startSec: number; endSec: number }> = [];
+        let timelineCursor = 0;
+        for (const segment of segments) {
+          const durationSec = segmentDurationSec(segment);
+          if (segment.shotRole === "pip" || !roleMetadataPresent) {
+            pipIntervals.push({ startSec: timelineCursor, endSec: timelineCursor + durationSec });
+          }
+          timelineCursor += durationSec;
+        }
+        const margin = 24;
+        const pipW = Math.max(120, Math.round(width * 0.22));
+        const pipH = Math.max(120, Math.round(height * 0.28));
+        const x = pipPos.includes("left") ? String(margin) : `main_w-overlay_w-${margin}`;
+        const y = pipPos.includes("top") ? String(margin) : `main_h-overlay_h-${margin}`;
+        const pipTmp = path.join(options.jobsDir, `${job.id}-pip.tmp.${extension}`);
+        fs.rmSync(pipTmp, { force: true });
+        const pipIsImage = /\.(png|jpe?g|webp|bmp)$/i.test(pipOverlayResolved);
+        const overlayInput = pipIsImage
+          ? ["-loop", "1", "-framerate", String(fps), "-t", String(Math.max(1, totalDuration ?? 1)), "-i", pipOverlayResolved]
+          : ["-stream_loop", "-1", "-i", pipOverlayResolved];
+        const enable = pipIntervals
+          .map(({ startSec, endSec }) => `between(t,${startSec.toFixed(3)},${endSec.toFixed(3)})`)
+          .join("+");
+        const filter = `[1:v]scale=${pipW}:${pipH}:force_original_aspect_ratio=decrease,pad=${pipW}:${pipH}:(ow-iw)/2:(oh-ih)/2:color=black@0.0,format=rgba[vpip];[0:v][vpip]overlay=${x}:${y}:shortest=1${enable ? `:enable='${enable}'` : ""}[v]`;
+        try {
+          await runFfmpeg([
+            "-y", "-i", encodeTarget,
+            ...overlayInput,
+            "-filter_complex", filter,
+            "-map", "[v]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+            "-c:a", "copy",
+            ...(extension === "mp4" ? ["-movflags", "+faststart"] : []),
+            "-t", String(Math.max(1, totalDuration ?? 1)),
+            pipTmp,
+          ], totalTimeout);
+          if (fs.existsSync(pipTmp) && isUsableChunkFile(pipTmp)) {
+            fs.rmSync(encodeTarget, { force: true });
+            fs.renameSync(pipTmp, encodeTarget);
+          }
+        } finally {
+          fs.rmSync(pipTmp, { force: true });
+        }
       }
       fs.renameSync(encodeTarget, output);
       return { chunks: { total: plans.length, reused } };

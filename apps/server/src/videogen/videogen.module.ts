@@ -23,6 +23,7 @@ import { detectDeviceProfile } from "./device-route";
 import { ComfyUiEnvironmentService } from "./comfyui/environment";
 import { ComfyUiInstallerService } from "./comfyui/installer";
 import { PromptDirectorService } from "./prompt-director.service";
+import { PlanAuditService } from "./plan-audit.service";
 import { ScriptService } from "./script.service";
 import { LiveService } from "./live.service";
 import { PptService } from "./ppt.service";
@@ -54,11 +55,19 @@ export class VideogenController {
     private readonly comfyInstaller: ComfyUiInstallerService,
     private readonly comfy: ComfyUiService,
     private readonly ttsRegistry: TtsRegistry,
+    private readonly planAudit: PlanAuditService,
   ) {}
 
   @Post("plans")
   plan(@Body() body: ProposePlanInput): Promise<VideogenPlan> {
     return this.proposals.proposePlan(body);
+  }
+
+  /** Gate 1 pre-flight audit: rules + optional free-pool LLM semantic alignment check. */
+  @Post("plans/audit")
+  auditPlan(@Body() body: { plan: VideogenPlan; semantic?: boolean }): Promise<unknown> {
+    if (!body?.plan) throw new BadRequestException("缺少 plan");
+    return this.planAudit.audit(body.plan, { semantic: body.semantic });
   }
 
   /** Article → screenplay + shot list + locked character/prompt packs. */
@@ -506,6 +515,8 @@ export class VideogenController {
       durationDriftSec,
       freezeRatio: quality.freezeRatio,
       blackRatio: quality.blackRatio,
+      mouthMotionScore: quality.mouthMotionScore,
+      ...(quality.mouthOpen ? { mouthOpen: quality.mouthOpen } : {}),
       warning: warnings[0],
       warnings: warnings.length ? warnings : undefined,
     };
@@ -629,12 +640,36 @@ export class VideogenController {
       durationDriftSec,
       freezeRatio: quality.freezeRatio,
       blackRatio: quality.blackRatio,
+      mouthMotionScore: quality.mouthMotionScore,
+      ...(quality.mouthOpen ? { mouthOpen: quality.mouthOpen } : {}),
       warning: warnings[0],
       warnings: warnings.length ? warnings : undefined,
     };
   }
 
-  private async probeLipSyncQuality(videoPath: string): Promise<{ freezeRatio?: number; blackRatio?: number; warnings: string[] }> {
+  private async probeLipSyncMouthOpen(videoPath: string): Promise<Record<string, unknown> | null> {
+    const candidates = [
+      (process.env["MEDIAPIPE_PYTHON"] ?? "").trim(),
+      "/Volumes/HD/ComfyUI/.venv/bin/python",
+      "python3",
+    ].filter((v): v is string => Boolean(v));
+    const script = path.join(process.cwd(), "scripts", "mediapipe-mouth-score.py");
+    if (!fs.existsSync(script)) return null;
+    for (const py of candidates) {
+      try {
+        const { stdout } = await execFileAsync(py, [script, videoPath], { timeout: 120_000, maxBuffer: 2 * 1024 * 1024 });
+        const line = String(stdout || "").trim().split(/\n/).filter(Boolean).pop() ?? "";
+        if (!line) continue;
+        const parsed = JSON.parse(line) as Record<string, unknown>;
+        if (parsed && (parsed["ok"] === true || parsed["ok"] === false)) return parsed;
+      } catch {
+        // try next python
+      }
+    }
+    return null;
+  }
+
+  private async probeLipSyncQuality(videoPath: string): Promise<{ freezeRatio?: number; blackRatio?: number; mouthMotionScore?: number; mouthOpen?: Record<string, unknown>; warnings: string[] }> {
     const warnings: string[] = [];
     const ffmpeg = process.env.FFMPEG_PATH || "ffmpeg";
     try {
@@ -648,7 +683,6 @@ export class VideogenController {
       let black = 0;
       for (const m of out.matchAll(/freeze_duration:\s*([0-9.]+)/g)) freeze += Number(m[1]) || 0;
       for (const m of out.matchAll(/black_duration:\s*([0-9.]+)/g)) black += Number(m[1]) || 0;
-      // get duration
       let duration = 0;
       const dur = out.match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
       if (dur) duration = Number(dur[1]) * 3600 + Number(dur[2]) * 60 + Number(dur[3]);
@@ -659,7 +693,43 @@ export class VideogenController {
       const blackRatio = duration > 0 ? black / duration : undefined;
       if (typeof freezeRatio === "number" && freezeRatio > 0.2) warnings.push(`静止画面占比 ${(freezeRatio * 100).toFixed(1)}%（>20%）`);
       if (typeof blackRatio === "number" && blackRatio > 0.05) warnings.push(`黑屏占比 ${(blackRatio * 100).toFixed(1)}%（>5%）`);
-      return { freezeRatio, blackRatio, warnings };
+
+      // P2-2 lightweight proxy: lower-face-region frame-diff mean (no extra deps).
+      // Not SyncNet/MediaPipe; catches frozen talking-head / near-static mouth output.
+      let mouthMotionScore: number | undefined;
+      try {
+        const { stdout } = await execFileAsync(ffmpeg, [
+          "-v", "error", "-i", videoPath,
+          "-vf", "crop=iw*0.6:ih*0.35:iw*0.2:ih*0.55,tblend=all_mode=difference,signalstats,metadata=print:file=-",
+          "-f", "null", "-",
+        ], { timeout: 120_000, maxBuffer: 8 * 1024 * 1024 });
+        const vals = Array.from(String(stdout || "").matchAll(/lavfi\.signalstats\.YDIF=([0-9.]+)/g))
+          .map((m) => Number(m[1]))
+          .filter((n) => Number.isFinite(n));
+        if (vals.length > 0) {
+          mouthMotionScore = vals.reduce((a, b) => a + b, 0) / vals.length;
+          if (mouthMotionScore < 0.35) warnings.push(`嘴部区域帧间变化偏低（YDIF均值 ${mouthMotionScore.toFixed(3)}），疑似口型静止/弱驱动（轻量ffmpeg代理，非SyncNet）`);
+        }
+      } catch {
+        /* optional metric */
+      }
+      // P2-2 optional: MediaPipe mouth-open dynamics (no model download; degrades gracefully).
+      let mouthOpen: Record<string, unknown> | undefined;
+      try {
+        const mo = await this.probeLipSyncMouthOpen(videoPath);
+        if (mo && mo["ok"] === true) {
+          mouthOpen = mo;
+          const range = typeof mo["mouthOpenRatioRange"] === "number" ? (mo["mouthOpenRatioRange"] as number) : undefined;
+          const moving = mo["mouthMoving"] === true;
+          if (!moving) warnings.push(`MediaPipe 嘴部开合动态偏低（range=${Number(range ?? 0).toFixed(4)}），疑似口型弱/静止（非SyncNet）`);
+        } else if (mo && mo["ok"] === false) {
+          // unavailable/no-face -> keep silent, ffmpeg proxy is the fallback
+          mouthOpen = mo;
+        }
+      } catch {
+        /* optional */
+      }
+      return { freezeRatio, blackRatio, mouthMotionScore, ...(mouthOpen ? { mouthOpen } : {}), warnings };
     } catch (err) {
       warnings.push(`质检跳过（ffmpeg 不可用或超时）: ${String((err as Error)?.message ?? err).slice(0, 160)}`);
       return { warnings };
@@ -754,6 +824,7 @@ function fmtSrt(sec: number): string {
     ComfyUiEnvironmentService,
     ComfyUiInstallerService,
     PromptDirectorService,
+    PlanAuditService,
     ScriptService,
     LiveService,
     PptService,
@@ -761,7 +832,18 @@ function fmtSrt(sec: number): string {
     ParallaxMotionService,
     KeyframeAnimationService,
   ],
-  exports: [VideogenService, ProposalService, ScriptService, LiveService, ComfyUiService, FastmetalService, KeyframeAnimationService, ParallaxMotionService],
+  exports: [
+    VideogenService,
+    ProposalService,
+    PromptDirectorService,
+    PlanAuditService,
+    ScriptService,
+    LiveService,
+    ComfyUiService,
+    FastmetalService,
+    KeyframeAnimationService,
+    ParallaxMotionService,
+  ],
 })
 export class VideogenModule implements OnModuleInit {
   constructor(

@@ -41,6 +41,8 @@ export interface AssembleSegment {
   loop?: boolean;
   /** Poster still used when a generated clip has no decodable video stream. */
   still?: string;
+  /** Scene role from the videogen plan; PIP overlays are active only on pip segments. */
+  shotRole?: "aroll" | "broll" | "pip";
 }
 
 /** Camera moves the composition can animate on still images. */

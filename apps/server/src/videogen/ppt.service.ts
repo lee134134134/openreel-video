@@ -262,11 +262,13 @@ function layoutToDiagram(layout: PptLayout): "cards" | "steps" | "metrics" | "ou
 
 /** PPT deck → VideogenPlan: slides become narration scenes with slide metadata. */
 export function buildPptPlan(deck: PptDeck, input: GeneratePptInput): VideogenPlan {
+  const presenter = normalizePresenter(input.presenter);
   const scenes: VideogenScenePlan[] = deck.slides.map((slide, index) => ({
     index,
     narration: slide.narration,
     subtitle: slide.title,
     durationSec: slide.durationSec,
+    shotRole: presenter ? "pip" : "broll",
     visualPrompt: slide.imagePrompt
       ? `Apple 风格演示幻灯片的背景画面（无文字）：${slide.imagePrompt}`
       : `Apple 风格演示幻灯片「${slide.title}」，要点：${slide.bullets.join("；")}`,
@@ -281,7 +283,6 @@ export function buildPptPlan(deck: PptDeck, input: GeneratePptInput): VideogenPl
     },
   }));
   const estimatedDurationSec = Math.round(scenes.reduce((sum, scene) => sum + scene.durationSec, 0) * 10) / 10;
-  const presenter = normalizePresenter(input.presenter);
   return {
     options: {
       title: deck.title,

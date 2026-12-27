@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import type { VideogenPlan } from "@openreel/plugin-sdk";
+
 import { ChevronDown, Film, Loader2, RefreshCw, Search, Sparkles, Trash2, Wand2 } from "@/icons/lucide-compat";
 import { toast } from "../../../stores/notification-store";
 import {
@@ -9,9 +9,12 @@ import {
   remixReferenceJob,
   remixReferencePlan,
   type ReferenceAnalysis,
+  type RemixPlanWithFidelity,
 } from "../../../services/server-ai/reference";
+import type { VideogenScenePlan } from "@openreel/plugin-sdk";
 
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { resolveServerUrl } from "../../../services/server-ai/api";
 import { RenderJobChip } from "./RenderJobChip";
 
 const inputClass =
@@ -20,6 +23,16 @@ const primaryButton =
   "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md bg-accent px-2.5 py-1.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-50";
 const ghostButton =
   "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-bg-1 px-2.5 py-1.5 text-[11px] text-fg-2 transition-colors hover:text-fg disabled:opacity-50";
+
+function referenceMediaUrl(raw?: string): string | undefined {
+  if (!raw) return undefined;
+  const marker = "/uploads/reference/";
+  const markerIndex = raw.lastIndexOf(marker);
+  if (markerIndex < 0) return undefined;
+  const relative = raw.slice(markerIndex + 1);
+  if (!/^uploads\/reference\/[A-Za-z0-9._/-]+$/.test(relative) || relative.split("/").includes("..")) return undefined;
+  return resolveServerUrl(`/api/files/${relative.split("/").map(encodeURIComponent).join("/")}`);
+}
 
 /**
  * 爆款复刻（原「参考拆解」）：粘贴爆款文案或填参考片路径 → 拆解钩子/节奏/运镜/
@@ -39,10 +52,13 @@ export function ReferenceLibraryPanel(): JSX.Element {
 
   const [topic, setTopic] = useState("");
   const [remixing, setRemixing] = useState(false);
-  const [plan, setPlan] = useState<VideogenPlan | null>(null);
+  const [plan, setPlan] = useState<RemixPlanWithFidelity | null>(null);
+  const [planOwnerId, setPlanOwnerId] = useState<string | null>(null);
   const [queueing, setQueueing] = useState(false);
   const [remixJobId, setRemixJobId] = useState<string | null>(null);
   const remixJob = useVideogenJobsStore((s) => (remixJobId ? s.jobs[remixJobId] : undefined));
+  const startJob = useVideogenJobsStore((s) => s.startJob);
+  const [editingPlan, setEditingPlan] = useState(false);
 
   const analyzeAbortRef = useRef<{ aborted: boolean } | null>(null);
   const remixAbortRef = useRef<{ aborted: boolean } | null>(null);
@@ -69,6 +85,40 @@ export function ReferenceLibraryPanel(): JSX.Element {
   useEffect(() => {
     void reload();
   }, [reload]);
+
+  useEffect(() => {
+    if (!selected) return;
+    try {
+      const saved = window.localStorage.getItem(`openreel:remix-plan:${selected.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved) as RemixPlanWithFidelity;
+        if (Array.isArray(parsed.scenes) && parsed.scenes.length) {
+          setPlanOwnerId(selected.id);
+          setPlan(parsed);
+        }
+      }
+    } catch { /* malformed or unavailable local storage: keep server-backed state */ }
+  }, [selected?.id]);
+
+  useEffect(() => {
+    if (!selected || !plan || planOwnerId !== selected.id) return;
+    try {
+      window.localStorage.setItem(`openreel:remix-plan:${selected.id}`, JSON.stringify(plan));
+    } catch { /* storage is optional; edits remain in component state */ }
+  }, [selected?.id, plan, planOwnerId]);
+
+  const editScene = (index: number, patch: Partial<VideogenScenePlan>): void => {
+    setPlan((current) => {
+      if (!current) return current;
+      const scenes = current.scenes.map((scene) => scene.index === index ? { ...scene, ...patch } : scene);
+      return {
+        ...current,
+        fidelity: undefined,
+        scenes,
+        estimatedDurationSec: scenes.reduce((sum, scene) => sum + scene.durationSec, 0),
+      };
+    });
+  };
 
   const handleAnalyze = async (): Promise<void> => {
     if (analyzing) { if (analyzeAbortRef.current) analyzeAbortRef.current.aborted = true; setAnalyzing(false); toast.info("已中断拆解", "输入已保留，可修改后继续。"); return; }
@@ -122,7 +172,18 @@ export function ReferenceLibraryPanel(): JSX.Element {
     try {
       const next = await remixReferencePlan({ analysisId: selected.id, topic: topic.trim() });
       if (ticket.aborted) return;
-      setPlan(next);
+      setPlanOwnerId(selected.id);
+      setPlan((current) => {
+        if (!current) return next;
+        const locked = new Map(current.scenes.filter((scene) => scene.locked).map((scene) => [scene.index, scene]));
+        const scenes = next.scenes.map((scene) => locked.get(scene.index) ?? scene);
+        return {
+          ...next,
+          fidelity: locked.size ? undefined : next.fidelity,
+          scenes,
+          estimatedDurationSec: scenes.reduce((sum, scene) => sum + scene.durationSec, 0),
+        };
+      });
     } catch (error) {
       if (ticket.aborted) return;
       toast.error("复刻失败", error instanceof Error ? error.message : "未知错误");
@@ -135,10 +196,10 @@ export function ReferenceLibraryPanel(): JSX.Element {
     if (!selected || !topic.trim()) return;
     setQueueing(true);
     try {
-      const { job } = await remixReferenceJob({ analysisId: selected.id, topic: topic.trim() });
+      const job = plan
+        ? await startJob(plan)
+        : (await remixReferenceJob({ analysisId: selected.id, topic: topic.trim() })).job;
       setRemixJobId(job.id);
-      useVideogenJobsStore.getState().upsertJob(job as never);
-      useVideogenJobsStore.getState().subscribe(job.id);
       toast.success("已创建成片任务", `任务 ${job.id.slice(0, 8)} 已排队，可中断/继续，进度见下方。`);
     } catch (error) {
       toast.error("创建任务失败", error instanceof Error ? error.message : "未知错误");
@@ -208,7 +269,12 @@ export function ReferenceLibraryPanel(): JSX.Element {
               <li key={item.id} className="overflow-hidden rounded-lg border border-border bg-bg-1">
                 <button
                   type="button"
-                  onClick={() => { setSelected(open ? null : item); setPlan(null); }}
+                  onClick={() => {
+                    setSelected(open ? null : item);
+                    setPlan(null);
+                    setPlanOwnerId(null);
+                    setEditingPlan(false);
+                  }}
                   className="flex w-full items-center gap-2 px-2.5 py-2 text-left"
                 >
                   <span className="min-w-0 flex-1">
@@ -226,6 +292,33 @@ export function ReferenceLibraryPanel(): JSX.Element {
                 {open && (
                   <div className="border-t border-border/70 px-2.5 py-2">
                     {item.summary && <p className="mb-2 text-[10px] leading-relaxed text-fg-muted">{item.summary}</p>}
+                    {referenceMediaUrl(item.contactSheetPath) && (
+                      <figure className="mb-2">
+                        <img
+                          src={referenceMediaUrl(item.contactSheetPath)}
+                          alt="参考视频逐拍关键帧联系表"
+                          className="max-h-40 w-full rounded border border-border/70 object-contain"
+                          loading="lazy"
+                        />
+                        <figcaption className="mt-0.5 text-[9px] text-fg-muted">
+                          本地抽取的逐拍关键帧（仅画面联系表，未做多模态自动标签）
+                        </figcaption>
+                      </figure>
+                    )}
+                    {!!item.transcriptSegments?.length && (
+                      <details className="mb-2 rounded border border-border/70 px-2 py-1">
+                        <summary className="cursor-pointer text-[9px] text-fg-muted">
+                          本地语音转写 · {item.transcriptSegments.length} 段
+                        </summary>
+                        <ol className="mt-1 max-h-28 space-y-0.5 overflow-y-auto text-[9px] text-fg-2">
+                          {item.transcriptSegments.slice(0, 40).map((segment, i) => (
+                            <li key={`${segment.startSec}-${i}`}>
+                              {segment.startSec.toFixed(1)}–{segment.endSec.toFixed(1)}s · {segment.text}
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                     {item.replicationFormula && (
                       <p className="mb-2 rounded-md border border-accent/25 bg-accent-soft px-2 py-1 text-[10px] leading-relaxed text-accent">
                         复刻公式：{item.replicationFormula}
@@ -264,8 +357,98 @@ export function ReferenceLibraryPanel(): JSX.Element {
                       </div>
                       {plan && (
                         <div className="mt-2 rounded-md bg-bg-1 px-2 py-1.5 text-[10px] leading-relaxed text-fg-muted">
-                          <div className="font-medium text-fg">{plan.options.title}</div>
+                          <div className="flex items-center gap-2">
+                            <div className="font-medium text-fg">{plan.options.title}</div>
+                            {plan.fidelity && (
+                              <span className={`rounded px-1.5 py-0.5 text-[9px] font-medium ${plan.fidelity.score >= 80 ? "bg-status-success/15 text-status-success" : plan.fidelity.score >= 60 ? "bg-status-warning/15 text-status-warning" : "bg-status-error/15 text-status-error"}`}>
+                                对齐 {plan.fidelity.score} 分
+                              </span>
+                            )}
+                          </div>
                           <div>{plan.scenes.length} 个镜头 · 约 {Math.round(plan.estimatedDurationSec)}s · {plan.options.aspectRatio} · {plan.options.fps}fps</div>
+                          {plan.fidelity?.issues?.length ? (
+                            <div className="mt-1 space-y-0.5">
+                              {plan.fidelity.issues.slice(0, 4).map((issue, i) => (
+                                <div key={i} className="text-[9px] text-status-warning">⚠ {issue}</div>
+                              ))}
+                            </div>
+                          ) : null}
+                          {selected && (
+                            <div className="mt-2 overflow-x-auto">
+                              <div className="mb-1 text-[9px] font-medium text-fg-muted">原片拍 ↔ 复刻镜（对照）</div>
+                              <table className="w-full min-w-[320px] border-collapse text-[9px]">
+                                <thead>
+                                  <tr className="text-left text-fg-muted">
+                                    <th className="border-b border-border/60 py-1 pr-1 font-medium">#</th>
+                                    <th className="border-b border-border/60 py-1 pr-1 font-medium">原片拍</th>
+                                    <th className="border-b border-border/60 py-1 pr-1 font-medium">复刻镜头</th>
+                                    <th className="border-b border-border/60 py-1 font-medium">时长</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {Array.from({ length: Math.max(selected.rhythm.length, plan.scenes.length) }).slice(0, 12).map((_, i) => {
+                                    const beat = selected.rhythm[i];
+                                    const scene = plan.scenes[i];
+                                    const delta = beat && scene ? Math.abs(scene.durationSec - beat.durationSec) / Math.max(0.3, beat.durationSec) : 0;
+                                    return (
+                                      <tr key={i} className="align-top">
+                                        <td className="border-b border-border/30 py-1 pr-1 text-fg-muted">{i + 1}</td>
+                                        <td className="border-b border-border/30 py-1 pr-1 text-fg-muted">{beat ? `${beat.role} · ${beat.beat.slice(0, 28)}` : "—"}</td>
+                                        <td className="border-b border-border/30 py-1 pr-1 text-fg">{scene ? String(scene.narration ?? scene.visualPrompt ?? "").slice(0, 28) : "—"}</td>
+                                        <td className={`border-b border-border/30 py-1 ${delta > 0.2 ? "text-status-warning" : "text-fg-muted"}`}>{beat ? `${beat.durationSec}s` : "—"} → {scene ? `${scene.durationSec}s` : "—"}</td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                          <div className="mt-2 flex justify-end">
+                            <button type="button" className={ghostButton} onClick={() => setEditingPlan((value) => !value)}>
+                              {editingPlan ? "完成逐拍调整" : "编辑复刻计划"}
+                            </button>
+                          </div>
+                          {editingPlan && (
+                            <ol className="mt-2 space-y-1.5">
+                              {plan.scenes.map((scene, i) => (
+                                <li key={scene.index} className="rounded border border-border/70 p-1.5">
+                                  <div className="mb-1 flex items-center justify-between text-[9px] text-fg-muted">
+                                    <span>第 {i + 1} 拍 · {scene.locked ? "已锁定" : "未锁定"}</span>
+                                    <button type="button" className="text-accent" onClick={() => editScene(scene.index, { locked: !scene.locked })}>
+                                      {scene.locked ? "解锁" : "锁定此拍"}
+                                    </button>
+                                  </div>
+                                  <label className="mb-1 block text-[9px] text-fg-muted">
+                                    时长（秒）
+                                    <input
+                                      aria-label={`第 ${i + 1} 拍时长`}
+                                      type="number"
+                                      min={1}
+                                      max={120}
+                                      step={0.5}
+                                      className={`${inputClass} mt-0.5`}
+                                      value={scene.durationSec}
+                                      onChange={(event) => editScene(scene.index, {
+                                        durationSec: Math.max(1, Math.min(120, Number(event.target.value) || 1)),
+                                      })}
+                                    />
+                                  </label>
+                                  <textarea
+                                    aria-label={`第 ${i + 1} 拍旁白`}
+                                    className={`${inputClass} mb-1`}
+                                    value={scene.narration}
+                                    onChange={(event) => editScene(scene.index, { narration: event.target.value })}
+                                  />
+                                  <textarea
+                                    aria-label={`第 ${i + 1} 拍画面描述`}
+                                    className={inputClass}
+                                    value={scene.visualPrompt}
+                                    onChange={(event) => editScene(scene.index, { visualPrompt: event.target.value })}
+                                  />
+                                </li>
+                              ))}
+                            </ol>
+                          )}
                         </div>
                       )}
                       {remixJob && <div className="mt-2"><RenderJobChip job={remixJob} /></div>}

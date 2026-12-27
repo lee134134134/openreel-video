@@ -17,7 +17,7 @@
   },
   "11": {
     "class_type": "IPAdapterUnifiedLoader",
-    "inputs": { "model": ["1", 0], "preset": "FACEID", "lora_strength": 0.8 }
+    "inputs": { "model": ["1", 0], "preset": "PLUS FACE", "lora_strength": 0.6 }
   },
   "12": {
     "class_type": "IPAdapterAdvanced",

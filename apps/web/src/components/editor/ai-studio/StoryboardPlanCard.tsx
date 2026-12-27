@@ -13,6 +13,9 @@ import { toast } from "../../../stores/notification-store";
 import { listUploads, type UploadDTO } from "../../../services/server-ai/agents";
 import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
 
+type SceneAudit = { index: number; status: "pass" | "warn" | "fail"; issues: string[]; suggestion?: string };
+type PlanAudit = { ok: boolean; score: number; mode: string; summary: string; scenes: SceneAudit[] };
+
 export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JSX.Element {
   const [draft, setDraft] = useState<VideogenPlan>(artifact.plan);
   const [editing, setEditing] = useState(false);
@@ -21,6 +24,8 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
   const [voices, setVoices] = useState<Array<{ value: string; label: string }>>([]);
   const [preflight, setPreflight] = useState<{ tts?: string[]; llmModel?: string; warnings: string[] } | null>(null);
   const [previewing, setPreviewing] = useState(false);
+  const [audit, setAudit] = useState<PlanAudit | null>(null);
+  const [auditing, setAuditing] = useState(false);
   const updatePlan = useServerChatStore((state) => state.updatePlan);
   const startJob = useVideogenJobsStore((state) => state.startJob);
   const starting = useVideogenJobsStore((state) => state.starting);
@@ -50,6 +55,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
   }, [confirming, draft.options.bgmRef]);
 
   const updateScene = (index: number, patch: Partial<VideogenScenePlan>) => {
+    setAudit(null);
     setDraft((current) => ({
       ...current,
       scenes: current.scenes.map((scene) => scene.index === index ? { ...scene, ...patch } : scene),
@@ -61,6 +67,7 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
     setDraft(next);
     updatePlan(artifact.id, next);
     setEditing(false);
+    setAudit(null);
   };
   const bgmOptions = [
     { value: "", label: "无背景音乐" },
@@ -76,6 +83,24 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
       toast.success("生成任务已创建", draft.options.title);
     } catch (error) {
       toast.error("无法创建生成任务", error instanceof Error ? error.message : undefined);
+    }
+  };
+
+  const runAudit = async () => {
+    setAuditing(true);
+    try {
+      const res = await apiRequest<PlanAudit>("/videogen/plans/audit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ plan: draft, semantic: true }),
+      });
+      setAudit(res);
+      if (res.ok) toast.success("分镜 Pre-flight 通过", res.summary);
+      else toast.warning("分镜 Pre-flight 发现问题", res.summary);
+    } catch (error) {
+      toast.error("分镜审核失败", error instanceof Error ? error.message : undefined);
+    } finally {
+      setAuditing(false);
     }
   };
 
@@ -96,6 +121,12 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
         />
       </div>
       <div className="max-h-80 space-y-2 overflow-y-auto p-2.5">
+        {audit && (
+          <div className={`rounded-md border px-2 py-1.5 text-[10px] ${audit.ok ? "border-status-success/30 bg-status-success/10 text-status-success" : "border-status-warning/30 bg-status-warning/10 text-status-warning"}`}>
+            <div className="font-medium">Pre-flight 审核：{audit.ok ? "通过" : "需调整"} · {audit.score}分 · {audit.mode}</div>
+            <div className="mt-0.5 text-fg-muted">{audit.summary}</div>
+          </div>
+        )}
         {!!draft.characters?.length && (
           <div className="rounded-md border border-accent/20 bg-accent-soft/40 p-2" aria-label="角色形象锁定">
             <div className="mb-1 text-[10px] font-medium text-accent">角色形象锁定 · {draft.characters.length} 人</div>
@@ -119,11 +150,24 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
             <Button label={previewing ? "试听中…" : "试听旁白"} size="sm" variant="secondary" isDisabled={previewing || !draft.scenes[0]?.narration?.trim()} onClick={() => { void (async () => { setPreviewing(true); try { const data = await apiRequest<{ url: string }>("/tts/synthesize", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: draft.scenes[0]?.narration ?? "", voiceId: draft.options.ttsVoiceId, adapterId: "indextts2" }) }); const url = String(data.url ?? ""); if (!url) throw new Error("服务器未返回音频地址"); const audio = new Audio(resolveServerUrl(url)); await audio.play(); } catch (e) { toast.error("试听失败", e instanceof Error ? e.message : undefined); } finally { setPreviewing(false); } })(); }} />
           </div>
         )}
-        {draft.scenes.map((scene, position) => (
-          <div key={`${scene.index}-${position}`} className="rounded-md border border-border bg-bg-1 p-2">
+        {draft.scenes.map((scene, position) => {
+          const sceneAudit = audit?.scenes?.find((s) => s.index === scene.index) ?? audit?.scenes?.[position];
+          return (
+          <div key={`${scene.index}-${position}`} className={`rounded-md border bg-bg-1 p-2 ${sceneAudit?.status === "fail" ? "border-status-error/40" : sceneAudit?.status === "warn" ? "border-status-warning/40" : "border-border"}`}>
             <div className="mb-1.5 flex items-center gap-2 text-[10px] font-medium text-fg-muted">
               <span>第 {position + 1} 个镜头</span><span>·</span><span>{scene.durationSec}s</span>
+              {sceneAudit && (
+                <span className={`rounded px-1 py-0.5 text-[9px] ${sceneAudit.status === "pass" ? "bg-status-success/15 text-status-success" : sceneAudit.status === "warn" ? "bg-status-warning/15 text-status-warning" : "bg-status-error/15 text-status-error"}`}>
+                  {sceneAudit.status === "pass" ? "通过" : sceneAudit.status === "warn" ? "风险" : "阻断"}
+                </span>
+              )}
             </div>
+            {sceneAudit?.issues?.length ? (
+              <div className="mb-1.5 space-y-0.5">
+                {sceneAudit.issues.slice(0, 3).map((issue, i) => <div key={i} className="text-[9px] text-status-warning">⚠ {issue}</div>)}
+                {sceneAudit.suggestion ? <div className="text-[9px] text-fg-muted">建议：{sceneAudit.suggestion}</div> : null}
+              </div>
+            ) : null}
             {editing ? (
               <div className="space-y-2">
                 <ToolcraftTextAreaControl ariaLabel={`第 ${position + 1} 个镜头旁白`} label="解说旁白" rows={2} value={scene.narration} onChange={(narration) => updateScene(scene.index, { narration })} inputClassName="text-[11px]" />
@@ -137,7 +181,8 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
               </>
             )}
           </div>
-        ))}
+        );
+        })}
       </div>
       <div className="border-t border-border p-2.5">
         {confirming && !submitted ? (
@@ -156,7 +201,10 @@ export function StoryboardPlanCard({ artifact }: { artifact: PlanArtifact }): JS
             </div>
           </div>
         ) : (
-          <Button label={submitted ? "已提交生成" : "确认生成"} size="sm" variant="primary" className="w-full" isDisabled={editing || submitted} onClick={() => setConfirming(true)} icon={<Check size={12} aria-hidden />} />
+          <div className="space-y-2">
+            <Button label={auditing ? "审核中…" : (audit ? "重新审核分镜" : "Pre-flight 审核分镜")} size="sm" variant="ghost" className="w-full" isDisabled={editing || auditing || submitted} onClick={() => void runAudit()} />
+            <Button label={submitted ? "已提交生成" : "确认生成"} size="sm" variant="primary" className="w-full" isDisabled={editing || submitted} onClick={() => setConfirming(true)} icon={<Check size={12} aria-hidden />} />
+          </div>
         )}
       </div>
     </section>

@@ -1,4 +1,5 @@
 import * as fs from "node:fs";
+import { createHash } from "node:crypto";
 import * as http from "node:http";
 import * as https from "node:https";
 import * as path from "node:path";
@@ -17,7 +18,7 @@ import {
   validateMergedAudio,
   validateSegment,
 } from "./tts-quality";
-import { verifySegmentText } from "./tts-verify";
+import { verifySegmentText, verifySpeakerSimilarity, speakerVerifyEnabled, textMismatchSignature } from "./tts-verify";
 import { ensureTerminalPunctuationForSpeech, validateSpokenTextIntegrity } from "./spoken-text";
 
 /**
@@ -329,6 +330,9 @@ export function silenceTrimFilter(): string | undefined {
  * otherwise a resume replays segments synthesized with the old timbre. When
  * the path is not readable from this process (e.g. a container-side path),
  * `INDEXTTS2_VOICE_REVISION` lets the caller force a new identity by hand.
+ *
+ * Uses host-path size+mtime+sha1 (when readable) so a same-path voice
+ * replacement invalidates stale cached segments (P0-5).
  */
 function cacheIdentity(payload?: Record<string, unknown>): string {
   const promptWav = typeof payload?.promptWav === "string" ? payload.promptWav : "";
@@ -337,7 +341,22 @@ function cacheIdentity(payload?: Record<string, unknown>): string {
     const statTarget = hostPathForReference(promptWav) ?? promptWav;
     try {
       const stat = fs.statSync(statTarget);
-      ref = `${promptWav}@${stat.size}:${Math.round(stat.mtimeMs)}`;
+      let sha1 = "";
+      // Voice refs are small; hash full file when reasonable, else head sample.
+      const MAX_FULL_HASH = 64 * 1024 * 1024;
+      if (stat.size > 0 && stat.size <= MAX_FULL_HASH) {
+        sha1 = createHash("sha1").update(fs.readFileSync(statTarget)).digest("hex").slice(0, 16);
+      } else if (stat.size > MAX_FULL_HASH) {
+        const fd = fs.openSync(statTarget, "r");
+        try {
+          const buf = Buffer.alloc(1024 * 1024);
+          const n = fs.readSync(fd, buf, 0, buf.length, 0);
+          sha1 = createHash("sha1").update(buf.subarray(0, n)).digest("hex").slice(0, 16);
+        } finally {
+          fs.closeSync(fd);
+        }
+      }
+      ref = `${promptWav}@${stat.size}:${Math.round(stat.mtimeMs)}${sha1 ? `:${sha1}` : ""}`;
     } catch {
       // Unreadable path: fall back to the path alone (use INDEXTTS2_VOICE_REVISION to bust).
     }
@@ -385,6 +404,14 @@ class TtsServiceRestartError extends Error {
   }
 }
 
+/** Text ASR/critical-token verification failed after retries; caller may split. */
+class TtsTextVerifyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TtsTextVerifyError";
+  }
+}
+
 /** The caller aborted the job (user pressed 中断). Never retried or split. */
 export class TtsAbortedError extends Error {
   constructor(message = "配音已中断") {
@@ -429,6 +456,10 @@ interface SynthesisState {
   nextPosition: number;
   /** Last TTS endpoint that actually served a chunk (observability). */
   lastEndpoint?: string;
+  /** Host-resolved reference voice wav for speaker-similarity checks. */
+  referenceHostPath?: string;
+  /** First accepted segment audio path; used to detect cross-segment timbre drift. */
+  firstSegmentAudioPath?: string;
 }
 
 /** One validated MP3 segment on disk plus its measured duration. */
@@ -703,6 +734,8 @@ export class IndexTts2Adapter implements TtsAdapter {
         });
         await ledger.begin(jobId, plan);
       }
+      const refWav = typeof payload.promptWav === "string" ? payload.promptWav : "";
+      const referenceHostPath = refWav ? hostPathForReference(refWav) : undefined;
       const state: SynthesisState = {
         maxChars: chunkChars(),
         done: 0,
@@ -713,6 +746,7 @@ export class IndexTts2Adapter implements TtsAdapter {
         jobId,
         seen,
         nextPosition: chunks.length,
+        ...(referenceHostPath && fs.existsSync(referenceHostPath) ? { referenceHostPath } : {}),
       };
       const parts: SynthesizedPart[] = [];
       for (const chunk of chunks) {
@@ -893,11 +927,15 @@ async function synthesizeAdaptive(
     return [part];
   } catch (err) {
     if (err instanceof TtsAbortedError || signal?.aborted) throw new TtsAbortedError();
-    if (!(err instanceof TtsServiceRestartError) || chunk.length <= 40) throw err;
+    const msg = String((err as Error)?.message ?? err);
+    const verifyMismatch = /text-mismatch|missing-number|transcript-too-short|transcript-too-long|speaker-mismatch|speaker-drift/.test(msg);
+    const retryable = err instanceof TtsServiceRestartError || verifyMismatch;
+    if (!retryable || chunk.length <= 40) throw err;
     const next = Math.max(40, Math.floor(chunk.length / 2));
     state.maxChars = Math.min(state.maxChars, next);
     const pieces = splitTtsChunks(chunk, { maxChars: next, minChars: 0 });
     if (pieces.length < 2) throw err;
+    console.warn(`[tts] split chunk after ${err instanceof TtsServiceRestartError ? "service-restart" : "verify-failure"} (${chunk.length} chars -> ${pieces.length} pieces): ${msg.slice(0, 180)}`);
     state.total += pieces.length - 1;
     const out: SynthesizedPart[] = [];
     for (const piece of pieces) {
@@ -967,6 +1005,8 @@ async function synthesizeChunk(
 
   const retries = qualityRetries();
   let lastIssues = "";
+  let lastMismatchSignature = "";
+  let sameMismatchCount = 0;
   try {
     for (let attempt = 0; attempt <= retries; attempt += 1) {
       throwIfAborted(signal);
@@ -1007,57 +1047,118 @@ async function synthesizeChunk(
         const verify = await verifySegmentText(mp3Path, speakChunk);
         if (!verify.ok) {
           lastIssues = verify.issues.join("; ");
-          console.warn(`[tts] segment ${tag} text-verify failed (attempt ${attempt + 1}/${retries + 1}, sim=${verify.similarity.toFixed(3)}, backend=${verify.backend ?? "none"}): ${lastIssues}`);
+          const sig = textMismatchSignature(verify);
+          sameMismatchCount = sig && sig === lastMismatchSignature ? sameMismatchCount + 1 : 1;
+          lastMismatchSignature = sig;
+          console.warn(`[tts] segment ${tag} text-verify failed (attempt ${attempt + 1}/${retries + 1}, sim=${verify.similarity.toFixed(3)}, backend=${verify.backend ?? "none"}, same=${sameMismatchCount}): ${lastIssues}`);
           console.warn(`[tts] segment ${tag} expected: ${speakChunk.slice(0, 120)}`);
           console.warn(`[tts] segment ${tag} transcript: ${(verify.transcript || "").slice(0, 120)}`);
           fs.rmSync(mp3Path, { force: true });
+          const splittable = /text-mismatch|missing-number|transcript-too-short|transcript-too-long/.test(lastIssues);
+          // P1-4: 连续 2 次同位/同类错读→按标点再拆小重合成（比盲重试更快收敛）
+          if (splittable && sameMismatchCount >= 2 && chunk.length > 40) {
+            throw new TtsTextVerifyError(`text-verify failed twice at same segment (same-mismatch=${sameMismatchCount}, ${lastIssues})`);
+          }
           if (attempt < retries) {
             await sleepAbortable(500 * (attempt + 1), signal);
             continue;
           }
-          // retries exhausted: lastIssues already set, fall through to failure.
+          // retries exhausted: throw with mismatch marker so adaptive layer can split.
+          if (splittable) {
+            throw new TtsTextVerifyError(`text-verify failed after retries (${lastIssues})`);
+          }
+          // fall through to generic failure below.
         } else {
           if (!verify.skipped) {
             console.log(`[tts] segment ${tag} text-verify ok (sim=${verify.similarity.toFixed(3)}, backend=${verify.backend ?? "?"})`);
           }
-          if (cacheEnabled() && cache) {
-            await cache.put({
-              key: cacheKey,
-              format: "mp3",
-              audio: fs.readFileSync(mp3Path),
-              durationSec: check.inspection.durationSec,
-              textChars: chunk.length,
-              meanVolumeDb: check.inspection.meanVolumeDb,
-              maxVolumeDb: check.inspection.maxVolumeDb,
-              checks: {
-                warnings: check.warnings,
-                integratedLufs: check.inspection.integratedLufs,
-                truePeakDb: check.inspection.truePeakDb,
-                loudnessRange: check.inspection.loudnessRange,
-                leadingSilenceSec: check.inspection.leadingSilenceSec,
-                trailingSilenceSec: check.inspection.trailingSilenceSec,
-                textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
-              },
-            });
+
+          // Speaker/timbre gate (P1-3): catch voice drift or wrong reference binding.
+          let speakerOk = true;
+          let speakerSimilarity: number | undefined;
+          let speakerBackend: string | undefined;
+          let speakerSkipped = true;
+          let speakerIssues: string[] = [];
+          if (speakerVerifyEnabled() && state.referenceHostPath) {
+            const refCheck = await verifySpeakerSimilarity(mp3Path, state.referenceHostPath);
+            speakerSkipped = Boolean(refCheck.skipped);
+            speakerBackend = refCheck.backend;
+            speakerSimilarity = refCheck.similarity;
+            speakerIssues = refCheck.issues;
+            // For long jobs also compare to the first accepted segment to catch gradual drift.
+            if (refCheck.ok && state.firstSegmentAudioPath && fs.existsSync(state.firstSegmentAudioPath)) {
+              const driftCheck = await verifySpeakerSimilarity(mp3Path, state.firstSegmentAudioPath);
+              if (!driftCheck.skipped && driftCheck.similarity < refCheck.similarity) {
+                speakerSimilarity = driftCheck.similarity;
+                speakerBackend = `${refCheck.backend ?? "campplus"}+drift`;
+              }
+              if (!driftCheck.ok) {
+                speakerIssues = [...speakerIssues, ...driftCheck.issues.map((i) => i.replace("speaker-mismatch", "speaker-drift"))];
+              }
+            }
+            speakerOk = speakerIssues.length === 0;
+            if (!speakerOk) {
+              lastIssues = speakerIssues.join("; ");
+              console.warn(`[tts] segment ${tag} speaker-verify failed (attempt ${attempt + 1}/${retries + 1}, sim=${(speakerSimilarity ?? 0).toFixed(3)}, backend=${speakerBackend ?? "none"}): ${lastIssues}`);
+              fs.rmSync(mp3Path, { force: true });
+              if (attempt < retries) {
+                // Retry with safer prosody to reduce emotion-induced timbre drift.
+                payload = { ...payload, emo_alpha: Math.max(0.2, Number((payload as any).emo_alpha ?? 0.65) * 0.7) };
+                await sleepAbortable(500 * (attempt + 1), signal);
+                continue;
+              }
+              // retries exhausted: fall through to failure below.
+            } else if (!speakerSkipped) {
+              console.log(`[tts] segment ${tag} speaker-verify ok (sim=${(speakerSimilarity ?? 1).toFixed(3)}, backend=${speakerBackend ?? "?"})`);
+            }
           }
-          if (state.ledger && state.jobId) {
-            await state.ledger.done(state.jobId, key, {
-              cacheKey,
-              durationSec: check.inspection.durationSec,
-              meanVolumeDb: check.inspection.meanVolumeDb,
-              maxVolumeDb: check.inspection.maxVolumeDb,
-              source: "synthesized",
-              issues: {
-                warnings: check.warnings,
-                integratedLufs: check.inspection.integratedLufs,
-                truePeakDb: check.inspection.truePeakDb,
-                leadingSilenceSec: check.inspection.leadingSilenceSec,
-                trailingSilenceSec: check.inspection.trailingSilenceSec,
-                textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
-              },
-            });
+
+          if (speakerOk) {
+            if (!state.firstSegmentAudioPath && fs.existsSync(mp3Path)) {
+              const firstRef = path.join(workDir, `first-accepted-${tag}.mp3`);
+              try { fs.copyFileSync(mp3Path, firstRef); state.firstSegmentAudioPath = firstRef; } catch { /* best-effort */ }
+            }
+            if (cacheEnabled() && cache) {
+              await cache.put({
+                key: cacheKey,
+                format: "mp3",
+                audio: fs.readFileSync(mp3Path),
+                durationSec: check.inspection.durationSec,
+                textChars: chunk.length,
+                meanVolumeDb: check.inspection.meanVolumeDb,
+                maxVolumeDb: check.inspection.maxVolumeDb,
+                checks: {
+                  warnings: check.warnings,
+                  integratedLufs: check.inspection.integratedLufs,
+                  truePeakDb: check.inspection.truePeakDb,
+                  loudnessRange: check.inspection.loudnessRange,
+                  leadingSilenceSec: check.inspection.leadingSilenceSec,
+                  trailingSilenceSec: check.inspection.trailingSilenceSec,
+                  textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
+                  speakerVerify: { similarity: speakerSimilarity, backend: speakerBackend, skipped: speakerSkipped },
+                },
+              });
+            }
+            if (state.ledger && state.jobId) {
+              await state.ledger.done(state.jobId, key, {
+                cacheKey,
+                durationSec: check.inspection.durationSec,
+                meanVolumeDb: check.inspection.meanVolumeDb,
+                maxVolumeDb: check.inspection.maxVolumeDb,
+                source: "synthesized",
+                issues: {
+                  warnings: check.warnings,
+                  integratedLufs: check.inspection.integratedLufs,
+                  truePeakDb: check.inspection.truePeakDb,
+                  leadingSilenceSec: check.inspection.leadingSilenceSec,
+                  trailingSilenceSec: check.inspection.trailingSilenceSec,
+                  textVerify: { similarity: verify.similarity, backend: verify.backend, skipped: verify.skipped },
+                  speakerVerify: { similarity: speakerSimilarity, backend: speakerBackend, skipped: speakerSkipped },
+                },
+              });
+            }
+            return { file: mp3Path, durationSec: check.inspection.durationSec, text: chunk };
           }
-          return { file: mp3Path, durationSec: check.inspection.durationSec, text: chunk };
         }
       } else {
         lastIssues = describeIssues(check);

@@ -374,23 +374,46 @@ export class VideoEvalService {
     if (scenes.length > 0) {
       const plannedTotal = scenes.reduce((sum, s) => sum + Math.max(0.5, Number(s.durationSec) || 0), 0);
       const scale = plannedTotal > 0 && durationSec > 0 ? durationSec / plannedTotal : 1;
-      const step = Math.max(1, Math.ceil(scenes.length / maxFrames));
+      // one sample per scene minimum (midpoint); long shots (>4s) get head/mid/tail when budget allows.
+      const baseCount = scenes.length;
+      const extraBudget = Math.max(0, maxFrames - baseCount);
+      let extraUsed = 0;
       let cursor = 0;
       for (let i = 0; i < scenes.length; i += 1) {
         const scene = scenes[i];
         const dur = Math.max(0.5, Number(scene.durationSec) || 3) * scale;
-        if (i % step === 0 && samples.length < maxFrames) {
-          const mid = Math.max(0, Math.min(Math.max(0, durationSec - 0.1), cursor + dur * 0.5));
-          samples.push({
-            index: Number.isFinite(Number(scene.index)) ? Number(scene.index) : i,
-            timeSec: Number(mid.toFixed(2)),
-            narration: String(scene.narration ?? "").slice(0, 200),
-            subtitle: String(scene.subtitle ?? "").slice(0, 120),
-            visualPrompt: String(scene.visualPrompt ?? "").slice(0, 240),
-            characters: Array.isArray(scene.characters) ? scene.characters : [],
-          });
+        const idx = Number.isFinite(Number(scene.index)) ? Number(scene.index) : i;
+        const makeSample = (offsetRatio: number) => ({
+          index: idx,
+          timeSec: Number(Math.max(0, Math.min(Math.max(0, durationSec - 0.1), cursor + dur * offsetRatio)).toFixed(2)),
+          narration: String(scene.narration ?? "").slice(0, 200),
+          subtitle: String(scene.subtitle ?? "").slice(0, 120),
+          visualPrompt: String(scene.visualPrompt ?? "").slice(0, 240),
+          characters: Array.isArray(scene.characters) ? scene.characters : [],
+        });
+        const wantTriple = dur >= 4 && extraBudget - extraUsed >= 2;
+        if (wantTriple) {
+          samples.push(makeSample(0.15), makeSample(0.5), makeSample(0.85));
+          extraUsed += 2;
+        } else {
+          samples.push(makeSample(0.5));
         }
         cursor += dur;
+      }
+      // Cap to maxFrames while preserving at least one frame per scene when possible.
+      if (samples.length > maxFrames) {
+        const byScene = new Map<number, typeof samples>();
+        for (const s of samples) {
+          const arr = byScene.get(s.index) ?? [];
+          arr.push(s);
+          byScene.set(s.index, arr);
+        }
+        const picked: typeof samples = [];
+        for (const [_, arr] of byScene) { if (picked.length < maxFrames) picked.push(arr[Math.floor(arr.length / 2)]); }
+        for (const s of samples) { if (picked.length < maxFrames && !picked.includes(s)) picked.push(s); }
+        picked.sort((a, b) => a.timeSec - b.timeSec);
+        samples.length = 0;
+        samples.push(...picked);
       }
     }
     const fallbackTimes = [0.2, 0.5, 0.8].map((fraction) => Math.max(0, Math.min(Math.max(0, durationSec - 0.1), durationSec * fraction)));

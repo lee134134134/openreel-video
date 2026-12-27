@@ -268,6 +268,7 @@ export class LiveService {
     plan.scenes = plan.scenes.map((s, i) => ({
       ...s,
       characters: ["host"],
+      shotRole: s.shotRole ?? "aroll",
       // Use shotSpec.referenceImage with referenceRole="character" so cinematic.adapter
       // treats the uploaded face as an identity reference (IPAdapter / img2img) rather
       // than a verbatim static keyframe that skips outfit/scene generation.

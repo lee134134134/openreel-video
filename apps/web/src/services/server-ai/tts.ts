@@ -86,6 +86,10 @@ export interface TtsJobSegment {
   durationSec?: number;
   error?: string;
   attempts?: number;
+  issues?: {
+    textVerify?: { similarity?: number; backend?: string; skipped?: boolean };
+    speakerVerify?: { similarity?: number; backend?: string; skipped?: boolean };
+  };
 }
 
 export interface TtsJobSegments {

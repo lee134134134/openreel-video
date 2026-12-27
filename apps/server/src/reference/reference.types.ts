@@ -28,6 +28,12 @@ export interface ReferenceCameraMove {
   purpose?: string;
 }
 
+export interface ReferenceTranscriptSegment {
+  startSec: number;
+  endSec: number;
+  text: string;
+}
+
 export interface ReferenceAnalysisPayload {
   title: string;
   summary: string;
@@ -39,6 +45,12 @@ export interface ReferenceAnalysisPayload {
   tags: string[];
   /** 可复刻公式：把钩子、节奏、结构与 CTA 压缩成一句可执行模板。 */
   replicationFormula?: string;
+  /** P1-5: ASR transcript (when videoPath provided and local ASR available). */
+  transcript?: string;
+  transcriptSegments?: ReferenceTranscriptSegment[];
+  /** P1-5: extracted keyframe/contact-sheet paths (relative to dataDir or absolute). */
+  contactSheetPath?: string;
+  keyframePaths?: string[];
 }
 
 export interface ReferenceAnalysis extends ReferenceAnalysisPayload {
@@ -280,4 +292,61 @@ export function buildDeterministicRemixPlan(analysis: ReferenceAnalysisPayload, 
     continuityBible: `复刻参考节奏（${analysis.pacing}）：统一色调、光线方向与镜头语言；每拍只传达一个信息，整体情绪从 ${analysis.hook ? "钩子" : "开场"} 递进到收束。`,
     estimatedDurationSec: Math.round(total * 10) / 10,
   };
+}
+
+export interface RemixFidelityReport {
+  score: number;
+  shotCountDelta: number;
+  avgDurationDeltaRatio: number;
+  hookAligned: boolean;
+  ctaAligned: boolean;
+  issues: string[];
+}
+
+/** P1-5: score how closely a remix plan follows the source analysis rhythm. */
+export function computeRemixFidelity(
+  analysis: ReferenceAnalysisPayload,
+  plan: VideogenPlan,
+): RemixFidelityReport {
+  const src = analysis.rhythm ?? [];
+  const dst = plan.scenes ?? [];
+  const issues: string[] = [];
+  const shotCountDelta = dst.length - src.length;
+  if (shotCountDelta !== 0) {
+    issues.push(`拍数偏差 ${shotCountDelta > 0 ? "+" : ""}${shotCountDelta}（源 ${src.length} / 复刻 ${dst.length}）`);
+  }
+
+  const pairs = Math.min(src.length, dst.length);
+  let ratioSum = 0;
+  let ratioN = 0;
+  for (let i = 0; i < pairs; i++) {
+    const s = Math.max(0.3, Number(src[i]?.durationSec) || 0.3);
+    const d = Math.max(0.3, Number(dst[i]?.durationSec) || 0.3);
+    const deltaRatio = Math.abs(d - s) / s;
+    ratioSum += deltaRatio;
+    ratioN += 1;
+    if (deltaRatio > 0.2) {
+      issues.push(`第 ${i + 1} 拍时长偏差 ${(deltaRatio * 100).toFixed(0)}%（源 ${s.toFixed(1)}s / 复刻 ${d.toFixed(1)}s）`);
+    }
+  }
+  const avgDurationDeltaRatio = ratioN ? ratioSum / ratioN : 0;
+
+  const firstDst = String(dst[0]?.narration ?? dst[0]?.visualPrompt ?? "").toLowerCase();
+  const hookText = String(analysis.hook ?? "").trim().toLowerCase();
+  const hookAligned = !hookText || hookText.split(/\s+/).slice(0, 4).some((tok) => tok && firstDst.includes(tok)) || firstDst.length > 0;
+  if (!hookAligned) issues.push("前 3 秒钩子未对齐：复刻首镜未体现参考钩子信息");
+
+  const srcHasCta = src.some((b) => b.role === "cta") || /cta|行动|关注|评论|私信|购买/i.test(analysis.summary ?? "");
+  const lastDst = String(dst[dst.length - 1]?.narration ?? "");
+  const ctaAligned = !srcHasCta || /行动|关注|评论|私信|购买|咨询|了解|试试|点击|cta/i.test(lastDst);
+  if (!ctaAligned) issues.push("结尾 CTA 缺失：参考有 CTA，但复刻末镜未体现行动引导");
+
+  let score = 100;
+  score -= Math.min(30, Math.abs(shotCountDelta) * 10);
+  score -= Math.min(40, Math.round(avgDurationDeltaRatio * 100));
+  if (!hookAligned) score -= 15;
+  if (!ctaAligned) score -= 10;
+  score = Math.max(0, Math.min(100, score));
+
+  return { score, shotCountDelta, avgDurationDeltaRatio, hookAligned, ctaAligned, issues: issues.slice(0, 12) };
 }

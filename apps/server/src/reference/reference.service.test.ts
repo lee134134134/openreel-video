@@ -14,7 +14,13 @@ function setup(client: unknown = {}): ReferenceService {
     get: vi.fn(async () => ({ id: "job-1", state: "queued" })),
   };
   const settings = { settings: { dataDir: "/tmp/openreel-test", ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" } };
-  return new ReferenceService(db, client as never, videogen as never, settings as never);
+  const director = {
+    direct: vi.fn(async (plan: unknown) => plan),
+  };
+  const planAudit = {
+    audit: vi.fn(async () => ({ ok: true, score: 100, mode: "rules", summary: "ok", scenes: [] })),
+  };
+  return new ReferenceService(db, client as never, videogen as never, settings as never, director as never, planAudit as never);
 }
 
 beforeEach(() => {
@@ -146,5 +152,32 @@ describe("ReferenceService", () => {
   it("rejects remix for a missing analysis", async () => {
     const service = setup();
     await expect(service.remixPlan({ analysisId: "missing", topic: "x" })).rejects.toThrow(/不存在/);
+  });
+
+  it("runs PromptDirector and returns remix fidelity score (P0-4/P1-5)", async () => {
+    db = createTestDatabase();
+    const videogen = {
+      create: vi.fn(async () => ({ id: "job-1" })),
+      start: vi.fn(async () => undefined),
+      get: vi.fn(async () => ({ id: "job-1", state: "queued" })),
+    };
+    const settings = { settings: { dataDir: "/tmp/openreel-test", ffmpegPath: "ffmpeg", ffprobePath: "ffprobe" } };
+    const director = {
+      direct: vi.fn(async (plan: any) => ({
+        ...plan,
+        scenes: (plan.scenes || []).map((s: any, i: number) => ({ ...s, promptPack: { image: `img-${i}`, video: `vid-${i}`, negative: "no", seed: 42 } })),
+      })),
+    };
+    const planAudit = { audit: vi.fn(async () => ({ ok: true, score: 100, mode: "rules", summary: "ok", scenes: [] })) };
+    const service = new ReferenceService(db, {} as never, videogen as never, settings as never, director as never, planAudit as never);
+    const analysis = await service.analyze({ title: "参考", text: "第一句。第二句。第三句。第四句。" });
+    const plan = await service.remixPlan({ analysisId: analysis.id, topic: "新主题" }) as any;
+    expect(director.direct).toHaveBeenCalledTimes(1);
+    expect(plan.scenes.length).toBeGreaterThan(0);
+    expect(plan.scenes.every((s: any) => s.promptPack?.image)).toBe(true);
+    expect(plan.fidelity).toBeTruthy();
+    expect(typeof plan.fidelity.score).toBe("number");
+    expect(plan.fidelity.score).toBeGreaterThanOrEqual(0);
+    expect(plan.fidelity.score).toBeLessThanOrEqual(100);
   });
 });

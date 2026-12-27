@@ -248,13 +248,25 @@ export const TtsJobsCard: React.FC<{
               </div>
             </div>
 
-            {segments && segments.summary.total > 0 && (
-              <Text type="supporting" color="secondary" className="block text-[9px]">
-                分段 {doneSegments.length}/{segments.summary.total}
-                {doneSegments.length > 0 ? ` · 缓存命中 ${cacheHits} 段` : ""}
-                {segments.summary.failed > 0 ? ` · 失败 ${segments.summary.failed} 段` : ""}
-              </Text>
-            )}
+            {segments && segments.summary.total > 0 && (() => {
+              const sims = doneSegments
+                .map((seg) => seg.issues?.textVerify)
+                .filter((v): v is { similarity?: number; skipped?: boolean } => Boolean(v) && !v?.skipped && typeof v?.similarity === "number");
+              const avgSim = sims.length ? (sims.reduce((a, v) => a + (v.similarity ?? 0), 0) / sims.length) : null;
+              const spk = doneSegments
+                .map((seg) => seg.issues?.speakerVerify)
+                .filter((v): v is { similarity?: number; skipped?: boolean } => Boolean(v) && !v?.skipped && typeof v?.similarity === "number");
+              const avgSpk = spk.length ? (spk.reduce((a, v) => a + (v.similarity ?? 0), 0) / spk.length) : null;
+              return (
+                <Text type="supporting" color="secondary" className="block text-[9px]">
+                  分段 {doneSegments.length}/{segments.summary.total}
+                  {doneSegments.length > 0 ? ` · 缓存命中 ${cacheHits} 段` : ""}
+                  {avgSim !== null ? ` · 文本相似度 ${avgSim.toFixed(2)}` : ""}
+                  {avgSpk !== null ? ` · 声纹相似度 ${avgSpk.toFixed(2)}` : ""}
+                  {segments.summary.failed > 0 ? ` · 失败 ${segments.summary.failed} 段` : ""}
+                </Text>
+              );
+            })()}
             {failedSegments.slice(0, 2).map((segment) => (
               <Text key={segment.key} type="supporting" className="block break-words text-[9px] text-red-400">
                 第 {segment.position + 1} 段失败：{segment.error || "未知原因"}

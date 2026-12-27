@@ -480,10 +480,27 @@ export class VideogenService {
         subtitle: clip.subtitle,
         durationSec: clip.durationSec,
         motion: initial.plan.scenes[index]?.motion,
+        shotRole: initial.plan.scenes[index]?.shotRole,
         frames: clip.frames,
         still: typeof clip.kind_meta?.still === "string" ? clip.kind_meta.still : undefined,
         loop: clip.kind_meta?.loop === true,
       }));
+      const pipOverlayRaw = initial.plan.options.presenter?.faceImage
+        ? String(initial.plan.options.presenter.faceImage)
+        : undefined;
+      const pipOverlay = (() => {
+        if (!pipOverlayRaw) return undefined;
+        const raw = pipOverlayRaw.trim();
+        if (!raw) return undefined;
+        if (raw.startsWith("/api/files/")) {
+          const dataDir = path.dirname(this.storage.uploadDir());
+          const p = path.join(dataDir, raw.slice("/api/files/".length));
+          return fs.existsSync(p) ? p : undefined;
+        }
+        if (path.isAbsolute(raw)) return fs.existsSync(raw) ? raw : undefined;
+        const p = path.resolve(process.cwd(), raw);
+        return fs.existsSync(p) ? p : undefined;
+      })();
       const composePayload = {
         videogenJobId: jobId,
         clips: composeClips,
@@ -493,6 +510,7 @@ export class VideogenService {
         renderPlan: dims,
         outputFormat: "mp4",
         audioTracks,
+        ...(pipOverlay ? { pipOverlay, pipPosition: initial.plan.options.presenter?.position ?? "right-bottom" } : {}),
       };
       // The final encode is expensive on CPU too: on resume, adopt the render
       // that was already queued/running/finished for exactly these inputs.
@@ -504,6 +522,7 @@ export class VideogenService {
             subtitle: clip.subtitle ?? "",
             durationSec: clip.durationSec,
             motion: composeClips[index]?.motion ?? "",
+            shotRole: composeClips[index]?.shotRole ?? "",
             loop: clip.kind_meta?.loop === true,
           })),
           audioTracks: audioTracks.map((track) => ({
@@ -517,6 +536,8 @@ export class VideogenService {
           height: dims.height,
           fps,
           outputFormat: "mp4",
+          pipOverlay: pipOverlay ? mediaFingerprint(pipOverlay) : "",
+          pipPosition: initial.plan.options.presenter?.position ?? "",
         }))
         .digest("hex");
       let render = await this.render.findReusableVideogenCompose(jobId, composeSignature);

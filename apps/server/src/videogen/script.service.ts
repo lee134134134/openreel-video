@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import type {
   AdaptArticleArgs,
   VideogenPlan,
@@ -14,6 +14,7 @@ import { PromptDirectorService } from "./prompt-director.service";
 import { CINEMATIC_LAW } from "./prompting";
 import { resolveWorkflowSkillPrompt } from "../llm/workflow-skills";
 import { applyKeyImages } from "./key-images";
+import { PlanAuditService } from "./plan-audit.service";
 import {
   DEFAULT_SCRIPT_SECTION_CHARS,
   MIN_SCRIPT_SPLIT_CHARS,
@@ -105,6 +106,7 @@ export class ScriptService {
     private readonly client: OpencodeClient,
     private readonly director: PromptDirectorService,
     private readonly jobs: GenerationJobsService,
+    @Optional() private readonly planAudit?: PlanAuditService,
   ) {}
 
   async adaptArticle(input: AdaptArticleArgs): Promise<VideogenScriptResult> {
@@ -266,16 +268,26 @@ export class ScriptService {
         await this.jobs.update(jobId, { stage: "镜头提示词已锁定", progress: 0.7, state });
       }
       const withImages = applyKeyImages(state.directed, input.keyImages, input.keyImageMode);
+      let auditedPlan = withImages;
+      if (this.planAudit) {
+        try {
+          const audit = await this.planAudit.audit(withImages, { semantic: false });
+          auditedPlan = Object.assign(withImages, { audit }) as VideogenPlan;
+          (state as Record<string, unknown>).audit = audit;
+        } catch (err) {
+          this.logger.warn(`剧本分镜 Pre-flight 审核失败（不阻断）: ${String((err as Error)?.message ?? err).slice(0, 200)}`);
+        }
+      }
       const script: VideogenScript = {
-        title: state.scriptTitle || withImages.options.title,
+        title: state.scriptTitle || auditedPlan.options.title,
         logline: state.logline ?? "",
         synopsis: state.synopsis ?? article.slice(0, 300),
-        characters: withImages.characters ?? [],
-        scenes: withImages.scenes,
+        characters: auditedPlan.characters ?? [],
+        scenes: auditedPlan.scenes,
       };
       const done: VideogenScriptResult = {
-        script: { ...script, scenes: withImages.scenes },
-        plan: withImages,
+        script: { ...script, scenes: auditedPlan.scenes },
+        plan: auditedPlan,
       };
       await this.jobs.update(jobId, {
         status: "done",

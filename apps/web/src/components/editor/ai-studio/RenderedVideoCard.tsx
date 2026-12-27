@@ -314,7 +314,25 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         />
         {job.plan?.scenes?.length ? (
           <div className="mt-2 rounded-md border border-border bg-bg-1 px-2 py-1.5" aria-label="镜头控制">
-            <div className="mb-1 text-[10px] font-medium text-fg-muted">镜头控制（锁定/单镜重生成）</div>
+            <div className="mb-1 flex items-center gap-2 text-[10px] font-medium text-fg-muted">
+              <span className="flex-1">镜头控制（锁定/单镜重生成）</span>
+              <button type="button" className="shrink-0 rounded border border-status-success/30 px-1.5 py-0.5 text-[9px] text-status-success hover:bg-status-success/10" onClick={() => { void (async () => {
+                const auditScenes = ((job.plan as any)?.audit?.scenes ?? []) as Array<{index:number;status:string}>;
+                const bad = new Set(auditScenes.filter((s) => s.status === 'fail' || s.status === 'warn').map((s) => s.index));
+                const targets = (job.plan?.scenes ?? []).map((sc, i) => ({ i, locked: !!sc.locked, auditBad: bad.has(sc.index) || bad.has(i), status: job.sceneStatus?.find((s) => s.index === i)?.state ?? '' })).filter((x) => !x.locked && !x.auditBad && x.status !== 'failed');
+                if (!targets.length) { toast.info('没有可锁定的通过镜头', '仅锁定审核通过且未失败的镜头'); return; }
+                for (const t of targets) { await useVideogenJobsStore.getState().updateScene(job.id, t.i, { locked: true }); }
+                toast.success('已锁定通过镜头', `共 ${targets.length} 个镜头`);
+              })(); }}>锁定通过镜头</button>
+              <button type="button" className="shrink-0 rounded border border-status-warning/30 px-1.5 py-0.5 text-[9px] text-status-warning hover:bg-status-warning/10" onClick={() => { void (async () => {
+                const auditScenes = ((job.plan as any)?.audit?.scenes ?? []) as Array<{index:number;status:string}>;
+                const bad = new Set(auditScenes.filter((s) => s.status === 'fail' || s.status === 'warn').map((s) => s.index));
+                const targets = (job.plan?.scenes ?? []).map((sc, i) => ({ i, locked: !!sc.locked, status: job.sceneStatus?.find((s) => s.index === i)?.state ?? '', auditBad: bad.has(sc.index) || bad.has(i) })).filter((x) => !x.locked && (x.status === 'failed' || x.auditBad));
+                if (!targets.length) { toast.info('没有可重跑的问题镜头', '失败或审核告警且未锁定的镜头才会重跑'); return; }
+                for (const t of targets) { await useVideogenJobsStore.getState().regenerateScene(job.id, t.i); }
+                toast.success('已提交问题镜头重生成', `共 ${targets.length} 个镜头`);
+              })(); }}>重跑问题镜头</button>
+            </div>
             <div className="space-y-1">
               {job.plan.scenes.map((scene, i) => {
                 const status = job.sceneStatus?.find((s) => s.index === i)?.state ?? (scene.locked ? "locked" : "pending");
