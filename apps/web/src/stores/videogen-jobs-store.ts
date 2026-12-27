@@ -188,7 +188,17 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
 export function isJobVisibleSince(job: VideogenJobDTO, createdAfter: number): boolean {
   if (!createdAfter) return true;
   const createdAt = Date.parse(job.createdAt);
-  return !Number.isFinite(createdAt) || createdAt >= createdAfter;
+  // Never let an old completed result leak into a new conversation just
+  // because a legacy row has a missing or malformed timestamp. Live jobs are
+  // different: they must remain visible after refresh so their SSE stream and
+  // resume/retry controls are reachable.
+  if (job.state === "queued" || job.state === "running" || job.state === "draft") return true;
+  if (Number.isFinite(createdAt) && createdAt >= createdAfter) return true;
+
+  const updatedAt = Date.parse(job.updatedAt);
+  return (job.state === "failed" || job.state === "cancelled") &&
+    Number.isFinite(updatedAt) &&
+    updatedAt >= createdAfter;
 }
 
 async function applyEvent(

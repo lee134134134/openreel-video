@@ -100,7 +100,7 @@ const ASSETS_TABS: ReadonlyArray<{
   {
     value: "ai",
     label: "AI 电影",
-    description: "生成写实成片、数字人口播、旁白与字幕。",
+    description: "生成 AI 成片，或打开工作室制作口播。",
   },
   {
     value: "recipes",
@@ -1528,7 +1528,7 @@ export const AssetsPanel: React.FC = () => {
       case "ai":
         return (
           <div className="flex min-h-0 flex-1 flex-col border-t border-border/70 bg-background-secondary content-area-fix">
-            <AIGenTab />
+            <AIGenTab onOpenSubtitles={() => setActiveTab("subtitles")} />
           </div>
         );
       case "recipes":

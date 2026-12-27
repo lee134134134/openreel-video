@@ -5,60 +5,60 @@ import { ToolcraftText as Text } from "@openreel/ui";
 import { useUIStore } from "../../stores/ui-store";
 import { toast } from "../../stores/notification-store";
 
-export const AIGenTab: React.FC = () => {
+export const AIGenTab: React.FC<{ onOpenSubtitles: () => void }> = ({ onOpenSubtitles }) => {
   const openMovieStudio = () => {
     useUIStore.getState().setChatMode("studio");
     useUIStore.getState().setPanelVisible("agentChat", true);
-    toast.success("在右侧 AI 工作室开机", "写清题材、时长、主角与画面风格，AI 会先给分镜，再生成写实电影成片。");
+    toast.success("已打开 AI 工作室", "可继续规划分镜、生成成片或制作口播。");
   };
 
   return (
     <div className="flex-1 w-full overflow-y-auto">
-      <div className="min-w-0 space-y-2.5 p-2.5">
-        <div className="flex items-center gap-2 px-0.5">
-          <div className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[9px] bg-accent-soft text-accent ring-1 ring-accent/15">
-            <Clapperboard size={14} aria-hidden />
-          </div>
-          <div className="min-w-0">
-            <Text as="h2" type="label" weight="bold" display="block" className="text-[13px] leading-4 tracking-[-0.01em]">
-              AI 电影工作台
-            </Text>
-            <Text type="supporting" color="secondary" display="block" className="text-[10px] leading-3">
-              生成成片 · 对话剪辑
-            </Text>
-          </div>
-        </div>
-
+      <div className="min-w-0 space-y-3 p-3">
         <ClickableCard
-          label="AI 电影成片"
+          label="开始视频创作"
           onClick={openMovieStudio}
           padding={0}
-          className="group w-full min-w-0 rounded-xl border border-border/60 bg-bg-1/70 transition-all duration-150 hover:border-border hover:bg-bg-2"
-          title="电影级写实画面、电影运镜与旁白"
+          className="group w-full min-w-0 rounded-xl border border-accent/20 bg-accent-soft/35 transition-all duration-150 hover:border-accent/40 hover:bg-accent-soft/55"
         >
-          <div className="flex w-full items-center gap-2.5 px-2.5 py-3 text-left">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-[11px] bg-accent-soft text-accent ring-1 ring-accent/15 transition-transform duration-150 group-hover:scale-[1.03]">
-              <Clapperboard size={17} aria-hidden />
+          <div className="flex w-full items-center gap-3 px-3 py-3.5 text-left">
+            <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-accent text-white shadow-sm transition-transform duration-150 group-hover:scale-[1.03]">
+              <Clapperboard size={18} aria-hidden />
             </div>
             <div className="min-w-0 flex-1">
-              <Text type="label" weight="semibold" display="block" className="text-[12px] leading-4 tracking-[-0.01em] text-fg">
-                AI 电影成片
+              <Text type="label" weight="semibold" display="block" className="text-[13px] leading-4 text-fg">
+                开始视频创作
               </Text>
-              <Text type="supporting" color="secondary" display="block" className="mt-0.5 text-[10.5px] leading-3 text-fg-3">
-                电影级写实画面、运镜与旁白
+              <Text type="supporting" color="secondary" display="block" className="mt-1 text-[11px] leading-4 text-fg-3">
+                描述主题与画面风格，规划分镜并生成成片
               </Text>
             </div>
             <ChevronRight
-              size={14}
+              size={16}
               aria-hidden
               className="shrink-0 text-fg-3 transition-transform duration-150 group-hover:translate-x-0.5"
             />
           </div>
         </ClickableCard>
 
-        <p className="px-1 pt-0.5 text-[10px] leading-3 text-fg-3">
-          自动字幕已移至「字幕」页签；文字转语音与口播在右侧「AI 工作室」。
-        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={onOpenSubtitles}
+            className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-1/70 px-3 text-left text-[11px] font-medium text-fg-2 transition-colors hover:bg-bg-2 hover:text-fg"
+          >
+            <span>字幕编辑</span>
+            <ChevronRight size={13} aria-hidden className="shrink-0 text-fg-3" />
+          </button>
+          <button
+            type="button"
+            onClick={openMovieStudio}
+            className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-1/70 px-3 text-left text-[11px] font-medium text-fg-2 transition-colors hover:bg-bg-2 hover:text-fg"
+          >
+            <span>口播与配音</span>
+            <ChevronRight size={13} aria-hidden className="shrink-0 text-fg-3" />
+          </button>
+        </div>
       </div>
     </div>
   );

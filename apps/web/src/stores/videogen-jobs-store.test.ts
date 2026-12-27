@@ -94,6 +94,36 @@ describe("videogen-jobs-store", () => {
     expect(isJobVisibleSince({ ...sampleJob("new"), createdAt: new Date(2_001).toISOString() }, 2_000)).toBe(true);
   });
 
+  it("hides legacy completed jobs with invalid timestamps but keeps interrupted jobs recoverable", () => {
+    const cutoff = 2_000;
+    const malformedJob = {
+      ...sampleJob("legacy-done"),
+      createdAt: "not-a-date",
+      updatedAt: "also-not-a-date",
+    };
+    const oldRunning = {
+      ...sampleJob("running"),
+      state: "running" as const,
+      createdAt: new Date(1_000).toISOString(),
+    };
+    const recentlyCancelled = {
+      ...sampleJob("cancelled"),
+      state: "cancelled" as const,
+      createdAt: new Date(1_000).toISOString(),
+      updatedAt: new Date(2_500).toISOString(),
+    };
+    const staleCancelled = {
+      ...recentlyCancelled,
+      id: "stale-cancelled",
+      updatedAt: new Date(1_500).toISOString(),
+    };
+
+    expect(isJobVisibleSince(malformedJob, cutoff)).toBe(false);
+    expect(isJobVisibleSince(oldRunning, cutoff)).toBe(true);
+    expect(isJobVisibleSince(recentlyCancelled, cutoff)).toBe(true);
+    expect(isJobVisibleSince(staleCancelled, cutoff)).toBe(false);
+  });
+
   it("loadJobs passes project id to listVideogenJobs", async () => {
     h.listVideogenJobs.mockResolvedValueOnce([]);
 

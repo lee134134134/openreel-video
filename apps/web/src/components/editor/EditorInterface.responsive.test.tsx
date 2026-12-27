@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditorInterface } from "./EditorInterface";
 import { useProjectStore } from "../../stores/project-store";
@@ -81,5 +81,47 @@ describe("compact editing workspace", () => {
     expect(input.value).toBe("Make this shorter");
     fireEvent.click(view.getByRole("button", { name: "Close AI" }));
     expect(view.getByRole("button", { name: "Timeline" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("switches between edit, AI creation and review layouts without unmounting editor panels", async () => {
+    resize(1600);
+    const view = render(<EditorInterface />);
+    const preview = view.getByLabelText("Video preview");
+    const inspector = view.getByLabelText("Clip title");
+
+    fireEvent.click(view.getByRole("button", { name: "AI 创作" }));
+    expect(await view.findByLabelText("AI message")).toBeInTheDocument();
+    expect(view.getByRole("button", { name: "AI 创作" })).toHaveAttribute("aria-pressed", "true");
+    expect(view.container.querySelector("#editor-panel-inspector")).toHaveAttribute("hidden");
+
+    fireEvent.click(view.getByRole("button", { name: "审片" }));
+    expect(view.getByRole("button", { name: "审片" })).toHaveAttribute("aria-pressed", "true");
+    expect(view.container.querySelector("#editor-panel-media")).toHaveAttribute("hidden");
+    expect(view.container.querySelector("#editor-panel-inspector")).toHaveAttribute("hidden");
+    expect(view.container.querySelector("#editor-panel-chat")).toHaveAttribute("hidden");
+    expect(view.container.querySelector("#editor-panel-timeline")).not.toHaveAttribute("hidden");
+    expect(view.getByLabelText("Video preview")).toBe(preview);
+    expect(view.getByLabelText("Clip title")).toBe(inspector);
+
+    fireEvent.click(view.getByRole("button", { name: "剪辑" }));
+    expect(view.getByRole("button", { name: "剪辑" })).toHaveAttribute("aria-pressed", "true");
+    expect(view.container.querySelector("#editor-panel-media")).not.toHaveAttribute("hidden");
+    expect(view.container.querySelector("#editor-panel-inspector")).not.toHaveAttribute("hidden");
+  });
+
+  it("persists adjustable panel dimensions across editor remounts", async () => {
+    resize(1600);
+    window.localStorage.removeItem("runreel.editor-layout.v1");
+    const first = render(<EditorInterface />);
+    const mediaResize = first.getByRole("separator", { name: "调整素材面板宽度" });
+    expect(mediaResize).toHaveAttribute("aria-valuenow", "460");
+    fireEvent.keyDown(mediaResize, { key: "ArrowRight" });
+    await waitFor(() => {
+      expect(JSON.parse(window.localStorage.getItem("runreel.editor-layout.v1") ?? "{}").mediaWidth).toBe(480);
+    });
+
+    first.unmount();
+    const second = render(<EditorInterface />);
+    expect(second.getByRole("separator", { name: "调整素材面板宽度" })).toHaveAttribute("aria-valuenow", "480");
   });
 });

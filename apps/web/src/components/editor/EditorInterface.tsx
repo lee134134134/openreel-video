@@ -50,10 +50,35 @@ const MIN_STAGE_W = 380;
 const RESIZE_HANDLE = 10;
 
 type ResizeTarget = "timeline" | "media" | "inspector" | "chat";
+type WorkspaceMode = "edit" | "create" | "review";
+
+const EDITOR_LAYOUT_STORAGE_KEY = "runreel.editor-layout.v1";
 
 const clamp = (value: number, min: number, max: number): number => {
   return Math.min(Math.max(value, min), Math.max(min, max));
 };
+
+function readEditorLayout(): { mediaWidth: number; inspectorWidth: number; chatWidth: number; timelineVh: number } {
+  const narrow = typeof window !== "undefined" && window.innerWidth < 1600;
+  const defaults = {
+    mediaWidth: narrow ? MIN_MEDIA_W : DEFAULT_MEDIA_W,
+    inspectorWidth: narrow ? MIN_INSPECTOR_W : DEFAULT_INSPECTOR_W,
+    chatWidth: DEFAULT_CHAT_W,
+    timelineVh: DEFAULT_TIMELINE_VH,
+  };
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(EDITOR_LAYOUT_STORAGE_KEY) ?? "null");
+    if (!saved || typeof saved !== "object") return defaults;
+    return {
+      mediaWidth: clamp(Number(saved.mediaWidth) || defaults.mediaWidth, MIN_MEDIA_W, MAX_MEDIA_W),
+      inspectorWidth: clamp(Number(saved.inspectorWidth) || defaults.inspectorWidth, MIN_INSPECTOR_W, MAX_INSPECTOR_W),
+      chatWidth: clamp(Number(saved.chatWidth) || defaults.chatWidth, MIN_CHAT_W, MAX_CHAT_W),
+      timelineVh: clamp(Number(saved.timelineVh) || defaults.timelineVh, MIN_TIMELINE_VH, MAX_TIMELINE_VH),
+    };
+  } catch {
+    return defaults;
+  }
+}
 
 /**
  * Auto-save initialization hook
@@ -99,6 +124,8 @@ export const EditorInterface: React.FC = () => {
   const selectedItems = useUIStore((state) => state.selectedItems);
   const panels = useUIStore((state) => state.panels);
   const setPanelVisible = useUIStore((state) => state.setPanelVisible);
+  const chatVisible = panels.agentChat?.visible ?? false;
+  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>(() => chatVisible ? "create" : "edit");
   const timelineMaximized = useUIStore((state) => state.timelineMaximized);
   const tracks = useProjectStore((state) => state.project.timeline.tracks);
   const updateClipKeyframes = useProjectStore((state) => state.updateClipKeyframes);
@@ -193,18 +220,56 @@ export const EditorInterface: React.FC = () => {
   // ── Layout state (resizable columns and timeline band) ──────────
   const rootRef = useRef<HTMLDivElement>(null);
   const resizeRef = useRef<ResizeTarget | null>(null);
-  const [mediaWidth, setMediaWidth] = useState(() => window.innerWidth < 1600 ? MIN_MEDIA_W : DEFAULT_MEDIA_W);
-  const [inspectorWidth, setInspectorWidth] = useState(() => window.innerWidth < 1600 ? MIN_INSPECTOR_W : DEFAULT_INSPECTOR_W);
-  const [chatWidth, setChatWidth] = useState(DEFAULT_CHAT_W);
-  const [timelineVh, setTimelineVh] = useState(DEFAULT_TIMELINE_VH);
+  const [initialLayout] = useState(readEditorLayout);
+  const [mediaWidth, setMediaWidth] = useState(initialLayout.mediaWidth);
+  const [inspectorWidth, setInspectorWidth] = useState(initialLayout.inspectorWidth);
+  const [chatWidth, setChatWidth] = useState(initialLayout.chatWidth);
+  const [timelineVh, setTimelineVh] = useState(initialLayout.timelineVh);
 
-  const chatVisible = panels.agentChat?.visible ?? false;
   useEffect(() => {
     if (chatVisible) {
       setHasOpenedChat(true);
+      setWorkspaceMode("create");
       if (compact) setCompactPanel("chat");
+    } else {
+      setWorkspaceMode((current) => current === "create" ? "edit" : current);
     }
   }, [chatVisible, compact]);
+
+  const switchWorkspaceMode = useCallback((mode: WorkspaceMode) => {
+    setWorkspaceMode(mode);
+    if (mode === "create") {
+      setHasOpenedChat(true);
+      setPanelVisible("agentChat", true);
+      if (compact) setCompactPanel("chat");
+    } else {
+      setPanelVisible("agentChat", false);
+      if (compact) setCompactPanel("timeline");
+    }
+  }, [compact, setPanelVisible]);
+
+  const resetEditorLayout = useCallback(() => {
+    setMediaWidth(window.innerWidth < 1600 ? MIN_MEDIA_W : DEFAULT_MEDIA_W);
+    setInspectorWidth(window.innerWidth < 1600 ? MIN_INSPECTOR_W : DEFAULT_INSPECTOR_W);
+    setChatWidth(DEFAULT_CHAT_W);
+    setTimelineVh(DEFAULT_TIMELINE_VH);
+  }, []);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(EDITOR_LAYOUT_STORAGE_KEY, JSON.stringify({
+          mediaWidth,
+          inspectorWidth,
+          chatWidth,
+          timelineVh,
+        }));
+      } catch {
+        // Layout persistence is an enhancement; keep editing if storage is unavailable.
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [mediaWidth, inspectorWidth, chatWidth, timelineVh]);
   const openCompactPanel = (panel: typeof compactPanel) => {
     setCompactPanel(panel);
     setPanelVisible("agentChat", panel === "chat");
@@ -340,9 +405,17 @@ export const EditorInterface: React.FC = () => {
   const effectiveTimelineVh = timelineMaximized
     ? COMPACT_TIMELINE_VH
     : timelineVh;
+  const isCreateMode = workspaceMode === "create";
+  const isReviewMode = !compact && workspaceMode === "review";
   const gridStyle: React.CSSProperties = compact
     ? { gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "minmax(220px, 48%) minmax(0, 1fr)", gridTemplateAreas: `'stage' '${compactPanel}'` }
-    : chatVisible
+    : isReviewMode
+    ? {
+        gridTemplateColumns: "minmax(0, 1fr)",
+        gridTemplateRows: `1fr ${RESIZE_HANDLE}px ${effectiveTimelineVh}vh`,
+        gridTemplateAreas: "'stage' 'th' 'timeline'",
+      }
+    : isCreateMode
     ? {
         gridTemplateColumns: `${mediaWidth}px ${RESIZE_HANDLE}px minmax(0, 1fr) ${RESIZE_HANDLE}px ${chatWidth}px`,
         gridTemplateRows: `1fr ${RESIZE_HANDLE}px ${effectiveTimelineVh}vh`,
@@ -362,16 +435,43 @@ export const EditorInterface: React.FC = () => {
       className={`editor-shell lg-ambient w-full h-full bg-bg text-fg overflow-hidden font-sans select-none relative z-20 flex flex-col ${compact ? "editor-compact" : ""}`}
     >
       <Toolbar />
+      <div className="editor-mode-strip" hidden={compact}>
+        <nav className="editor-mode-switch" aria-label="工作区模式">
+          {([
+            ["edit", "剪辑"],
+            ["create", "AI 创作"],
+            ["review", "审片"],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={workspaceMode === mode}
+              onClick={() => switchWorkspaceMode(mode)}
+              className={workspaceMode === mode ? "editor-mode-button is-active" : "editor-mode-button"}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        <span className="editor-mode-hint">
+          {workspaceMode === "edit" && "素材、预览、属性与时间线"}
+          {workspaceMode === "create" && "与 AI 协作规划并制作内容"}
+          {workspaceMode === "review" && "专注预览与时间线审片"}
+        </span>
+        <button type="button" className="editor-layout-reset" onClick={resetEditorLayout}>
+          恢复默认布局
+        </button>
+      </div>
 
       <div className="editor-body flex-1 min-h-0 flex">
-        <div className="editor-rail" hidden={compact && compactPanel !== "media"}><EditorActionRail /></div>
+        <div className="editor-rail" hidden={(compact && compactPanel !== "media") || isReviewMode}><EditorActionRail /></div>
         <div
-          className={`editor-workspace flex-1 min-w-0 min-h-0 grid gap-2.5 bg-transparent p-2.5 ${chatVisible && !compact ? "ai-workspace-grid" : ""}`}
+          className={`editor-workspace flex-1 min-w-0 min-h-0 grid gap-2.5 bg-transparent p-2.5 ${isCreateMode && !compact ? "ai-workspace-grid" : ""} ${isReviewMode ? "editor-review-workspace" : ""}`}
           style={gridStyle}
         >
         <div
           id="editor-panel-media"
-          hidden={compact && compactPanel !== "media"}
+          hidden={(compact && compactPanel !== "media") || isReviewMode}
           className="editor-panel lg-glass min-w-0 min-h-0 overflow-hidden rounded-[18px] border border-border shadow-sm"
           style={{ gridArea: "media" }}
         >
@@ -381,16 +481,17 @@ export const EditorInterface: React.FC = () => {
         </div>
 
         <div
-          hidden={compact}
+          hidden={compact || isReviewMode}
           className="editor-resizer grid place-items-center cursor-col-resize group/h"
           style={{ gridArea: "mh" }}
           onMouseDown={beginResize("media")}
           role="separator"
-          aria-label="Resize media panel"
+          aria-label="调整素材面板宽度"
           aria-orientation="vertical"
           aria-valuenow={mediaWidth}
           tabIndex={0}
           onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setMediaWidth((w) => clamp(w + (e.key === "ArrowRight" ? 20 : -20), MIN_MEDIA_W, MAX_MEDIA_W)); } }}
+          onDoubleClick={() => setMediaWidth(window.innerWidth < 1600 ? MIN_MEDIA_W : DEFAULT_MEDIA_W)}
         >
           <span className="h-10 w-1 rounded-full bg-transparent group-hover/h:bg-accent/40 transition-colors" />
         </div>
@@ -404,46 +505,54 @@ export const EditorInterface: React.FC = () => {
           </PanelErrorBoundary>
         </div>
 
-        {!chatVisible && <><div
-          hidden={compact}
+        <div
+          hidden={compact || isCreateMode || isReviewMode}
           className="editor-resizer grid place-items-center cursor-col-resize group/h"
           style={{ gridArea: "ih" }}
           onMouseDown={beginResize("inspector")}
+          role="separator"
+          aria-label="调整属性面板宽度"
+          aria-orientation="vertical"
+          aria-valuenow={inspectorWidth}
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setInspectorWidth((w) => clamp(w + (e.key === "ArrowLeft" ? 20 : -20), MIN_INSPECTOR_W, MAX_INSPECTOR_W)); } }}
+          onDoubleClick={() => setInspectorWidth(window.innerWidth < 1600 ? MIN_INSPECTOR_W : DEFAULT_INSPECTOR_W)}
         >
           <span className="h-10 w-1 rounded-full bg-transparent group-hover/h:bg-accent/40 transition-colors" />
         </div>
 
         <div
           id="editor-panel-inspector"
-          hidden={compact && compactPanel !== "inspector"}
+          hidden={(compact && compactPanel !== "inspector") || isCreateMode || isReviewMode}
           className="editor-panel lg-glass min-w-0 min-h-0 overflow-hidden rounded-[18px] border border-border shadow-sm"
           style={{ gridArea: "inspector" }}
         >
           <PanelErrorBoundary name="Inspector">
             <InspectorPanel />
           </PanelErrorBoundary>
-        </div></>}
+        </div>
 
-        {(chatVisible || hasOpenedChat) && (
+        {hasOpenedChat && (
           <>
             <div
-              hidden={compact || !chatVisible}
+              hidden={compact || !chatVisible || !isCreateMode}
               className="ai-chat-resizer editor-resizer grid place-items-center cursor-col-resize group/h"
               style={{ gridArea: "ch" }}
               onMouseDown={beginResize("chat")}
               role="separator"
-              aria-label="Resize chat panel"
+              aria-label="调整 AI 面板宽度"
               aria-orientation="vertical"
               aria-valuenow={chatWidth}
               tabIndex={0}
               onKeyDown={(e) => { if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); setChatWidth((w) => clamp(w + (e.key === "ArrowLeft" ? 20 : -20), MIN_CHAT_W, MAX_CHAT_W)); } }}
+              onDoubleClick={() => setChatWidth(DEFAULT_CHAT_W)}
             >
               <span className="h-10 w-1 rounded-full bg-transparent group-hover/h:bg-accent/40 transition-colors" />
             </div>
 
             <div
               id="editor-panel-chat"
-              hidden={!chatVisible || (compact && compactPanel !== "chat")}
+              hidden={!chatVisible || !isCreateMode || (compact && compactPanel !== "chat")}
               className="editor-panel lg-glass min-w-0 min-h-0 overflow-hidden rounded-[18px] border border-border shadow-sm"
               style={{ gridArea: "chat" }}
             >
@@ -469,6 +578,13 @@ export const EditorInterface: React.FC = () => {
           className="editor-resizer grid place-items-center cursor-row-resize group/h"
           style={{ gridArea: "th" }}
           onMouseDown={beginResize("timeline")}
+          role="separator"
+          aria-label="调整时间线高度"
+          aria-orientation="horizontal"
+          aria-valuenow={timelineVh}
+          tabIndex={0}
+          onKeyDown={(e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); setTimelineVh((h) => clamp(h + (e.key === "ArrowUp" ? 2 : -2), MIN_TIMELINE_VH, MAX_TIMELINE_VH)); } }}
+          onDoubleClick={() => setTimelineVh(DEFAULT_TIMELINE_VH)}
         >
           <span className="w-10 h-1 rounded-full bg-transparent group-hover/h:bg-accent/40 transition-colors" />
         </div>
