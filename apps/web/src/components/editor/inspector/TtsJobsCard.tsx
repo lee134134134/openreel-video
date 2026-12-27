@@ -143,6 +143,10 @@ export const TtsJobsCard: React.FC<{
         const done = job.status === "done";
         const segments = segmentsByJob[job.id];
         const failedSegments = (segments?.segments ?? []).filter((segment) => segment.status === "failed");
+        const retryFromPosition = failedSegments.reduce(
+          (latestPosition, segment) => Math.max(latestPosition, segment.position),
+          -1,
+        );
         const doneSegments = (segments?.segments ?? []).filter((segment) => segment.status === "done");
         const cacheHits = doneSegments.filter((segment) => segment.source === "cache").length;
         // Live elapsed ticking while running so "used minutes" is observable between polls.
@@ -241,7 +245,7 @@ export const TtsJobsCard: React.FC<{
                     variant={cancelled ? "primary" : "secondary"}
                     size="sm"
                     isLoading={loadingId === job.id}
-                    onClick={() => void handleRetry(job, failedSegments[0]?.position)}
+                    onClick={() => void handleRetry(job, retryFromPosition >= 0 ? retryFromPosition : undefined)}
                     className="text-[9px]"
                   />
                 )}
@@ -264,6 +268,7 @@ export const TtsJobsCard: React.FC<{
                   {avgSim !== null ? ` · 文本相似度 ${avgSim.toFixed(2)}` : ""}
                   {avgSpk !== null ? ` · 声纹相似度 ${avgSpk.toFixed(2)}` : ""}
                   {segments.summary.failed > 0 ? ` · 失败 ${segments.summary.failed} 段` : ""}
+                  {segments.summary.superseded ? ` · 自动拆分 ${segments.summary.superseded} 个父段` : ""}
                 </Text>
               );
             })()}

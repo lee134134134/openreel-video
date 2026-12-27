@@ -87,6 +87,11 @@ class MemoryLedger implements TtsSegmentLedger {
     entry.status = "failed";
     this.entries.set(key, entry);
   }
+  async supersede(_jobId: string, key: string): Promise<void> {
+    const entry = this.entries.get(key) ?? { status: "superseded", attempts: 0, key };
+    entry.status = "superseded";
+    this.entries.set(key, entry);
+  }
   async reset(_jobId: string, key: string): Promise<void> {
     const entry = this.entries.get(key) ?? { status: "pending", attempts: 0, key };
     entry.status = "pending";
@@ -97,12 +102,14 @@ class MemoryLedger implements TtsSegmentLedger {
   }
   async summary(): Promise<TtsSegmentSummary> {
     const values = [...this.entries.values()];
+    const active = values.filter((entry) => entry.status !== "superseded");
     return {
-      total: values.length,
-      pending: values.filter((entry) => entry.status === "pending").length,
-      running: values.filter((entry) => entry.status === "running").length,
-      done: values.filter((entry) => entry.status === "done").length,
-      failed: values.filter((entry) => entry.status === "failed").length,
+      total: active.length,
+      pending: active.filter((entry) => entry.status === "pending").length,
+      running: active.filter((entry) => entry.status === "running").length,
+      done: active.filter((entry) => entry.status === "done").length,
+      failed: active.filter((entry) => entry.status === "failed").length,
+      superseded: values.length - active.length,
     };
   }
 }
@@ -571,11 +578,12 @@ describe("IndexTts2Adapter", () => {
 
   it("halves the chunk when the service dies on it instead of failing the job", async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
-    const adapter = new IndexTts2Adapter();
+    const ledger = new MemoryLedger();
+    const adapter = new IndexTts2Adapter({ ledger });
     let succeeded = 0;
     handler = (req, res, body) => {
       const text = String((JSON.parse(body) as { text?: string }).text ?? "");
-      // Simulate an OOM kill on anything longer than 50 characters.
+      // Simulate an abrupt service disconnect on anything longer than 50 characters.
       if (text.length > 50) {
         req.socket.destroy();
         return;
@@ -587,7 +595,7 @@ describe("IndexTts2Adapter", () => {
 
     const result = await adapter.synthesize(
       LONG_TEXT,
-      { voiceId: "default" },
+      { voiceId: "default", jobId: "job-adaptive" },
       { dir: workDir, basename: "adaptive" },
       builtinTtsContext,
     );
@@ -595,14 +603,40 @@ describe("IndexTts2Adapter", () => {
     expect(fs.existsSync(result.audioPath)).toBe(true);
     // The original chunks were too long; the job continued as smaller pieces.
     expect(succeeded).toBeGreaterThan(1);
+    const summary = await ledger.summary();
+    expect(summary.failed).toBe(0);
+    expect(summary.superseded).toBeGreaterThan(0);
+    expect([...ledger.entries.values()].some((entry) => entry.status === "failed")).toBe(false);
   }, 90_000);
+
+  it("does not claim an unknown service interruption was caused by OOM", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    handler = (req) => {
+      req.socket.destroy();
+    };
+    const adapter = new IndexTts2Adapter();
+    let message = "";
+    try {
+      await adapter.synthesize(
+        "短文本服务中断测试。",
+        { voiceId: "default" },
+        { dir: workDir, basename: "neutral-restart-error" },
+        builtinTtsContext,
+      );
+    } catch (error) {
+      message = String((error as Error).message);
+    }
+
+    expect(message).toContain("indexTTS2 服务在合成期间中断后恢复");
+    expect(message).not.toContain("内存不足");
+  }, 20_000);
 
   it("keeps progress within the total when chunks are re-split after the cap shrinks", async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
     const adapter = new IndexTts2Adapter();
     handler = (req, res, body) => {
       const text = String((JSON.parse(body) as { text?: string }).text ?? "");
-      // OOM-kill long requests so the adapter lowers its chunk cap (40 chars).
+      // Abruptly disconnect long requests so the adapter lowers its chunk cap.
       if (text.length > 50) {
         req.socket.destroy();
         return;

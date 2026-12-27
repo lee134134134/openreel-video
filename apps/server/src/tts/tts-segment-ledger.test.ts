@@ -22,7 +22,7 @@ describe("TtsSegmentLedgerStore", () => {
       { key: "a", position: 0, textChars: 100 },
       { key: "b", position: 1, textChars: 120 },
     ]);
-    expect(await ledger.summary("job-1")).toEqual({ total: 2, pending: 2, running: 0, done: 0, failed: 0 });
+    expect(await ledger.summary("job-1")).toEqual({ total: 2, pending: 2, running: 0, done: 0, failed: 0, superseded: 0 });
 
     await ledger.running("job-1", "a", 1);
     expect((await ledger.summary("job-1")).running).toBe(1);
@@ -38,7 +38,7 @@ describe("TtsSegmentLedgerStore", () => {
     await ledger.failed("job-1", "b", "质量不合格", { issues: "silent" });
 
     const summary = await ledger.summary("job-1");
-    expect(summary).toEqual({ total: 2, pending: 0, running: 0, done: 1, failed: 1 });
+    expect(summary).toEqual({ total: 2, pending: 0, running: 0, done: 1, failed: 1, superseded: 0 });
 
     const [first, second] = await ledger.list("job-1");
     expect(first.status).toBe("done");
@@ -61,9 +61,33 @@ describe("TtsSegmentLedgerStore", () => {
     expect((await ledger.list("job-2"))[0].source).toBe("cache");
   });
 
+  it("keeps adaptive-split parents for audit but excludes them from active totals", async () => {
+    const ledger = setup();
+    await ledger.begin("job-split", [
+      { key: "parent", position: 0, textChars: 275 },
+      { key: "child", position: 30, textChars: 11 },
+    ]);
+    await ledger.failed("job-split", "parent", "service interrupted");
+    await ledger.supersede("job-split", "parent", "parent replaced by adaptive children");
+    await ledger.failed("job-split", "child", "text verification failed");
+
+    expect(await ledger.summary("job-split")).toEqual({
+      total: 1,
+      pending: 0,
+      running: 0,
+      done: 0,
+      failed: 1,
+      superseded: 1,
+    });
+    const [parent, child] = await ledger.list("job-split");
+    expect(parent.status).toBe("superseded");
+    expect(parent.error).toBe("parent replaced by adaptive children");
+    expect(child.status).toBe("failed");
+  });
+
   it("returns an empty summary for an unknown job", async () => {
     const ledger = setup();
-    expect(await ledger.summary("missing")).toEqual({ total: 0, pending: 0, running: 0, done: 0, failed: 0 });
+    expect(await ledger.summary("missing")).toEqual({ total: 0, pending: 0, running: 0, done: 0, failed: 0, superseded: 0 });
     expect(await ledger.list("missing")).toEqual([]);
   });
 });

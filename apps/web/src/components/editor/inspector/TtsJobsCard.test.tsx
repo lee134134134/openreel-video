@@ -35,10 +35,11 @@ describe("TtsJobsCard", () => {
 
   it("shows cache hits, failed segment reasons and retries from the failed segment", async () => {
     getSegmentsMock.mockResolvedValue({
-      summary: { total: 2, pending: 0, running: 0, done: 1, failed: 1 },
+      summary: { total: 2, pending: 0, running: 0, done: 1, failed: 1, superseded: 1 },
       segments: [
-        { key: "k1", position: 0, textChars: 60, status: "done", source: "cache" },
-        { key: "k2", position: 1, textChars: 60, status: "failed", error: "静音段，质量不合格", attempts: 1 },
+        { key: "parent", position: 0, textChars: 275, status: "superseded", error: "父分段已拆分" },
+        { key: "k1", position: 29, textChars: 60, status: "done", source: "cache" },
+        { key: "k2", position: 30, textChars: 11, status: "failed", error: "文本校验未通过", attempts: 1 },
       ],
     });
     const onRetry = vi.fn().mockResolvedValue(undefined);
@@ -54,12 +55,13 @@ describe("TtsJobsCard", () => {
     );
 
     expect(await screen.findByText(/缓存命中 1 段/)).toBeInTheDocument();
-    expect(screen.getByText(/第 2 段失败：静音段，质量不合格/)).toBeInTheDocument();
+    expect(screen.getByText(/自动拆分 1 个父段/)).toBeInTheDocument();
+    expect(screen.getByText(/第 31 段失败：文本校验未通过/)).toBeInTheDocument();
     expect(screen.getByText(/文本完整性提示/)).toBeInTheDocument();
 
     const retryButton = screen.getByRole("button", { name: "从失败分段继续" });
     fireEvent.click(retryButton);
-    await waitFor(() => expect(onRetryFromSegment).toHaveBeenCalledWith(baseJob, 1));
+    await waitFor(() => expect(onRetryFromSegment).toHaveBeenCalledWith(baseJob, 30));
     expect(onRetry).not.toHaveBeenCalled();
   });
 
@@ -80,5 +82,29 @@ describe("TtsJobsCard", () => {
     const retryButton = await screen.findByRole("button", { name: "继续生成" });
     fireEvent.click(retryButton);
     await waitFor(() => expect(onRetry).toHaveBeenCalled());
+  });
+
+  it("retries from the latest failed leaf when an old adaptive parent is also marked failed", async () => {
+    getSegmentsMock.mockResolvedValue({
+      summary: { total: 31, pending: 21, running: 0, done: 8, failed: 2 },
+      segments: [
+        { key: "old-parent", position: 0, textChars: 275, status: "failed", error: "socket hang up" },
+        { key: "cached-sibling", position: 29, textChars: 60, status: "done", source: "cache" },
+        { key: "failed-leaf", position: 30, textChars: 11, status: "failed", error: "text mismatch" },
+      ],
+    });
+    const onRetryFromSegment = vi.fn().mockResolvedValue(undefined);
+    render(
+      <TtsJobsCard
+        jobs={[baseJob]}
+        onLoad={vi.fn()}
+        onRetry={vi.fn()}
+        onRetryFromSegment={onRetryFromSegment}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "从失败分段继续" }));
+    await waitFor(() => expect(onRetryFromSegment).toHaveBeenCalledWith(baseJob, 30));
   });
 });

@@ -56,7 +56,7 @@ describe("reconcileTtsLedger", () => {
     expect(rows[keyB].durationSec).toBeCloseTo(3);
     expect(rows[keyC].status).toBe("pending");
     expect(rows[keyC].error).toContain("中断");
-    expect(await ledger.summary("job-1")).toEqual({ total: 3, pending: 1, running: 0, done: 2, failed: 0 });
+    expect(await ledger.summary("job-1")).toEqual({ total: 3, pending: 1, running: 0, done: 2, failed: 0, superseded: 0 });
   });
 
   it("resets a done row whose cached audio was pruned", async () => {
@@ -97,6 +97,6 @@ describe("reconcileTtsLedger", () => {
 
     expect((await reconcileTtsLedger(ledger, cache, "job-4")).recovered).toBe(1);
     expect(await reconcileTtsLedger(ledger, cache, "job-4")).toMatchObject({ recovered: 0, reset: 0, relinked: 0 });
-    expect(await ledger.summary("job-4")).toEqual({ total: 1, pending: 0, running: 0, done: 1, failed: 0 });
+    expect(await ledger.summary("job-4")).toEqual({ total: 1, pending: 0, running: 0, done: 1, failed: 0, superseded: 0 });
   });
 });

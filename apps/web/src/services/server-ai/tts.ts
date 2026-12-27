@@ -88,7 +88,7 @@ export interface TtsJobSegment {
   key: string;
   position: number;
   textChars: number;
-  status: "pending" | "running" | "done" | "failed";
+  status: "pending" | "running" | "done" | "failed" | "superseded";
   source?: "cache" | "synthesized" | string;
   cacheKey?: string;
   durationSec?: number;
@@ -101,7 +101,7 @@ export interface TtsJobSegment {
 }
 
 export interface TtsJobSegments {
-  summary: { total: number; pending: number; running: number; done: number; failed: number };
+  summary: { total: number; pending: number; running: number; done: number; failed: number; superseded?: number };
   segments: TtsJobSegment[];
 }
 

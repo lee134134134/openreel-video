@@ -396,7 +396,7 @@ export function joinPauseMs(previousChunk: string): number {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The TTS service dropped the connection (crash / restart / OOM kill). */
+/** The TTS service dropped the connection or became temporarily unavailable. */
 class TtsServiceRestartError extends Error {
   constructor(message: string) {
     super(message);
@@ -728,7 +728,9 @@ export class IndexTts2Adapter implements TtsAdapter {
       const seen = new Set<string>();
       if (ledger && jobId) {
         const plan: TtsSegmentPlanEntry[] = chunks.map((chunk, index) => {
-          const key = segmentKeyForCacheKey(chunkCacheKey(chunk, payload, cacheIdentity(payload)));
+          const key = segmentKeyForCacheKey(
+            chunkCacheKey(ensureChunkTerminalPunctuation(chunk), payload, cacheIdentity(payload)),
+          );
           seen.add(key);
           return { key, position: index, textChars: chunk.length };
         });
@@ -802,8 +804,8 @@ export class IndexTts2Adapter implements TtsAdapter {
  * hangs on connect, times out, or answers 5xx is tried against the next one;
  * a 429 (still generating the previous segment) also moves on, then backs off
  * and retries when every host is busy. Only when no host is reachable at all
- * does the adapter wait for a service to come back, preserving the
- * OOM-restart recovery path (`TtsServiceRestartError` shrinks the chunk). */
+ * does the adapter wait for a service to come back; a recovered interruption
+ * is surfaced as `TtsServiceRestartError` so the caller can shrink the chunk. */
 async function requestChunk(
   payload: Record<string, unknown>,
   signal?: AbortSignal,
@@ -849,11 +851,11 @@ async function requestChunk(
       const healthy = await waitForService(120_000, signal);
       if (!healthy) {
         throw new Error(
-          `indexTTS2 服务不可达（${urls.join("、")}），请检查本地 indexTTS2 服务（容器可能因内存不足被重启）: ${lastError}`,
+          `indexTTS2 服务不可达（${urls.join("、")}），请检查本地 indexTTS2 服务: ${lastError}`,
         );
       }
       // A service restarted under us: let the caller retry a smaller chunk.
-      throw new TtsServiceRestartError(`indexTTS2 服务在合成中断开（可能因内存不足被重启）: ${lastError}`);
+      throw new TtsServiceRestartError(`indexTTS2 服务在合成期间中断后恢复: ${lastError}`);
     }
     if (busy === urls.length && Date.now() < busyDeadline) {
       // Every host is busy: poll with a capped backoff (2s → 30s) until the
@@ -891,12 +893,8 @@ async function waitForService(maxWaitMs: number, signal?: AbortSignal): Promise<
 }
 
 /**
- * Synthesize one chunk, shrinking it when the local service dies on it.
- *
- * indexTTS2 memory grows with input length; on a small Docker VM a long chunk
- * can get the container OOM-killed. Instead of failing the whole multi-hour
- * job, halve the chunk cap and continue: every finished sub-chunk lands in the
- * cache, so all completed work is kept.
+ * Synthesize one chunk, shrinking it when the local service disconnects or a
+ * validation failure indicates that smaller pieces may recover safely.
  */
 async function synthesizeAdaptive(
   chunk: string,
@@ -910,6 +908,7 @@ async function synthesizeAdaptive(
   if (chunk.length > state.maxChars) {
     const pieces = splitTtsChunks(chunk, { maxChars: state.maxChars, minChars: 0 });
     if (pieces.length > 1) {
+      await supersedeAdaptiveParent(chunk, payload, state, "父分段已拆分为更小分段继续处理");
       // This chunk was already counted once in total; its pieces replace it.
       // Without this the next progress report would show done > total.
       state.total += pieces.length - 1;
@@ -936,6 +935,12 @@ async function synthesizeAdaptive(
     const pieces = splitTtsChunks(chunk, { maxChars: next, minChars: 0 });
     if (pieces.length < 2) throw err;
     console.warn(`[tts] split chunk after ${err instanceof TtsServiceRestartError ? "service-restart" : "verify-failure"} (${chunk.length} chars -> ${pieces.length} pieces): ${msg.slice(0, 180)}`);
+    await supersedeAdaptiveParent(
+      chunk,
+      payload,
+      state,
+      "父分段合成或校验未通过，已拆分为更小分段继续处理",
+    );
     state.total += pieces.length - 1;
     const out: SynthesizedPart[] = [];
     for (const piece of pieces) {
@@ -943,6 +948,19 @@ async function synthesizeAdaptive(
     }
     return out;
   }
+}
+
+async function supersedeAdaptiveParent(
+  chunk: string,
+  payload: Record<string, unknown>,
+  state: SynthesisState,
+  reason: string,
+): Promise<void> {
+  if (!state.ledger || !state.jobId) return;
+  const key = segmentKeyForCacheKey(
+    chunkCacheKey(ensureChunkTerminalPunctuation(chunk), payload, cacheIdentity(payload)),
+  );
+  if (state.seen.has(key)) await state.ledger.supersede(state.jobId, key, reason);
 }
 
 /**
@@ -979,7 +997,7 @@ async function synthesizeChunk(
   const mp3Path = path.join(workDir, `chunk-${tag}.mp3`);
 
   // Register first-seen segments (top-level plan was registered up front;
-  // adaptive OOM splits appear later) so the ledger has an ordered plan.
+  // adaptive split children appear later) so the ledger has an ordered plan.
   if (state.ledger && state.jobId && !state.seen.has(key)) {
     state.seen.add(key);
     await state.ledger.begin(state.jobId, [{ key, position: state.nextPosition, textChars: chunk.length }]);

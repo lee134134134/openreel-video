@@ -83,36 +83,31 @@ export function textMismatchSignature(result: Pick<TextVerifyResult, "similarity
   return `${issueKind}|${sim}|${missing}|${tx}`;
 }
 
-/** Character-level similarity (Dice coefficient on bigrams) with length guard. */
+/** Character-level edit similarity; one ASR character drift should not count as two broken bigrams. */
 export function textSimilarity(expected: string, actual: string): number {
   const a = normalizePronunciationEquivalence(expected);
   const b = normalizePronunciationEquivalence(actual);
   if (!a && !b) return 1;
   if (!a || !b) return 0;
   if (a === b) return 1;
-  if (a.length <= 6 || b.length <= 6) {
-    if (a.includes(b) || b.includes(a)) return Math.min(a.length, b.length) / Math.max(a.length, b.length);
-  }
-  const bigrams = (s: string): Map<string, number> => {
-    const m = new Map<string, number>();
-    const padded = ` ${s} `;
-    for (let i = 0; i < padded.length - 1; i += 1) {
-      const g = padded.slice(i, i + 2);
-      m.set(g, (m.get(g) ?? 0) + 1);
+  const expectedChars = Array.from(a);
+  const transcriptChars = Array.from(b);
+  const width = transcriptChars.length;
+  let previous = Array.from({ length: width + 1 }, (_, index) => index);
+  for (let i = 1; i <= expectedChars.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= width; j += 1) {
+      const substitutionCost = expectedChars[i - 1] === transcriptChars[j - 1] ? 0 : 1;
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + substitutionCost,
+      );
     }
-    return m;
-  };
-  const aa = bigrams(a);
-  const bb = bigrams(b);
-  let inter = 0;
-  let total = 0;
-  for (const [, v] of aa) total += v;
-  for (const [, v] of bb) total += v;
-  for (const [g, av] of aa) {
-    const bv = bb.get(g) ?? 0;
-    inter += Math.min(av, bv);
+    previous = current;
   }
-  return total === 0 ? 0 : (2 * inter) / total;
+  const maxLength = Math.max(expectedChars.length, transcriptChars.length);
+  return maxLength === 0 ? 1 : 1 - previous[width] / maxLength;
 }
 
 function findRepoRoot(start: string): string | null {

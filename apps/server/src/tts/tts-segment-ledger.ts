@@ -12,7 +12,7 @@ import type { TtsChunkCache } from "./tts-chunk-cache";
  * was done, what failed and what is still pending.
  */
 
-export type TtsSegmentStatus = "pending" | "running" | "done" | "failed";
+export type TtsSegmentStatus = "pending" | "running" | "done" | "failed" | "superseded";
 
 export interface TtsSegmentPlanEntry {
   /** Stable content hash of the segment (derived from its cache key). */
@@ -55,6 +55,7 @@ export interface TtsSegmentSummary {
   running: number;
   done: number;
   failed: number;
+  superseded: number;
 }
 
 export interface TtsSegmentLedger {
@@ -62,6 +63,8 @@ export interface TtsSegmentLedger {
   running(jobId: string, key: string, attempt: number): Promise<void>;
   done(jobId: string, key: string, completion: TtsSegmentCompletion): Promise<void>;
   failed(jobId: string, key: string, error: string, issues?: unknown): Promise<void>;
+  /** Retain an adaptive-split parent for audit without treating it as active work. */
+  supersede(jobId: string, key: string, reason: string): Promise<void>;
   /** Move a segment back to pending (stale running row, or its cached audio is gone). */
   reset(jobId: string, key: string, reason?: string): Promise<void>;
   list(jobId: string): Promise<TtsSegmentRecord[]>;
@@ -209,6 +212,21 @@ export class TtsSegmentLedgerStore implements TtsSegmentLedger {
     }
   }
 
+  async supersede(jobId: string, key: string, reason: string): Promise<void> {
+    if (!jobId) return;
+    try {
+      const now = this.db.now();
+      await this.db.run(
+        `UPDATE tts_job_segments
+         SET status = 'superseded', error = ?, updated_at = ?
+         WHERE job_id = ? AND segment_key = ?`,
+        [reason.slice(0, 1_000), now, jobId, key],
+      );
+    } catch (err) {
+      console.warn(`[tts] 标记已拆分父分段失败: ${String((err as Error)?.message ?? err)}`);
+    }
+  }
+
   async reset(jobId: string, key: string, reason?: string): Promise<void> {
     if (!jobId) return;
     try {
@@ -253,8 +271,12 @@ export class TtsSegmentLedgerStore implements TtsSegmentLedger {
   }
 
   async summary(jobId: string): Promise<TtsSegmentSummary> {
-    const out: TtsSegmentSummary = { total: 0, pending: 0, running: 0, done: 0, failed: 0 };
+    const out: TtsSegmentSummary = { total: 0, pending: 0, running: 0, done: 0, failed: 0, superseded: 0 };
     for (const segment of await this.list(jobId)) {
+      if (segment.status === "superseded") {
+        out.superseded += 1;
+        continue;
+      }
       out.total += 1;
       if (segment.status === "done") out.done += 1;
       else if (segment.status === "failed") out.failed += 1;
