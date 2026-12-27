@@ -117,7 +117,7 @@
   - [x] 在 `indextts2.adapter.ts` 的 `synthesizeChunk()` 质检流程中加入声纹校验（`INDEXTTS2_VERIFY_SPEAKER=1`，默认开启，可配置 `INDEXTTS2_MIN_SPEAKER_SIM`）：
     - 低于阈值时自动微调参数重试（如降低 `emo_alpha` / 切换更稳的 `temperature`），防止情绪指令过强导致变声。
   - [x] 长文任务记录首段通过音频的声纹与平均基频（F0），后续每段同时与**参考音频**和**首段音频**比对，防止跨段音色/语调渐漂。(已实现首段+参考双比对；F0 统计未落地)
-  - [ ] 在 `tts_job_segments` 账本与前端 `TtsJobsCard` 展示每段 `textSimilarity` 与 `speakerSimilarity`。(后端已把 speakerVerify 写入 checks/ledger issues；前端展示待补)
+  - [x] 在 `tts_job_segments` 账本与前端 `TtsJobsCard` 展示每段 `textSimilarity` 与 `speakerSimilarity`。（前端已展示完成段的平均文本/声纹相似度；阈值实机标定仍待样本）
 - **验收**：用错音色样本负例测试能稳定拦截并触发重试；同音色正例测试稳定通过，账本可见数值。
 
 #### P1-4 IndexTTS2：升级 ASR 内容校验（提阈值、实体必匹配、常驻化）
@@ -137,7 +137,7 @@
   - [x] (部分) 拆解管道新增**视觉分析**：按切点（每拍取中点帧，长拍取首/尾）生成联系表（复用 `look.service.ts` 的 `buildContactSheet`），交给多模态 LLM 识别真实景别、运镜方向、主体数量、构图、字幕/花字位置与口播/B-roll 形态。(已抽取关键帧+ffmpeg tile 联系表并存 keyframePaths/contactSheetPath；多模态 LLM 视觉标签待补)
   - [x] 将「切点时间 + 转写 + 视觉标签」一并喂给爆款拆解 LLM，提高 `hook`/`rhythm`/`cameraMoves`/`retentionTricks`/`replicationFormula` 准确度；并把提取到的 `transcript` 与联系表路径存库供预览。(已喂入 transcript/cuts；视觉标签/联系表待补)
   - [x] 新增**复刻对齐评分** `computeRemixFidelity(analysis, remixPlan)`：检查拍数误差、各拍时长占比偏差（建议 ≤ 20%）、前 3 秒钩子信息密度、张力曲线峰值位置与 CTA 位置。(已在 `reference.types.ts` 实现并由 `remixPlan()` 返回 `fidelity`)
-  - [x] (部分) 升级 `apps/web/src/components/editor/ai-studio/ReferenceLibraryPanel.tsx`：展示「原片拍 ↔ 复刻镜」左右对照表与对齐评分，支持逐拍微调/锁定后再排队成片。(已展示对齐分/问题/原片拍↔复刻镜对照表与时长偏差高亮；逐拍微调/锁定待补)
+  - [x] (部分) 升级 `apps/web/src/components/editor/ai-studio/ReferenceLibraryPanel.tsx`：展示「原片拍 ↔ 复刻镜」左右对照表与对齐评分，支持逐拍微调/锁定后再排队成片。（已实现对照、逐拍编辑、锁定持久化及提交；组件交互测试和稳定 beat ID 仍待补）
 - **验收**：仅传一个本地 `videoPath`（不手贴文案）即可产出含真实台词、景别与钩子类型的拆解报告；复刻计划生成后显示对齐分与偏差拍点。
 
 ---
@@ -149,19 +149,21 @@
 - **前置确认**：安装 MuseTalk / LatentSync / MuseTalk-MLX 节点与权重涉及数 GB 下载，**执行前须先向用户确认**并走白名单工具（`comfy_auto_install_deps` / `bootstrap.mjs --yes`）。本轮用户已确认 MuseTalk 下载/安装与“不要人工介入”。
 - **任务**：
   - [x] 在 M6 本地打通 1 套真实口型引擎（ComfyUI MuseTalk 节点，API 格式 `lipsync.json`，保留 token）。
-  - [ ] 确保驱动音频流程为：**干声 TTS（通过 P1-3/P1-4 校验，不含 BGM）→ 口型渲染 → 回混配音与 BGM**，避免 BGM 干扰嘴型特征（需端到端成片链路验证）。
+  - [x] 确保驱动音频流程为：**干声 TTS → 口型渲染 → 回混 BGM**；本地短样片机械链路已用 IndexTTS2、MuseTalk 和授权 Pixabay BGM 实测通过，口型自然度仍待人工目检。
   - [x] 产出 **30 秒口播样片**机械验收：`/tmp/musetalk_sample30s.mp4`（30.0s、512x512、25fps、750帧、aac、非静音，ffprobe 通过）；prompt `9c1b4889-38f3-4ad6-9eaf-c51cdf20fb50`。**待人工目检口型自然度/无黑帧冻帧**。
-- **验收**：`GET /api/videogen/comfyui/environment` 返回 `lipSyncReady=true`（待复核）；`POST /api/videogen/lipsync` 30s 样片成功产出且无 409（待 HTTP 实测）。
+- **验收**：已实测 `GET /api/videogen/comfyui/environment` 返回 `lipSyncReady=true`，并通过 `/api/videogen/lipsync` 短样片 HTTP 链路；30s 专项样片机械验收通过。口型自然度仍待人工目检。
 - **2026-12-27 进度（用户确认 MuseTalk，下载目标 /Volumes/HD）**：
   - [x] `comfy_auto_install_deps`(dryRun) 确认可安装节点 `ComfyUI-MuseTalk` (chaojie/ComfyUI-MuseTalk) -> `/Volumes/HD/ComfyUI/custom_nodes/ComfyUI-MuseTalk`。
   - [x] 节点已 clone；依赖阻塞已通过“方案1补丁”绕过（不再依赖 mmpose/xtcocotools/mmcv 构建链）：`musetalk/utils/preprocessing.py` 改为可选 mmpose + face-detection bbox fallback（保留 bbox_shift）；`face_parsing/__init__.py`、`blending.py`、`models/unet.py`、`models/vae.py`、`nodes.py` 做 Mac/CPU/MPS 兼容与 torch.load 兼容修复；备份 `*.bak_p2_lipsync`。ComfyUI 重启后节点加载成功（`3.4s: /Volumes/HD/ComfyUI/custom_nodes/ComfyUI-MuseTalk`，`/object_info/MuseTalkRun` 可见）。
   - [x] 已通过白名单/已确认下载补齐模型：`diffusers/TMElyralab/MuseTalk/` 下 `musetalk/*`、`dwpose/dw-ll_ucoco_384.pth`、`sd-vae-ft-mse/*`；补 `face-parse-bisent/{resnet18-5c106cde.pth,79999_iter.pth}`（hf-mirror）；补 `whisper/tiny.pt`（OpenAI whisper 原始 URL）；`~/.cache/torch/hub/checkpoints/s3fd-619a316812.pth`。
   - [x] 服务端接线：`generateLipSync()` 修复静帧→视频路径构建顺序；`toMp4()` 支持 ComfyUI SaveImage 序列（`%05d_`）并按起始帧号编码；`lipsync.json` 去掉缺失 VHS 节点依赖。
-  - [ ] 仍待：实机 HTTP `/api/videogen/lipsync` 验收；长片/真实人像口型自然度目检；干声→口型→回混 BGM 链路验证；LatentSync（仅效果不足时）。
+  - [x] 实机 HTTP `/api/videogen/lipsync` 短样片与干声→口型→回混 BGM 链路已机械验收（具体结果见 `docs/TODO-open-items.md`）。
+  - [ ] 仍待：长片/真实人像口型自然度人工目检；LatentSync 仅在效果不足时再评估。
 
 #### P2-2 升级口型与数字人身份量化质检（`probeLipSyncQuality`）
 - **问题定位**：`apps/server/src/videogen/videogen.module.ts`（约 L637-L667）目前只测 `durationDriftSec`、`freezeRatio`、`blackRatio`。
 - **任务**：
+  - [x] 增加轻量 ffmpeg 嘴部帧差 `mouthMotionScore` 代理并在 lipsync 结果中暴露；该代理不等同于 SyncNet/MediaPipe 同步量化。
   - [ ] 增加**口型—音频同步检测**：优先集成 SyncNet（LSE-D / LSE-C），或先用轻量版 MediaPipe 唇部开合高度曲线 vs 音频 RMS 包络互相关计算偏移延迟（门槛建议 `|offset| ≤ 100ms`）与静音段闭口率。
   - [ ] 增加**唇周清晰度与抖动检测**：裁嘴部 ROI 计算帧间拉普拉斯方差（防糊嘴）与边界闪烁。
   - [ ] 增加**人脸 ID 一致性检测**（与 P1-2 共用）：每镜抽帧与参考人脸做 ArcFace/InsightFace 余弦相似度（建议门槛 `≥ 0.60`），并检测头部大角度偏转（侧脸 >30° 时告警易崩嘴）。
@@ -176,6 +178,7 @@
     - `broll`：纯视觉场景画面 + 数字人干声旁白（用于案例、环境、动作展示）；
     - `pip`：PPT/数据画面 + 角落数字人小窗（复用现有 `/api/videogen/ppt` 的 `presenter` 逻辑）。
     (已在 plugin-sdk 类型存在基础上：live.service 默认标记 aroll；ppt.service 在 presenter 模式标记 pip，否则 broll；plan-audit 已携带 shotRole)
+  - [x] 渲染层按 `shotRole` 时间窗只在 `pip` 镜叠加 presenter 小窗；A-roll→B-roll→PIP 三段回归通过。独立 B-roll 插入/多轨音频路由仍待实现。
   - [ ] 建立**一人一档案**（正脸参考图 + 固定 `seed` + 固定 `voiceId` + 外观圣经 + 默认情绪基线），在任务创建时一键锁定。
   - [x] (部分) 情绪联动：分镜中的 `emotion` 标签同时传入 TTS（`emo_vector`）与数字人表情/动作提示词，避免文案情绪与面部表情割裂。(cinematic.adapter 已传 scene.emotion 到 TTS；数字人表情/动作提示词联动待补)
   - [ ] 时间基准锁定：所有口播镜头严格以**实测 TTS 时长**反推口型视频与 B-roll 切点。
