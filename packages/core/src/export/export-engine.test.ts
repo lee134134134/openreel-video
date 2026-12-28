@@ -309,6 +309,60 @@ describe("ExportEngine", () => {
     });
   });
 
+  describe("audio export progress", () => {
+    it("reports incremental progress while rendering a long timeline in chunks", async () => {
+      const makeBuffer = (length: number, channels: number) => {
+        const channelData = Array.from(
+          { length: channels },
+          () => new Float32Array(length),
+        );
+        return {
+          length,
+          numberOfChannels: channels,
+          getChannelData: (channel: number) => channelData[channel],
+        };
+      };
+      vi.stubGlobal(
+        "OfflineAudioContext",
+        class {
+          createBuffer(channels: number, length: number) {
+            return makeBuffer(length, channels);
+          }
+        },
+      );
+      mockRenderAudio.mockImplementation(async (_project, _startTime, duration) => ({
+        buffer: makeBuffer(Math.ceil(duration * 44_100), 1),
+      }) as never);
+      await exportEngine.initialize();
+
+      const project = createMockProject({
+        timeline: createMockTimeline({
+          tracks: [
+            createMockTrack({
+              clips: [createMockClip({ duration: 35, outPoint: 35 })],
+            }),
+          ],
+        }),
+      });
+      const generator = exportEngine.exportAudio(project, {
+        format: "mp3",
+        sampleRate: 44_100,
+        channels: 1,
+      });
+      const progress: number[] = [];
+      let next = await generator.next();
+      while (!next.done) {
+        progress.push(next.value.progress);
+        if (next.value.phase === "encoding") break;
+        next = await generator.next();
+      }
+      await generator.return({ success: false });
+
+      expect(mockRenderAudio).toHaveBeenCalledTimes(3);
+      expect(progress).toEqual([0, 1 / 6, 1 / 3, 0.5, 0.5]);
+    });
+  });
+
   describe("singleton pattern", () => {
     it("should return same instance from getExportEngine", () => {
       const engine1 = getExportEngine();

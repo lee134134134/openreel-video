@@ -1,6 +1,9 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import OpenCC from "opencc-js";
 import { run } from "../render/ffmpeg.utils";
+
+const traditionalToSimplified = OpenCC.Converter({ from: "t", to: "cn" });
 
 export interface TextVerifyResult {
   ok: boolean;
@@ -51,7 +54,9 @@ export function normalizeForCompare(text: string): string {
 
 /** Map pronunciation-table expansions back to canonical tokens so ASR comparison avoids false misses. */
 export function normalizePronunciationEquivalence(text: string): string {
-  return normalizeForCompare(text)
+  // Local Whisper can return Traditional Chinese even when the source script
+  // is Simplified. Canonicalize both sides before character-level comparison.
+  return normalizeForCompare(traditionalToSimplified(String(text ?? "")))
     .replace(/大语言模型/g, "llm")
     .replace(/智能体/g, "agent");
 }

@@ -13,6 +13,12 @@ describe("pronunciation equivalence and critical tokens", () => {
     expect(textSimilarity("这是大语言模型测试", "这是LLM测试")).toBe(1);
   });
 
+  it("normalizes Traditional Chinese ASR output before comparing with Simplified source text", () => {
+    const expected = "比如数据库访问必须经过仓库层，也就是Repository层。";
+    const transcript = "比如數據庫訪問必須經過倉庫層,也就是Repository層。";
+    expect(textSimilarity(expected, transcript)).toBe(1);
+  });
+
   it("flags missing multi-digit numbers", () => {
     expect(checkCriticalTokens("2026年目标720p输出", "2026年目标720p输出")).toEqual([]);
     expect(checkCriticalTokens("2026年目标720p输出", "二零二五年目标高清输出")).toEqual(["2026", "720"]);

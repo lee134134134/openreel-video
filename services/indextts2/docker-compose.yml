@@ -37,6 +37,7 @@ services:
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
     volumes:
+      - ./serve.py:/app/serve.py:ro
       - ./checkpoints:/models
       - ./samples:/samples:ro
       - ./voices:/voices:ro

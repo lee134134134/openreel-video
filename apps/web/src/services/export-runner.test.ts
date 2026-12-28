@@ -485,6 +485,21 @@ describe("useExportRunner showSavePicker fallback", () => {
     expect(click).toHaveBeenCalledTimes(1);
   });
 
+  it("falls back to download when a remote view cannot open its file picker", async () => {
+    win.showSaveFilePicker = vi.fn().mockRejectedValue(
+      new DOMException(
+        "This page's file picker can't open from a remote view",
+        "NotAllowedError",
+      ),
+    );
+
+    const writable = await createDownloadWritable("Voiceover.mp3", "audio/mpeg");
+    await writeBlobToWritable(fakeBlob([new Uint8Array([1, 2, 3])]), writable);
+
+    expect(createObjectURL).toHaveBeenCalledOnce();
+    expect(click).toHaveBeenCalledOnce();
+  });
+
   it("streams to an OPFS temp file (not memory) when the picker is blocked", async () => {
     win.showSaveFilePicker = vi
       .fn()

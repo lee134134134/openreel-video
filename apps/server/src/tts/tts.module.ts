@@ -90,6 +90,8 @@ interface TtsJobRecord {
   chunkTotal?: number;
   /** Automatic resume attempts after a network/sleep interruption. */
   attempts?: number;
+  /** Consecutive transient auto-resumes; reset after any segment makes progress. */
+  consecutiveAutoResumes?: number;
   /** Last TTS endpoint that actually served a segment (M6 multi-host observability). */
   lastEndpoint?: string;
   endpointsHit?: string[];
@@ -174,8 +176,14 @@ function scriptDraftKey(projectId?: string): string {
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** How many times a sleep/network-interrupted TTS job resumes by itself. */
-const MAX_TTS_AUTO_RESUME = Math.max(0, Number(process.env.INDEXTTS2_MAX_AUTO_RESUME ?? 3) || 0);
+/**
+ * Consecutive network/service interruptions tolerated before surfacing a
+ * retryable failure. Long CPU-TTS jobs can run for hours; a few independent
+ * container/socket blips must not exhaust the entire job's retry budget.
+ * The counter resets whenever a segment completes, so a permanently-down
+ * service still terminates after a bounded number of consecutive failures.
+ */
+const MAX_TTS_AUTO_RESUME = Math.max(0, Number(process.env.INDEXTTS2_MAX_AUTO_RESUME ?? 8) || 0);
 
 /** Errors that mean "the machine slept / the local service blipped", not "bad input". */
 function isTransientTtsError(message: string): boolean {
@@ -1080,6 +1088,67 @@ export class TtsController implements OnModuleInit {
     return this.jobView(job);
   }
 
+  /**
+   * Explicitly merge reviewed, completed segment jobs into one downloadable
+   * MP3. This endpoint deliberately does not attach the result to a project
+   * timeline or publish it.
+   */
+  @Post("script/segments/merge")
+  async mergeReviewedSegments(
+    @Body() body: { projectId?: string; jobIds?: string[] },
+  ): Promise<{ url: string; uploadId: string; durationSec: number; filename: string }> {
+    const projectId = String(body?.projectId ?? "").trim();
+    const ids = Array.isArray(body?.jobIds) ? body.jobIds.map((id) => String(id).trim()) : [];
+    if (!projectId || ids.length < 1 || ids.length > 200 || ids.some((id) => !id)) {
+      throw new BadRequestException("projectId 和 1–200 个分段任务 id 为必填项");
+    }
+    const files: string[] = [];
+    for (const id of ids) {
+      const job = this.jobs.get(id);
+      if (!job || job.status !== "done" || !job.uploadId) {
+        throw new BadRequestException("所有分段必须先完成配音后才能合并");
+      }
+      if (job.projectId !== projectId) {
+        throw new BadRequestException("分段任务不属于当前工作区");
+      }
+      const upload = await this.storage.get(job.uploadId);
+      const resolved = path.resolve(upload.path);
+      const uploadRoot = path.resolve(this.storage.uploadDir() + path.sep);
+      if (!resolved.startsWith(uploadRoot) || !fs.existsSync(resolved)) {
+        throw new BadRequestException("分段音频文件不存在或路径无效");
+      }
+      files.push(resolved);
+    }
+
+    const dir = this.storage.uploadDir();
+    this.storage.ensureDir(dir);
+    const id = crypto.randomUUID();
+    const listPath = path.join(dir, `${id}-segments.txt`);
+    const outputPath = path.join(dir, `${id}.mp3`);
+    const quoteConcatPath = (value: string): string => `'${value.replace(/'/g, "'\\''")}'`;
+    fs.writeFileSync(listPath, files.map((file) => `file ${quoteConcatPath(file)}`).join("\n"), "utf8");
+    try {
+      await run(
+        ["-y", "-f", "concat", "-safe", "0", "-i", listPath, "-vn", "-c:a", "libmp3lame", "-b:a", "192k", outputPath],
+        { command: process.env.FFMPEG_PATH || "ffmpeg", timeoutSec: 600 },
+      );
+      if (!fs.existsSync(outputPath)) throw new Error("FFmpeg 未生成合并音频");
+      const durationSec = await probeVideoDurationUse(process.env.FFPROBE_PATH || "ffprobe", outputPath);
+      const upload = await this.storage.register(outputPath, path.basename(outputPath), "tts", fs.statSync(outputPath).size);
+      return {
+        url: `/api/files/uploads/${encodeURIComponent(path.basename(outputPath))}`,
+        uploadId: upload.id,
+        durationSec,
+        filename: path.basename(outputPath),
+      };
+    } catch (err) {
+      fs.rmSync(outputPath, { force: true });
+      throw new BadRequestException(`合并分段音频失败：${String((err as Error)?.message ?? err)}`);
+    } finally {
+      fs.rmSync(listPath, { force: true });
+    }
+  }
+
   /** Per-segment audit trail persisted in PostgreSQL (quality metrics, status). */
   @Get("jobs/:id/segments")
   async jobSegments(@Param("id") id: string): Promise<unknown> {
@@ -1225,13 +1294,14 @@ export class TtsController implements OnModuleInit {
         } else if (
           job.status === "failed" &&
           job.input &&
-          (job.attempts ?? 0) < MAX_TTS_AUTO_RESUME &&
+          (job.consecutiveAutoResumes ?? job.attempts ?? 0) < MAX_TTS_AUTO_RESUME &&
           isTransientTtsError(job.error ?? "")
         ) {
           // Sleep/wake or a TTS container restart can surface as a failed
           // request. The chunk cache keeps completed work, so resume instead
           // of making the user press retry.
           job.status = "queued";
+          job.consecutiveAutoResumes ??= job.attempts ?? 0;
           job.startedAt = undefined;
           job.finishedAt = undefined;
         }
@@ -1318,6 +1388,7 @@ export class TtsController implements OnModuleInit {
         job.chunkDone = done;
         job.chunkTotal = total;
         job.progress = total > 0 ? Math.max(0, Math.min(0.99, done / total)) : undefined;
+        if (done > 0) job.consecutiveAutoResumes = 0;
         const now = Date.now();
         // Throttle disk writes: a 25k script is ~30 chunks, each carrying the
         // full input text in the persisted record.
@@ -1369,14 +1440,20 @@ export class TtsController implements OnModuleInit {
           job.error = undefined;
           job.finishedAt = Date.now();
         }
-      } else if (isTransientTtsError(message) && (job.attempts ?? 0) < MAX_TTS_AUTO_RESUME) {
+      } else if (
+        isTransientTtsError(message) &&
+        (job.consecutiveAutoResumes ?? 0) < MAX_TTS_AUTO_RESUME
+      ) {
         // Keep the job queued (not failed): a restart, sleep/wake or TTS
-        // container blip should continue the same long script.
+        // container blip should continue the same long script. Count only
+        // consecutive interruptions: completed segment progress replenishes
+        // this budget, while a persistent outage still fails after the cap.
+        job.consecutiveAutoResumes = (job.consecutiveAutoResumes ?? 0) + 1;
         job.status = "queued";
-        job.error = `自动续跑（${job.attempts}/${MAX_TTS_AUTO_RESUME}）：${message}`;
+        job.error = `自动续跑（连续中断 ${job.consecutiveAutoResumes}/${MAX_TTS_AUTO_RESUME}）：${message}`;
         job.startedAt = undefined;
         job.finishedAt = undefined;
-        const delay = Math.min(30_000, 2_000 * 2 ** Math.max(0, (job.attempts ?? 1) - 1));
+        const delay = Math.min(30_000, 2_000 * 2 ** Math.max(0, job.consecutiveAutoResumes - 1));
         setTimeout(() => this.enqueue(id), delay);
       } else {
         job.status = "failed";
@@ -1397,7 +1474,9 @@ export class TtsController implements OnModuleInit {
 
   /** Keep the newest finished jobs; running/queued ones are never dropped. */
   private pruneJobs(): void {
-    const MAX_JOBS = 20;
+    // Keep enough completed single-take jobs alive for a reviewed script to
+    // merge even when it contains many short paragraphs.
+    const MAX_JOBS = 250;
     if (this.jobs.size <= MAX_JOBS) return;
     const finished = [...this.jobs.values()]
       .filter((job) => job.status === "done" || job.status === "failed" || job.status === "cancelled")

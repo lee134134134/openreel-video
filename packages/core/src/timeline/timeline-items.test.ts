@@ -157,6 +157,17 @@ describe("universal timeline item model", () => {
     expect(trackHasVisualItems(mixedTrackProject, "mixed")).toBe(true);
   });
 
+  it("recognizes audio blobs in projects with stale negative probe metadata", () => {
+    const staleAudio = {
+      ...media("legacy-audio", "image", false, false),
+      blob: new Blob(["audio"], { type: "audio/wav" }),
+    };
+
+    expect(getMediaItemCapabilities(staleAudio)).toMatchObject({
+      audio: true,
+    });
+  });
+
   it("renders lower timeline tracks first and keeps index zero on top", () => {
     const top = { ...track, id: "top", hidden: false };
     const hidden = { ...track, id: "hidden", hidden: true };

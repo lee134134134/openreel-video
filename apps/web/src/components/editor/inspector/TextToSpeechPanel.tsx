@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Mic,
   Loader2,
-  Volume2,
   Sparkles,
   AlertTriangle,
   FileText,
@@ -51,6 +50,7 @@ import { toast } from "../../../stores/notification-store";
 import { MediaReviewPanel } from "../ai-studio/MediaReviewPanel";
 import { copyTextToClipboard, formatReviewTimecode } from "../ai-studio/media-review-format";
 import type { ElevenLabsVoice } from "./tts-types";
+import { ReviewedTtsSegments } from "./ReviewedTtsSegments";
 
 /** Fixed spoken-script target: standard/natural speaking pace, ~5,000
  * characters (about 20 minutes of Chinese speech). There is only one mode. */
@@ -127,7 +127,6 @@ export const TextToSpeechPanel: React.FC = () => {
   const [oralMode, setOralMode] = useState<OralMode>("audio");
   const [bgmMood, setBgmMood] = useState<"calm" | "uplifting" | "cinematic">("calm");
   const [emotion, setEmotion] = useState("warm");
-  const [autoInsert, setAutoInsert] = useState(true);
   const [creatingDigital, setCreatingDigital] = useState(false);
   const [digitalMsg, setDigitalMsg] = useState<string | null>(null);
   const [textIntegrity, setTextIntegrity] = useState<string[]>([]);
@@ -312,7 +311,6 @@ export const TextToSpeechPanel: React.FC = () => {
     successMsg,
     audioRef,
     getSelectedVoiceName,
-    generateSpeech,
     togglePlayback,
     handleAudioEnded,
     saveToMedia,
@@ -344,7 +342,9 @@ export const TextToSpeechPanel: React.FC = () => {
     clearTextOnSave: false,
     // Long-form jobs run server-side; keep polling after the panel unmounts.
     abortOnUnmount: false,
-    autoAddToTimeline: autoInsert && oralMode !== "digital",
+    // Audio generated from this panel is deliberately kept out of the editor
+    // timeline; reviewed segment audio is merged only on explicit request.
+    autoAddToTimeline: false,
     onGenerationMeta: (meta) => {
       setGenerationWarnings(Array.isArray(meta.warnings) ? meta.warnings : []);
       setLastCues(Array.isArray(meta.cues) ? meta.cues : []);
@@ -564,14 +564,6 @@ export const TextToSpeechPanel: React.FC = () => {
     }
   };
 
-  const generateDisabled =
-    isGenerating ||
-    Boolean(activeTtsJob) ||
-    isOralizing ||
-    !text.trim() ||
-    !selectedVoice ||
-    !hasLocalTts;
-
   const resolveAudioContext = useCallback((timeSec: number) => {
     if (lastCues.length > 0) {
       const hit = lastCues.find((cue) => timeSec >= cue.startTime && timeSec <= cue.endTime)
@@ -707,16 +699,9 @@ export const TextToSpeechPanel: React.FC = () => {
             ))}
           </select>
         </label>
-        <label className="flex items-center gap-1.5 text-[9px] text-fg-2">
-          <input
-            type="checkbox"
-            aria-label="生成后自动入时间线并生成时间戳字幕"
-            checked={autoInsert}
-            disabled={oralMode === "digital"}
-            onChange={(event) => setAutoInsert(event.target.checked)}
-          />
-          生成后自动入配音轨并生成时间戳字幕
-        </label>
+        <Text type="supporting" color="secondary" className="block text-[9px]">
+          分段审核完成后才手动合并；本页不会自动把音频加入配音轨或发布。
+        </Text>
         {lastCues.length > 0 && (
           <Text type="supporting" color="secondary" className="block text-[9px]">
             最近一次旁白时间戳字幕：{lastCues.length} 条（{formatClock(lastCues[0]?.startTime ?? 0)} – {formatClock(lastCues[lastCues.length - 1]?.endTime ?? 0)}）
@@ -968,31 +953,11 @@ export const TextToSpeechPanel: React.FC = () => {
           className="w-full"
         />
       ) : (
-        <Button
-          label={
-            activeTtsJob
-              ? activeTtsJob.status === "queued"
-                ? "排队中…"
-                : "生成中…"
-              : isGenerating
-                ? "生成中…"
-                : autoInsert
-                  ? "生成语音并自动入时间线"
-                  : "生成语音（后台分段合成）"
-          }
-          icon={
-            isGenerating || activeTtsJob ? (
-              <Loader2 size={14} className="animate-spin" aria-hidden />
-            ) : (
-              <Volume2 size={14} aria-hidden />
-            )
-          }
-          variant="primary"
-          size="md"
-          onClick={generateSpeech}
-          isDisabled={generateDisabled}
-          isLoading={isGenerating || Boolean(activeTtsJob)}
-          className="w-full"
+        <ReviewedTtsSegments
+          script={text}
+          voiceId={selectedVoice}
+          emotion={emotion}
+          bgmMood={oralMode === "audio-bgm" ? bgmMood : undefined}
         />
       )}
 

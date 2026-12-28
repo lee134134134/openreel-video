@@ -91,6 +91,9 @@ function mediaHasVideo(mediaItem: MediaItem | undefined): boolean {
 
 function mediaHasAudio(mediaItem: MediaItem | undefined): boolean {
   if (!mediaItem) return false;
+  // The blob MIME type is positive evidence even for older projects whose
+  // persisted probe metadata incorrectly recorded hasAudio=false.
+  if (mediaItem.blob?.type.startsWith("audio/")) return true;
   if (typeof mediaItem.metadata.hasAudio === "boolean") {
     return mediaItem.metadata.hasAudio;
   }

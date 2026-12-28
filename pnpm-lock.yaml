@@ -275,6 +275,9 @@ importers:
       multer:
         specifier: ^2.0.2
         version: 2.5.0
+      opencc-js:
+        specifier: ^1.4.2
+        version: 1.4.2
       pg:
         specifier: ^8.13.1
         version: 8.23.1
@@ -600,6 +603,9 @@ importers:
       '@ffmpeg/util':
         specifier: ^0.12.2
         version: 0.12.2
+      '@mediabunny/mp3-encoder':
+        specifier: 1.25.3
+        version: 1.25.3(mediabunny@1.25.3)
       '@mediapipe/tasks-vision':
         specifier: ^0.10.35
         version: 0.10.35
@@ -2133,6 +2139,11 @@ packages:
   '@malept/flatpak-bundler@0.4.0':
     resolution: {integrity: sha512-9QOtNffcOF/c1seMCDnjckb3R9WHcG34tky+FHpNKKCW0wc/scYLwMtO+ptyGUfMW0/b/n4qRiALlaFHc9Oj7Q==}
     engines: {node: '>= 10.0.0'}
+
+  '@mediabunny/mp3-encoder@1.25.3':
+    resolution: {integrity: sha512-b4PPRQOKd1yTyhJVMSJXVTcWzqux3INjnoy9cHcsR233/7hSMty61yn0FwQJAOKds7p7cZLg5oSwIZZ6gUxeuw==}
+    peerDependencies:
+      mediabunny: ^1.0.0
 
   '@mediapipe/tasks-vision@0.10.35':
     resolution: {integrity: sha512-HOvadwVRE6JC+45nyYhmnywnr5h/J8KZvOeUNVOG9q/0875pZgItznFB9bRTvLc264YSJqiZ1NsIpCStJw/egg==}
@@ -6167,6 +6178,9 @@ packages:
   openapi-types@12.1.3:
     resolution: {integrity: sha512-N4YtSYJqghVu4iek2ZUvcN/0aqH1kRDuNqzcycDxhOUpg7GdvLa2F3DgS6yBNhInhv2r/6I0Flkn7CqL8+nIcw==}
 
+  opencc-js@1.4.2:
+    resolution: {integrity: sha512-EdcspgdROiCCZDM+jZR6Pa670xW+EW2QhctPBQ8gRjg6lrx4IHEl+2s+kt5izk/TkxVRgdWuFgaGkaEdIUfdaw==}
+
   optionator@0.9.4:
     resolution: {integrity: sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g==}
     engines: {node: '>= 0.8.0'}
@@ -8986,6 +9000,10 @@ snapshots:
       tmp-promise: 3.0.3
     transitivePeerDependencies:
       - supports-color
+
+  '@mediabunny/mp3-encoder@1.25.3(mediabunny@1.25.3)':
+    dependencies:
+      mediabunny: 1.25.3
 
   '@mediapipe/tasks-vision@0.10.35': {}
 
@@ -13299,6 +13317,8 @@ snapshots:
       - encoding
 
   openapi-types@12.1.3: {}
+
+  opencc-js@1.4.2: {}
 
   optionator@0.9.4:
     dependencies:

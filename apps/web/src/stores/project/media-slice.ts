@@ -143,7 +143,13 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
         }
 
         const hasVideo = processedMedia.metadata.hasVideo || desktopProbe?.hasVideo || false;
-        const hasAudio = processedMedia.metadata.hasAudio || desktopProbe?.hasAudio || false;
+        // Audio generated in-browser can be valid audio/* even when the media
+        // decoder cannot probe its stream metadata. Keep it as an audio asset
+        // so timeline capability checks and the realtime scheduler can play it.
+        const hasAudio =
+          processedMedia.metadata.hasAudio ||
+          desktopProbe?.hasAudio ||
+          file.type.startsWith("audio/");
         let mediaType: "video" | "audio" | "image";
         if (file.type.startsWith("image/")) {
           mediaType = "image";
@@ -192,7 +198,7 @@ export function createMediaSlice(set: Set, get: Get): MediaSlice {
             audioTrackCount: processedMedia.metadata.audioTrackCount,
             fileSize: desktopProbe?.fileSize || file.size,
             hasVideo: processedMedia.metadata.hasVideo,
-            hasAudio: processedMedia.metadata.hasAudio,
+            hasAudio,
           },
           thumbnailUrl,
           waveformData: processedMedia.waveformData?.peaks || (cachedWaveformPeaks ? new Float32Array(cachedWaveformPeaks) : null),

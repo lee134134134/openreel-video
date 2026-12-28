@@ -44,6 +44,7 @@ import subprocess
 import tempfile
 import threading
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -126,6 +127,9 @@ class TtsBody(BaseModel):
     emotionPromptWav: str | None = None
     # Reserved/informational: IndexTTS-2.5 controls timbre/emotion via promptWav/emo_vector.
     style: str | None = None
+    # Strict article-narration policy. Omit both fields only for legacy callers.
+    lang: Literal["ZH"] | None = None
+    engine: Literal["index"] | None = None
 
 
 class VerifyBody(BaseModel):
@@ -660,7 +664,10 @@ def synthesize_index(
     style_degree: float | None,
     prompt_wav: str | None,
     emotion_prompt_wav: str | None = None,
+    lang: str | None = None,
 ) -> str:
+    if lang is not None and lang != "ZH":
+        raise ValueError("IndexTTS严格普通话策略仅允许lang=ZH")
     model = index_model()
     reference = resolve_reference(prompt_wav)
     if not reference:
@@ -735,7 +742,7 @@ def synthesize_index(
         "spk_audio_prompt": reference,
         "text": spoken,
         "output_path": out_wav,
-        "lang": (env("LANG", "ZH") or "ZH").strip(),
+        "lang": (lang or env("LANG", "ZH") or "ZH").strip(),
         "duration_factor": 1.0 / max(0.5, min(2.0, tempo)),
         "emo_vector": None if emotion_reference else emo_vector,
         "emo_audio_prompt": emotion_reference,
@@ -852,13 +859,15 @@ def synthesize(
     style_degree: float | None = None,
     prompt_wav: str | None = None,
     emotion_prompt_wav: str | None = None,
+    lang: str | None = None,
+    engine: str | None = None,
 ) -> str:
     if not _generation_lock.acquire(blocking=False):
         raise BusyError("配音服务正忙（上一段仍在生成），请稍后重试或缩短文本")
     try:
         return _synthesize_engine(
             text, out_wav, speed, voice_id, emotion, style_degree, prompt_wav,
-            emotion_prompt_wav,
+            emotion_prompt_wav, lang, engine,
         )
     finally:
         _generation_lock.release()
@@ -873,21 +882,27 @@ def _synthesize_engine(
     style_degree: float | None = None,
     prompt_wav: str | None = None,
     emotion_prompt_wav: str | None = None,
+    lang: str | None = None,
+    requested_engine: str | None = None,
 ) -> str:
+    if (lang is None) != (requested_engine is None):
+        raise ValueError("严格TTS策略必须同时指定lang=ZH和engine=index")
+    if requested_engine is not None and (lang != "ZH" or requested_engine != "index"):
+        raise ValueError("严格TTS策略仅支持lang=ZH和engine=index")
     # Voice asset convention: `services/indextts2/voices/<voiceId>.wav`
     # (or INDEXTTS2_VOICE_MAP in the server adapter) resolves to a promptWav.
     if voice_id and not prompt_wav:
         voice_ref = resolve_voice_file(voice_id)
         if voice_ref:
             prompt_wav = voice_ref
-    engine = (env("ENGINE", "auto") or "auto").strip().lower()
+    engine = (requested_engine or env("ENGINE", "auto") or "auto").strip().lower()
     if engine in ("index", "indextts2", "index-tts2", "real"):
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav, lang)
     if engine in ("say", "macos"):
         return synthesize_say(text, out_wav, speed, emotion, style_degree)
     # auto: indexTTS2 when installed, otherwise the say fallback.
     if index_available():
-        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav)
+        return synthesize_index(text, out_wav, speed, emotion, style_degree, prompt_wav, emotion_prompt_wav, lang)
     return synthesize_say(text, out_wav, speed, emotion, style_degree)
 
 
@@ -924,6 +939,11 @@ def tts(body: TtsBody):
     text = (body.text or "").strip()
     if not text:
         return JSONResponse({"error": "text 不能为空"}, status_code=400)
+    if (body.lang is None) != (body.engine is None):
+        return JSONResponse(
+            {"error": "严格TTS策略必须同时指定lang=ZH和engine=index"},
+            status_code=422,
+        )
     speed = float(body.speed or 1.0)
     with tempfile.TemporaryDirectory(prefix="indextts2-") as td:
         out_wav = os.path.join(td, "out.wav")
@@ -939,6 +959,8 @@ def tts(body: TtsBody):
                 body.styleDegree,
                 body.promptWav,
                 body.emotionPromptWav,
+                body.lang,
+                body.engine,
             )
 
         try:

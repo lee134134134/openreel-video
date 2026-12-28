@@ -61,10 +61,12 @@ describe("useTtsActions auto timeline insertion", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     audioState.generatedAudio = null;
+    audioState.audioUrl = null;
     audioState.setGeneratedAudio = vi.fn((blob: Blob | null, uploadId?: string | null) => {
       audioState.generatedAudio = blob;
       audioState.uploadId = uploadId ?? null;
     });
+    audioState.markAudioSaved = vi.fn(() => { audioState.isAudioSaved = true; });
     audioState.clearAudio = vi.fn(() => { audioState.generatedAudio = null; });
     refillVoiceoverMock.mockResolvedValue({ success: true, mediaId: "m1", clipId: "c1" });
     refillSubtitleMock.mockResolvedValue({ success: true, count: 2 });
@@ -119,7 +121,42 @@ describe("useTtsActions auto timeline insertion", () => {
       { text: "第二句。", startTime: 7, endTime: 10 },
     ]);
     expect(projectState.forceSave).toHaveBeenCalled();
+    expect(audioState.markAudioSaved).toHaveBeenCalledOnce();
+    expect(audioState.clearAudio).not.toHaveBeenCalled();
+    expect(result.current.hasUnsavedAudio).toBe(false);
     expect(result.current.successMsg).toContain("2 条时间戳字幕");
     expect(setError.mock.calls.every(([value]) => value === null)).toBe(true);
+  });
+
+  it("reports a rejected browser audio playback instead of showing a false playing state", async () => {
+    audioState.audioUrl = "blob:generated-audio";
+    vi.spyOn(HTMLMediaElement.prototype, "load").mockImplementation(() => {});
+    const setError = vi.fn();
+    const { result } = renderHook(() =>
+      useTtsActions({
+        selectedVoice: "女声1",
+        text: "试听音频。",
+        allVoices: [],
+        favoriteVoices: [],
+        setText: vi.fn(),
+        setError,
+      }),
+    );
+    const play = vi.fn().mockRejectedValue(new Error("NotSupportedError"));
+    result.current.audioRef.current = {
+      play,
+      pause: vi.fn(),
+      load: vi.fn(),
+      set src(_value: string) {},
+    } as unknown as HTMLAudioElement;
+
+    await act(async () => {
+      result.current.togglePlayback();
+      await Promise.resolve();
+    });
+
+    expect(play).toHaveBeenCalledOnce();
+    expect(result.current.isPlaying).toBe(false);
+    expect(setError).toHaveBeenCalledWith(expect.stringContaining("NotSupportedError"));
   });
 });

@@ -281,8 +281,9 @@ const MP3_BITRATE = "192k";
  * processing changes so old cache entries miss. v3: prosody pass (enumeration
  * grouping, mixed-language spacing) + tail-safe mastering in the service.
  * v4: the reference voice is part of the cache identity (a swapped voice file
- * at the same path must not replay segments of the old timbre). */
-const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v4";
+ * at the same path must not replay segments of the old timbre).
+ * v5: explicit language and engine policy is part of the cache identity. */
+const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v5";
 
 function envClamped(name: string, fallback: number, min: number, max: number): number {
   const raw = Number(process.env[name]);
@@ -362,7 +363,9 @@ function cacheIdentity(payload?: Record<string, unknown>): string {
     }
   }
   const revision = process.env.INDEXTTS2_VOICE_REVISION ?? "";
-  return `${CACHE_FORMAT_VERSION}|trim=${silenceTrimFilter() ?? "off"}|ref=${ref}|rev=${revision}`;
+  const lang = typeof payload?.lang === "string" ? payload.lang : "legacy";
+  const engine = typeof payload?.engine === "string" ? payload.engine : "legacy";
+  return `${CACHE_FORMAT_VERSION}|lang=${lang}|engine=${engine}|trim=${silenceTrimFilter() ?? "off"}|ref=${ref}|rev=${revision}`;
 }
 
 /**
@@ -696,6 +699,10 @@ export class IndexTts2Adapter implements TtsAdapter {
     if (!chunks.length) throw new Error("indexTTS2: 文本为空");
 
     const payload = {
+      // Article narration is Mandarin-only and must never silently use macOS
+      // say as a fallback. These fields are part of the chunk cache key.
+      lang: "ZH",
+      engine: "index",
       voiceId: options.voiceId || "default",
       speed: options.speed ?? defaultSpeed(),
       // 口语化、松弛自然、轻微日常对话感、语气平实不夸张

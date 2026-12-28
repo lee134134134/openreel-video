@@ -105,6 +105,42 @@ export interface TtsJobSegments {
   segments: TtsJobSegment[];
 }
 
+export interface ReviewedSegmentJob {
+  id: string;
+  status: "queued" | "running" | "done" | "failed" | "cancelled";
+  url?: string;
+  uploadId?: string;
+  durationSec?: number;
+  error?: string;
+}
+
+export async function createReviewedSegmentJob(input: {
+  text: string;
+  projectId: string;
+  voiceId: string;
+  emotion?: string;
+  bgmMood?: string;
+}): Promise<{ id: string }> {
+  return apiRequest<{ id: string }>("/tts/jobs", {
+    method: "POST",
+    body: JSON.stringify({ ...input, adapterId: "indextts2", format: "mp3" }),
+  });
+}
+
+export async function getReviewedSegmentJob(id: string): Promise<ReviewedSegmentJob> {
+  return apiRequest<ReviewedSegmentJob>(`/tts/jobs/${encodeURIComponent(id)}`);
+}
+
+export async function mergeReviewedSegments(input: {
+  projectId: string;
+  jobIds: string[];
+}): Promise<{ url: string; uploadId: string; durationSec: number; filename: string }> {
+  return apiRequest("/tts/script/segments/merge", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
 /** Per-segment ledger for a background TTS job (cache hits + failed reasons). */
 export async function getTtsJobSegments(id: string): Promise<TtsJobSegments> {
   return apiRequest<TtsJobSegments>(`/tts/jobs/${encodeURIComponent(id)}/segments`);

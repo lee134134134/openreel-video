@@ -117,6 +117,7 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
   useEffect(() => {
     if (audioRef.current && audioUrl) {
       audioRef.current.src = audioUrl;
+      audioRef.current.load();
     }
   }, [audioUrl]);
 
@@ -245,7 +246,9 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
           );
         }
         await forceSave();
-        storeClearAudio();
+        // Keep the generated blob alive for immediate review/playback and mark
+        // it saved because the audio is now persisted on the project timeline.
+        storeMarkSaved();
         dropAudioLink();
         if (clearTextOnSave) setText("");
         setSuccessMsg(
@@ -275,15 +278,16 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     generateWithLocalTts,
     setError,
     storeSetAudio,
+    storeMarkSaved,
     project?.id,
     persistAudioLink,
     autoAddToTimeline,
     onGenerationMeta,
     getSelectedVoiceName,
     forceSave,
-    storeClearAudio,
     dropAudioLink,
     setText,
+    clearTextOnSave,
   ]);
 
   const togglePlayback = useCallback(() => {
@@ -293,10 +297,15 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
       audioRef.current.pause();
       setIsPlaying(false);
     } else {
-      audioRef.current.play();
-      setIsPlaying(true);
+      setError(null);
+      void audioRef.current.play().then(() => {
+        setIsPlaying(true);
+      }).catch((err: unknown) => {
+        setIsPlaying(false);
+        setError(err instanceof Error ? `音频播放失败：${err.message}` : "音频播放失败，请重新生成或下载音频检查文件。");
+      });
     }
-  }, [isPlaying, audioUrl]);
+  }, [isPlaying, audioUrl, setError]);
 
   const handleAudioEnded = useCallback(() => {
     setIsPlaying(false);

@@ -510,10 +510,21 @@ describe("IndexTts2Adapter", () => {
 
   it("maps each voice to its own reference wav, explicit promptWav first", async () => {
     workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
-    const sent: Array<{ promptWav?: string; emotionPromptWav?: string }> = [];
+    const sent: Array<{ promptWav?: string; emotionPromptWav?: string; lang?: string; engine?: string }> = [];
     handler = (_req, res, body) => {
-      const parsed = JSON.parse(body) as { promptWav?: string; emotionPromptWav?: string; text?: string };
-      sent.push({ promptWav: parsed.promptWav, emotionPromptWav: parsed.emotionPromptWav });
+      const parsed = JSON.parse(body) as {
+        promptWav?: string;
+        emotionPromptWav?: string;
+        text?: string;
+        lang?: string;
+        engine?: string;
+      };
+      sent.push({
+        promptWav: parsed.promptWav,
+        emotionPromptWav: parsed.emotionPromptWav,
+        lang: parsed.lang,
+        engine: parsed.engine,
+      });
       res.writeHead(200, { "Content-Type": "audio/wav" });
       res.end(toneWav(Math.max(0.35, String(parsed.text ?? "").length / 15)));
     };
@@ -559,6 +570,8 @@ describe("IndexTts2Adapter", () => {
       expect(sent[sent.length - 1]).toEqual({
         promptWav: "/samples/voices/女声1.wav",
         emotionPromptWav: "/samples/emo-env.wav",
+        lang: "ZH",
+        engine: "index",
       });
 
       await adapter.synthesize(
@@ -568,6 +581,7 @@ describe("IndexTts2Adapter", () => {
         builtinTtsContext,
       );
       expect(sent[sent.length - 1].emotionPromptWav).toBe("/tmp/emo.wav");
+      expect(sent.every((request) => request.lang === "ZH" && request.engine === "index")).toBe(true);
     } finally {
       if (previousMap === undefined) delete process.env.INDEXTTS2_VOICE_MAP;
       else process.env.INDEXTTS2_VOICE_MAP = previousMap;
@@ -581,8 +595,11 @@ describe("IndexTts2Adapter", () => {
     const ledger = new MemoryLedger();
     const adapter = new IndexTts2Adapter({ ledger });
     let succeeded = 0;
+    const policies: Array<{ lang?: string; engine?: string }> = [];
     handler = (req, res, body) => {
-      const text = String((JSON.parse(body) as { text?: string }).text ?? "");
+      const parsed = JSON.parse(body) as { text?: string; lang?: string; engine?: string };
+      policies.push({ lang: parsed.lang, engine: parsed.engine });
+      const text = String(parsed.text ?? "");
       // Simulate an abrupt service disconnect on anything longer than 50 characters.
       if (text.length > 50) {
         req.socket.destroy();
@@ -603,6 +620,8 @@ describe("IndexTts2Adapter", () => {
     expect(fs.existsSync(result.audioPath)).toBe(true);
     // The original chunks were too long; the job continued as smaller pieces.
     expect(succeeded).toBeGreaterThan(1);
+    expect(policies.length).toBeGreaterThan(1);
+    expect(policies.every((policy) => policy.lang === "ZH" && policy.engine === "index")).toBe(true);
     const summary = await ledger.summary();
     expect(summary.failed).toBe(0);
     expect(summary.superseded).toBeGreaterThan(0);

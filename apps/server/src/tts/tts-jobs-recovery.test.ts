@@ -183,6 +183,22 @@ describe("TtsController job recovery", () => {
       created_at: "1970-01-01T00:00:00.001Z",
       updated_at: "1970-01-01T00:00:00.001Z",
     });
+    db.rows.set("too-many-consecutive-interruptions", {
+      id: "too-many-consecutive-interruptions",
+      status: "failed",
+      record: JSON.stringify({
+        id: "too-many-consecutive-interruptions",
+        status: "failed",
+        chars: 2,
+        createdAt: 1,
+        attempts: 12,
+        consecutiveAutoResumes: 8,
+        error: "indexTTS2 服务不可达: socket hang up",
+        input: { text: "你好" },
+      }),
+      created_at: "1970-01-01T00:00:00.001Z",
+      updated_at: "1970-01-01T00:00:00.001Z",
+    });
 
     const controller = makeController(db);
     controller.onModuleInit();
@@ -193,6 +209,7 @@ describe("TtsController job recovery", () => {
     expect(db.rows.get("done-job")?.status).toBe("done");
     expect(db.rows.get("sleep-interrupted")?.status).toBe("queued");
     expect(db.rows.get("permanent-failure")?.status).toBe("failed");
+    expect(db.rows.get("too-many-consecutive-interruptions")?.status).toBe("failed");
   });
 
   it("continues oral-script generation from the saved section checkpoint", async () => {

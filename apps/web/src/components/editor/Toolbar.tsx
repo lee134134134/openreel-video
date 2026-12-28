@@ -40,6 +40,7 @@ type ExportType =
   | "mp4"
   | "prores"
   | "gif"
+  | "mp3"
   | "wav"
   | "4k-master"
   | "4k-prores"
@@ -167,22 +168,28 @@ export const Toolbar: React.FC = () => {
       if (!hasTimelineContent) return;
 
       try {
-        if (type === "wav") {
-          const writable = await showSavePicker(exportFilename(project.name, "wav"), "wav", { delivery: window.openreel?.platform === "desktop" ? "file" : "download" });
+        if (type === "wav" || type === "mp3") {
+          const format = type;
+          const writable = await showSavePicker(
+            exportFilename(project.name, format),
+            format,
+            { delivery: "download" },
+          );
 
           beginExport(writable);
 
           const audioSettings: Partial<AudioExportSettings> = {
-            format: "wav",
+            format,
             sampleRate: 48000,
             channels: 2,
             bitDepth: 24,
+            ...(format === "mp3" ? { bitrate: 320 } : {}),
           };
 
           await runAudioExport(audioSettings, writable);
           markComplete();
           track(AnalyticsEvents.PROJECT_EXPORTED, {
-            format: "wav",
+            format,
             duration: project.timeline?.duration ?? 0,
           });
         } else {
@@ -374,6 +381,12 @@ export const Toolbar: React.FC = () => {
       iconName: "film",
       desc: "1920×1080 - 流畅播放",
       type: "1080p-60",
+    },
+    {
+      label: "仅音频 (MP3)",
+      iconName: "music.note",
+      desc: "MP3 320kbps - 通用播放与分享",
+      type: "mp3",
     },
     {
       label: "仅音频 (WAV)",

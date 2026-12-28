@@ -4,9 +4,11 @@ import { TextToSpeechPanel } from "./TextToSpeechPanel";
 import {
   checkTtsIntegrity,
   cancelOralizeJob,
+  createReviewedSegmentJob,
   createDigitalHumanVideo,
   fetchScriptAudio,
   getOralizeJob,
+  getReviewedSegmentJob,
   getScriptDraft,
   listOralizeJobs,
   listScriptDraftVersions,
@@ -110,13 +112,16 @@ vi.mock("./hooks/useTtsActions", () => ({
 
 vi.mock("../../../services/server-ai/tts", () => ({
   checkTtsIntegrity: vi.fn(),
+  createReviewedSegmentJob: vi.fn(),
   cancelOralizeJob: vi.fn(),
   createDigitalHumanVideo: vi.fn(),
   getScriptDraft: vi.fn(),
   fetchScriptAudio: vi.fn(),
   startOralizeMarkdown: vi.fn(),
   getOralizeJob: vi.fn(),
+  getReviewedSegmentJob: vi.fn(),
   listOralizeJobs: vi.fn(),
+  mergeReviewedSegments: vi.fn(),
   listScriptDraftVersions: vi.fn(),
   restoreScriptDraftVersion: vi.fn(),
   resumeOralizeJob: vi.fn(),
@@ -134,6 +139,8 @@ const saveScriptDraftMock = vi.mocked(saveScriptDraft);
 const fetchScriptAudioMock = vi.mocked(fetchScriptAudio);
 const checkTtsIntegrityMock = vi.mocked(checkTtsIntegrity);
 const createDigitalHumanVideoMock = vi.mocked(createDigitalHumanVideo);
+const createReviewedSegmentJobMock = vi.mocked(createReviewedSegmentJob);
+const getReviewedSegmentJobMock = vi.mocked(getReviewedSegmentJob);
 const listScriptDraftVersionsMock = vi.mocked(listScriptDraftVersions);
 const restoreScriptDraftVersionMock = vi.mocked(restoreScriptDraftVersion);
 
@@ -150,6 +157,7 @@ function deferred<T>() {
 describe("TextToSpeechPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
     useTtsAudioStore.getState().clearAudio();
     ttsJobsState.activeJobs = [];
     ttsJobsState.recentJobs = [];
@@ -165,6 +173,13 @@ describe("TextToSpeechPanel", () => {
     resumeOralizeJobMock.mockResolvedValue({ id: "job-1", status: "queued" });
     checkTtsIntegrityMock.mockResolvedValue({ warnings: [], issues: [], chars: 0 });
     createDigitalHumanVideoMock.mockResolvedValue({ id: "job-digital-12345678", state: "running" });
+    createReviewedSegmentJobMock.mockImplementation(async () => ({ id: `segment-job-${createReviewedSegmentJobMock.mock.calls.length}` }));
+    getReviewedSegmentJobMock.mockImplementation(async (id) => ({
+      id,
+      status: "done",
+      url: `/api/files/uploads/${id}.mp3`,
+      durationSec: 2,
+    }));
     listScriptDraftVersionsMock.mockResolvedValue([]);
     restoreScriptDraftVersionMock.mockResolvedValue({ script: "" });
     ttsVoiceState.voices = [{
@@ -346,8 +361,9 @@ describe("TextToSpeechPanel", () => {
     expect(screen.getByText(/配音进行中/)).toBeInTheDocument();
     expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
     expect(screen.getByLabelText("配音进度 50%")).toBeInTheDocument();
-    // Starting a second job while one is running is blocked.
-    expect(screen.getByRole("button", { name: "生成中…" })).toBeDisabled();
+    // The reviewed-segment workflow is separate from the legacy background-job
+    // card; it must not expose the old automatic whole-script generation action.
+    expect(screen.queryByRole("button", { name: "生成中…" })).not.toBeInTheDocument();
   });
 
   it("shows a warning when the selected voice has no reference audio", async () => {
@@ -365,15 +381,17 @@ describe("TextToSpeechPanel", () => {
     expect(warning).toHaveTextContent("services/indextts2/voices/女声X.wav");
   });
 
-  it("switches oral modes (audio + BGM / digital human) and auto-inserts by default", async () => {
+  it("switches oral modes without automatically inserting reviewed audio into the timeline", async () => {
     getScriptDraftMock.mockResolvedValue({ script: "这是一段用于数字人口播的口播稿。", docName: "doc.md", docSource: "源文档" });
     render(<TextToSpeechPanel />);
     await screen.findByText("这是一段用于数字人口播的口播稿。");
-    expect(ttsActionsState.autoAddToTimeline).toBe(true);
+    expect(ttsActionsState.autoAddToTimeline).toBe(false);
+    expect(screen.getByRole("region", { name: "分段试听与审核" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("生成后自动入时间线并生成时间戳字幕")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "音频 + BGM" }));
     expect(screen.getByLabelText("BGM 风格")).toBeInTheDocument();
-    expect(ttsActionsState.autoAddToTimeline).toBe(true);
+    expect(ttsActionsState.autoAddToTimeline).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "数字人口播" }));
     expect(ttsActionsState.autoAddToTimeline).toBe(false);
@@ -391,6 +409,34 @@ describe("TextToSpeechPanel", () => {
     );
     expect(await screen.findByText(/已创建数字人口播任务/)).toBeInTheDocument();
     expect(screen.getByText(/job-digi/)).toBeInTheDocument();
+  });
+
+  it("regenerates only the selected audio segment using its matching narration text", async () => {
+    const secondTakeText = "第二段原文不要变化。";
+    getScriptDraftMock.mockResolvedValue({
+      script: `第一段文字需要准确重说。\n\n${secondTakeText}`,
+      docName: "doc.md",
+      docSource: "源文档",
+    });
+    render(<TextToSpeechPanel />);
+
+    const firstGenerateButtons = await screen.findAllByRole("button", { name: "按这段文字生成语音" });
+    expect(firstGenerateButtons).toHaveLength(2);
+    fireEvent.click(firstGenerateButtons[1]);
+    await waitFor(() => expect(createReviewedSegmentJobMock).toHaveBeenCalledTimes(1));
+    expect(createReviewedSegmentJobMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: secondTakeText,
+      projectId: "workspace-test",
+    }));
+
+    await screen.findByLabelText("试听第 2 段音频（对应上方文字）");
+    fireEvent.click(screen.getByRole("button", { name: "按这段文字重新生成语音" }));
+    await waitFor(() => expect(createReviewedSegmentJobMock).toHaveBeenCalledTimes(2));
+    expect(createReviewedSegmentJobMock).toHaveBeenLastCalledWith(expect.objectContaining({
+      text: secondTakeText,
+      projectId: "workspace-test",
+    }));
+    expect(createReviewedSegmentJobMock.mock.calls.every(([input]) => input.text === secondTakeText)).toBe(true);
   });
 
   it("shows server text-integrity warnings while editing", async () => {
@@ -450,7 +496,7 @@ describe("TextToSpeechPanel", () => {
       );
       await waitFor(() => expect(useTtsAudioStore.getState().generatedAudio).not.toBeNull());
       expect(useTtsAudioStore.getState().uploadId).toBe("up-1");
-      expect(screen.getByText("已有口播稿")).toBeInTheDocument();
+      expect(screen.getAllByText("已有口播稿").length).toBeGreaterThan(0);
     } finally {
       urlApi.createObjectURL = originalCreate;
       urlApi.revokeObjectURL = originalRevoke;

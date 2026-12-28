@@ -392,10 +392,20 @@ export async function createDownloadWritable(
     } catch (error) {
       if (destinationChosen) throw error;
       const name = error && typeof error === "object" && "name" in error ? String(error.name) : "";
-      if (name === "AbortError") {
+      const message =
+        error && typeof error === "object" && "message" in error
+          ? String(error.message)
+          : "";
+      const blockedByRemoteView = /file picker.*remote view/i.test(message);
+      if (name === "AbortError" && !blockedByRemoteView) {
         throw error;
       }
-      if (!["SecurityError", "NotSupportedError"].includes(name)) throw error;
+      if (
+        !blockedByRemoteView &&
+        !["SecurityError", "NotAllowedError", "NotSupportedError"].includes(name)
+      ) {
+        throw error;
+      }
       console.warn(
         "[export-runner] showSaveFilePicker unavailable; streaming to a downloaded file instead",
         error,
@@ -661,7 +671,7 @@ export function useExportRunner(options: ExportRunnerOptions): UseExportRunner {
         // The WAV path and any WebCodecs export (streamToFile) mux directly to
         // disk through the fs bridge. The native ffmpeg video path writes the
         // file itself via __openreelExportPath, so it gets the no-op stub below.
-        if (ext === "wav" || opts?.streamToFile === true) {
+        if (ext === "wav" || ext === "mp3" || opts?.streamToFile === true) {
           const handleId = await window.openreel.fs.openWrite(chosen);
           let cursor = 0;
           return {

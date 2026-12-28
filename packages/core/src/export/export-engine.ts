@@ -23,6 +23,7 @@ import { graphicsEngine } from "../graphics/graphics-engine";
 import { UpscalingEngine, getUpscalingEngine } from "../video/upscaling";
 import { getMediaEngine } from "../media/mediabunny-engine";
 import { getWavEncoder } from "../wasm/wav";
+import { ensureMp3EncoderRegistered } from "./mp3-encoder";
 import { perfRecord } from "../perf";
 import type { EncoderBackend, EncoderBackendFactory } from "./encoder-backend";
 import { WebCodecsBackend } from "./webcodecs-backend";
@@ -495,15 +496,71 @@ export class ExportEngine {
 
     try {
       yield this.createProgress("preparing", 0, 1, 0, 0);
-      const audioBuffer = await this.renderTimelineAudio(project, 0, undefined, fullSettings);
-      if (this.abortController?.signal.aborted) throw this.createError("CANCELLED", "Export cancelled by user", "rendering");
-
-      if (!audioBuffer) {
+      const chunkDuration = ExportEngine.AUDIO_EXPORT_CHUNK_DURATION_SECONDS;
+      const totalChunks = Math.ceil(timelineDuration / chunkDuration);
+      const totalFrames = Math.ceil(timelineDuration * fullSettings.sampleRate);
+      if (totalChunks <= 0 || totalFrames <= 0) {
         throw this.createError(
           "AUDIO_ENCODE_FAILED",
-          "No audio to export",
+          "Timeline is empty. Add clips before exporting.",
           "rendering",
         );
+      }
+
+      const audioBufferContext = new OfflineAudioContext(
+        fullSettings.channels,
+        totalFrames,
+        fullSettings.sampleRate,
+      );
+      const audioBuffer = audioBufferContext.createBuffer(
+        fullSettings.channels,
+        totalFrames,
+        fullSettings.sampleRate,
+      );
+      let renderedAnyAudio = false;
+      for (let chunkIndex = 0; chunkIndex < totalChunks; chunkIndex++) {
+        if (this.abortController?.signal.aborted) {
+          throw this.createError("CANCELLED", "Export cancelled by user", "rendering");
+        }
+        const startTime = chunkIndex * chunkDuration;
+        const duration = Math.min(chunkDuration, timelineDuration - startTime);
+        const renderedChunk = await this.renderTimelineAudio(
+          project,
+          startTime,
+          duration,
+          fullSettings,
+        );
+        if (this.abortController?.signal.aborted) {
+          throw this.createError("CANCELLED", "Export cancelled by user", "rendering");
+        }
+        if (renderedChunk) {
+          renderedAnyAudio = true;
+          const frameOffset = Math.round(startTime * fullSettings.sampleRate);
+          const framesToCopy = Math.min(
+            renderedChunk.length,
+            totalFrames - frameOffset,
+          );
+          for (
+            let channel = 0;
+            channel < Math.min(fullSettings.channels, renderedChunk.numberOfChannels);
+            channel++
+          ) {
+            audioBuffer
+              .getChannelData(channel)
+              .set(renderedChunk.getChannelData(channel).subarray(0, framesToCopy), frameOffset);
+          }
+        }
+        yield this.createProgress(
+          "rendering",
+          0.5 * ((chunkIndex + 1) / totalChunks),
+          totalChunks,
+          chunkIndex + 1,
+          0,
+        );
+      }
+
+      if (!renderedAnyAudio) {
+        throw this.createError("AUDIO_ENCODE_FAILED", "No audio to export", "rendering");
       }
 
       yield this.createProgress("encoding", 0.5, 1, 0, 0);
@@ -514,6 +571,9 @@ export class ExportEngine {
       if (fullSettings.format === "wav") {
         blob = this.encodeWav(audioBuffer, fullSettings);
       } else {
+        if (fullSettings.format === "mp3") {
+          await ensureMp3EncoderRegistered();
+        }
         // Use MediaBunny for other formats
         blob = await this.encodeAudioWithMediaBunny(audioBuffer, fullSettings);
       }

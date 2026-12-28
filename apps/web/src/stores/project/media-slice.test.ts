@@ -87,6 +87,25 @@ describe("Media slice asynchronous imports", () => {
     expect(store.getState().project.mediaLibrary.items[0].metadata.audioTrackCount).toBe(3);
   });
 
+  it("recognizes audio/* files when decoded stream metadata is unavailable", async () => {
+    const media = decodedAudio();
+    media.media.metadata.hasAudio = false;
+    media.media.metadata.sampleRate = 0;
+    media.media.metadata.channels = 0;
+    bridge.importFile.mockResolvedValueOnce(media);
+    const store = createMediaStore();
+
+    const result = await store.getState().importMedia(
+      new File(["audio"], "generated.wav", { type: "audio/wav" }),
+    );
+
+    expect(result.success).toBe(true);
+    expect(store.getState().project.mediaLibrary.items[0]).toMatchObject({
+      type: "audio",
+      metadata: { hasAudio: true },
+    });
+  });
+
   it("retains every concurrent import and edits made while files decode", async () => {
     const first = deferred<ReturnType<typeof decodedAudio>>();
     const second = deferred<ReturnType<typeof decodedAudio>>();
