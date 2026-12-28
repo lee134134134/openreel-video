@@ -39,17 +39,23 @@ const DEFAULT_PRONUNCIATION: Array<[string, string]> = [
 
 /**
  * 中文多音字/易错字语境矫正（与 services/indextts2 的 glossary.yaml、
- * serve.py _ZH_PRONUNCIATION_FIXES 保持同源）。用「拼音+声调数字」写法
- * （kang2 = káng），IndexTTS2 前端会保护拼音标注，模型直接读指定读音。
+ * serve.py _ZH_PRONUNCIATION_FIXES 保持同源）。
+ *
+ * 写法必须用 IndexTTS2 的 G2P 发音标注 `<字|拼音+声调数字>`（如 `<扛|kang2>`）：
+ * 前端 TextNormalizer._protect_pronunciation_annotations 先保护该标注，
+ * normalize 后由 infer 的 apply_pronunciation_annotations 转成
+ * `<|SPECIAL_TOKEN_2|>KANG2<|SPECIAL_TOKEN_2|>`，模型按音素拼读。
+ * 严禁直接写裸拼音（如「替你kang2」）——裸拼音会被 tokenizer 拆成英文字母
+ * 音素 token，模型会读出「外星语」怪声（已在 tokenizer 层实证）。
  * 边界正则 (?<![A-Za-z0-9])…(?![A-Za-z0-9]) 对中文字符同样成立。
  */
 const DEFAULT_ZH_PRONUNCIATION: Array<[string, string]> = [
-  ["替你扛", "替你kang2"], // káng 口语；gāng 仅文读（力能扛鼎）
-  ["扛住", "kang2住"],
-  ["扛起", "kang2起"],
-  ["扛了", "kang2了"],
-  ["硬扛", "硬kang2"],
-  ["肩膀", "jian1bang3"], // jiānbǎng；膀 多音（膀胱 páng）
+  ["替你扛", "替你<扛|kang2>"], // káng 口语；gāng 仅文读（力能扛鼎）
+  ["扛住", "<扛|kang2>住"],
+  ["扛起", "<扛|kang2>起"],
+  ["扛了", "<扛|kang2>了"],
+  ["硬扛", "硬<扛|kang2>"],
+  ["肩膀", "<肩|jian1><膀|bang3>"], // jiānbǎng；膀 多音（膀胱 páng）
 ];
 
 export function loadPronunciationMap(): Array<[string, string]> {

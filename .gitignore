@@ -138,7 +138,8 @@ xcuserdata/
 /services/whisper/models/
 # MediaPipe selfie segmentation models (served locally, remote CDN fallback kept)
 /services/mediapipe/models/
-/services/indextts2/checkpoints/
+/services/indextts2/checkpoints/*
+!/services/indextts2/checkpoints/glossary.yaml
 /services/indextts2/datasets/
 /services/indextts2/*.pt
 /services/indextts2/*.pth

@@ -229,16 +229,20 @@ def _group_long_enumerations(text: str) -> str:
 
 # Chinese polyphone / error-prone character corrections. IndexTTS2's G2P
 # picks one reading for a polyphone; a stable spoken context lets us pin it.
-# Values use pinyin + tone digit (kang2 = káng); the frontend's
-# save_pinyin_tones protects them so the model reads the pinned reading.
+# Values MUST use IndexTTS2's G2P pronunciation annotation `<字|拼音+声调数字>`
+# (e.g. `<扛|kang2>`): the frontend protects it through normalize, then
+# infer's apply_pronunciation_annotations turns it into
+# `<|SPECIAL_TOKEN_2|>KANG2<|SPECIAL_TOKEN_2|>` so the model reads the pinned
+# phonemes. NEVER emit bare pinyin (e.g. `替你kang2`) — the tokenizer splits it
+# into latin phoneme tokens and the model reads "alien" gibberish.
 # Keep in sync with checkpoints/glossary.yaml and the server-side map.
 _ZH_PRONUNCIATION_FIXES: dict[str, str] = {
-    "替你扛": "替你kang2",  # káng 口语；gāng 仅文读（力能扛鼎）
-    "扛住": "kang2住",
-    "扛起": "kang2起",
-    "扛了": "kang2了",
-    "硬扛": "硬kang2",
-    "肩膀": "jian1bang3",  # 误读 jiānbǎng 常见腔调；稳定为 jiānbǎng
+    "替你扛": "替你<扛|kang2>",  # káng 口语；gāng 仅文读（力能扛鼎）
+    "扛住": "<扛|kang2>住",
+    "扛起": "<扛|kang2>起",
+    "扛了": "<扛|kang2>了",
+    "硬扛": "硬<扛|kang2>",
+    "肩膀": "<肩|jian1><膀|bang3>",  # jiānbǎng；膀 多音（膀胱 páng）
 }
 
 
