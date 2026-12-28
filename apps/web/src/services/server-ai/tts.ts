@@ -120,6 +120,7 @@ export async function createReviewedSegmentJob(input: {
   voiceId: string;
   emotion?: string;
   bgmMood?: string;
+  forceRegenerate?: boolean;
 }): Promise<{ id: string }> {
   return apiRequest<{ id: string }>("/tts/jobs", {
     method: "POST",

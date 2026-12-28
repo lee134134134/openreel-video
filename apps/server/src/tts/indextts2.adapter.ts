@@ -450,6 +450,8 @@ interface SynthesisState {
   done: number;
   total: number;
   onProgress?: (done: number, total: number) => void;
+  /** Explicit user retake: do not read/write the shared chunk cache. */
+  forceRegenerate?: boolean;
   onEndpoint?: (endpoint: string) => void;
   /** Durable segment ledger + job id; absent for one-off syntheses/tests. */
   ledger?: TtsSegmentLedger;
@@ -729,7 +731,10 @@ export class IndexTts2Adapter implements TtsAdapter {
     const cache = this.options.cache;
     const ledger = this.options.ledger;
     const jobId = options.jobId;
-    if (cache && cacheEnabled()) await cache.prune(cacheMaxEntries(), cacheMaxBytes());
+    const forceRegenerate = options.forceRegenerate === true;
+    if (cache && cacheEnabled() && !forceRegenerate) {
+      await cache.prune(cacheMaxEntries(), cacheMaxBytes());
+    }
     const workDir = fs.mkdtempSync(path.join(out.dir, `.tts-${out.basename}-`));
     try {
       const seen = new Set<string>();
@@ -750,6 +755,7 @@ export class IndexTts2Adapter implements TtsAdapter {
         done: 0,
         total: chunks.length,
         onProgress: options.onProgress,
+        forceRegenerate,
         onEndpoint: (options as any).onEndpoint,
         ledger,
         jobId,
@@ -1011,7 +1017,7 @@ async function synthesizeChunk(
     state.nextPosition += 1;
   }
 
-  if (cacheEnabled() && cache) {
+  if (!state.forceRegenerate && cacheEnabled() && cache) {
     const hit = await cache.get(cacheKey);
     if (hit && hit.durationSec > 0 && looksLikeMp3(hit.audio)) {
       fs.writeFileSync(mp3Path, hit.audio);
@@ -1143,7 +1149,7 @@ async function synthesizeChunk(
               const firstRef = path.join(workDir, `first-accepted-${tag}.mp3`);
               try { fs.copyFileSync(mp3Path, firstRef); state.firstSegmentAudioPath = firstRef; } catch { /* best-effort */ }
             }
-            if (cacheEnabled() && cache) {
+            if (!state.forceRegenerate && cacheEnabled() && cache) {
               await cache.put({
                 key: cacheKey,
                 format: "mp3",

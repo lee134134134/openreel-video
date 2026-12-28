@@ -56,6 +56,8 @@ interface SynthesizeBody {
 }
 
 interface SpeakBody extends SynthesizeBody {
+  /** Explicit retake: synthesize fresh audio instead of replaying cached chunks. */
+  forceRegenerate?: boolean;
   /** Markdown/text content (alternative to text). */
   markdown?: string;
   /** Optional background music mood; mixed under speech when provided. */
@@ -1528,6 +1530,7 @@ export class TtsController implements OnModuleInit {
         signal,
         jobId,
         onEndpoint,
+        forceRegenerate: body.forceRegenerate === true,
       } as any, { dir, basename: base }, builtinTtsContext);
 
       let finalPath = voice.audioPath;

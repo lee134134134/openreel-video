@@ -427,6 +427,7 @@ describe("TextToSpeechPanel", () => {
     expect(createReviewedSegmentJobMock).toHaveBeenLastCalledWith(expect.objectContaining({
       text: secondTakeText,
       projectId: "workspace-test",
+      forceRegenerate: false,
     }));
 
     await screen.findByLabelText("试听第 2 段音频（对应上方文字）");
@@ -435,8 +436,54 @@ describe("TextToSpeechPanel", () => {
     expect(createReviewedSegmentJobMock).toHaveBeenLastCalledWith(expect.objectContaining({
       text: secondTakeText,
       projectId: "workspace-test",
+      forceRegenerate: true,
     }));
     expect(createReviewedSegmentJobMock.mock.calls.every(([input]) => input.text === secondTakeText)).toBe(true);
+  });
+
+  it("makes the accepted segment state visibly and accessibly distinct", async () => {
+    getScriptDraftMock.mockResolvedValue({
+      script: "这一段已生成，可以试听后确认。",
+      docName: "doc.md",
+      docSource: "源文档",
+    });
+    render(<TextToSpeechPanel />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "按这段文字生成语音" }));
+    await screen.findByLabelText("试听第 1 段音频（对应上方文字）");
+
+    const acceptButton = await screen.findByRole("button", { name: "第 1 段未确认，点击确认" });
+    expect(acceptButton).toHaveAttribute("aria-pressed", "false");
+    expect(acceptButton).not.toHaveClass("bg-emerald-600");
+
+    fireEvent.click(acceptButton);
+    const acceptedButton = screen.getByRole("button", { name: "第 1 段已确认，点击取消确认" });
+    expect(acceptedButton).toHaveAttribute("aria-pressed", "true");
+    expect(acceptedButton).toHaveClass("bg-emerald-600", "text-white", "ring-2");
+    expect(acceptedButton).toHaveTextContent("已确认");
+  });
+
+  it("restores accepted segment marks after the panel is remounted", async () => {
+    const narration = "这段确认状态应该在刷新后保留。";
+    getScriptDraftMock.mockResolvedValue({
+      script: narration,
+      docName: "doc.md",
+      docSource: "源文档",
+    });
+
+    const firstRender = render(<TextToSpeechPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "按这段文字生成语音" }));
+    await screen.findByLabelText("试听第 1 段音频（对应上方文字）");
+    fireEvent.click(screen.getByRole("button", { name: "第 1 段未确认，点击确认" }));
+    expect(screen.getByRole("button", { name: "第 1 段已确认，点击取消确认" })).toHaveAttribute("aria-pressed", "true");
+
+    firstRender.unmount();
+    render(<TextToSpeechPanel />);
+
+    const restoredButton = await screen.findByRole("button", { name: "第 1 段已确认，点击取消确认" });
+    expect(restoredButton).toHaveAttribute("aria-pressed", "true");
+    expect(restoredButton).toHaveTextContent("已确认 · 取消确认");
+    expect(screen.getByText(/标记会自动保存在此浏览器，刷新后可恢复/)).toBeInTheDocument();
   });
 
   it("shows server text-integrity warnings while editing", async () => {

@@ -67,6 +67,8 @@ export interface TtsSynthesisOptions {
    * syntheses leave it unset.
    */
   jobId?: string;
+  /** Bypass segment-cache reads and writes for an explicit user-requested retake. */
+  forceRegenerate?: boolean;
 }
 
 export interface TtsClipResult {

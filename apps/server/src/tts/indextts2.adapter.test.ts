@@ -117,10 +117,14 @@ class MemoryLedger implements TtsSegmentLedger {
 /** In-memory stand-in for the PostgreSQL segment cache. */
 class MemoryChunkCache implements TtsChunkCache {
   readonly entries = new Map<string, TtsChunkCacheEntry>();
+  getCalls = 0;
+  putCalls = 0;
   async get(key: string): Promise<TtsChunkCacheEntry | null> {
+    this.getCalls += 1;
     return this.entries.get(key) ?? null;
   }
   async put(entry: TtsChunkCacheEntry): Promise<void> {
+    this.putCalls += 1;
     this.entries.set(entry.key, entry);
   }
   async keys(): Promise<string[]> {
@@ -419,6 +423,47 @@ describe("IndexTts2Adapter", () => {
     expect(fs.existsSync(second.audioPath)).toBe(true);
     // Every chunk was already synthesized and validated: no new requests.
     expect(requests).toBe(firstRequests);
+  }, 90_000);
+
+  it("forces an explicit retake past cache without replacing the cached take", async () => {
+    workDir = fs.mkdtempSync(path.join(os.tmpdir(), "tts-adapter-"));
+    const cache = new MemoryChunkCache();
+    const adapter = new IndexTts2Adapter({ cache });
+    const text = "这段需要重新合成而不是重放旧缓存。";
+
+    await adapter.synthesize(
+      text,
+      { voiceId: "default" },
+      { dir: workDir, basename: "cached-take" },
+      builtinTtsContext,
+    );
+    const cachedTakeRequests = requests;
+    const cacheGets = cache.getCalls;
+    const cachePuts = cache.putCalls;
+    expect(cachedTakeRequests).toBe(1);
+    expect(cacheGets).toBe(1);
+    expect(cachePuts).toBe(1);
+
+    await adapter.synthesize(
+      text,
+      { voiceId: "default", forceRegenerate: true },
+      { dir: workDir, basename: "fresh-retake" },
+      builtinTtsContext,
+    );
+    expect(requests).toBe(cachedTakeRequests + 1);
+    expect(cache.getCalls).toBe(cacheGets);
+    expect(cache.putCalls).toBe(cachePuts);
+
+    // A later normal request still reuses the original reviewed cache entry.
+    await adapter.synthesize(
+      text,
+      { voiceId: "default" },
+      { dir: workDir, basename: "normal-repeat" },
+      builtinTtsContext,
+    );
+    expect(requests).toBe(cachedTakeRequests + 1);
+    expect(cache.getCalls).toBe(cacheGets + 1);
+    expect(cache.putCalls).toBe(cachePuts);
   }, 90_000);
 
   it("waits out a busy TTS service instead of failing the chunk", async () => {

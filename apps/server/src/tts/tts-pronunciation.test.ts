@@ -28,6 +28,15 @@ describe("applyPronunciationMap", () => {
     process.env.TTS_PRONUNCIATION_MAP = "Demo=演示名词,ABC=A B C";
     expect(applyPronunciationMap("Demo ABC")).toBe("演示名词 A B C");
   });
+
+  it("pins polyphone readings for Chinese (káng not gāng)", () => {
+    // User-reported: "没有哪一个工具能替你扛。" read a wrong reading.
+    expect(applyPronunciationMap("这些事，没有哪一个工具能替你扛。")).toContain("替你kang2");
+    expect(applyPronunciationMap("他硬扛住了压力")).toContain("硬kang2住");
+    expect(applyPronunciationMap("扛起责任")).toContain("kang2起");
+    // Other words untouched.
+    expect(applyPronunciationMap("肩膀的负担")).toContain("jian1bang3");
+  });
 });
 
 describe("prepareSpokenNarration", () => {

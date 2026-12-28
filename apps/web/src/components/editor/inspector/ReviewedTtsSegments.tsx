@@ -52,8 +52,19 @@ export function splitForReviewedTts(script: string): string[] {
   return result;
 }
 
-function sessionKey(): string {
+function legacySessionKey(): string {
   return `openreel-reviewed-tts:${ttsWorkspaceId()}`;
+}
+
+function sessionKey(script: string): string {
+  // Keep each exact script's review state independently, so reviewing another
+  // draft cannot overwrite marks that should return when the user reopens it.
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < script.length; index += 1) {
+    hash ^= script.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `${legacySessionKey()}:${(hash >>> 0).toString(16)}`;
 }
 
 function initialSegments(script: string): ReviewedTtsSegment[] {
@@ -67,8 +78,14 @@ function initialSegments(script: string): ReviewedTtsSegment[] {
 
 function readSession(script: string): ReviewedTtsSegment[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(sessionKey()) ?? "null") as { script?: string; segments?: ReviewedTtsSegment[] } | null;
-    if (saved?.script === script && Array.isArray(saved.segments)) return saved.segments;
+    const storageKey = sessionKey(script);
+    const raw = localStorage.getItem(storageKey) ?? localStorage.getItem(legacySessionKey());
+    const saved = JSON.parse(raw ?? "null") as { script?: string; segments?: ReviewedTtsSegment[] } | null;
+    if (saved?.script === script && Array.isArray(saved.segments)) {
+      // Migrate sessions written before storage was namespaced per script.
+      if (!localStorage.getItem(storageKey)) localStorage.setItem(storageKey, JSON.stringify(saved));
+      return saved.segments;
+    }
   } catch {
     // Ignore damaged local state and start a fresh review session.
   }
@@ -92,7 +109,7 @@ export const ReviewedTtsSegments: React.FC<{
     segmentsRef.current = next;
     setSegments(next);
     try {
-      localStorage.setItem(sessionKey(), JSON.stringify({ script: scriptRef.current, segments: next }));
+      localStorage.setItem(sessionKey(scriptRef.current), JSON.stringify({ script: scriptRef.current, segments: next }));
     } catch {
       setError("浏览器无法保存分段审核进度；刷新页面可能丢失此进度。");
     }
@@ -167,6 +184,7 @@ export const ReviewedTtsSegments: React.FC<{
         projectId: ttsWorkspaceId(),
         voiceId,
         emotion,
+        forceRegenerate: Boolean(segment.jobId),
         ...(bgmMood ? { bgmMood } : {}),
       });
       const next = [...segmentsRef.current];
@@ -204,6 +222,7 @@ export const ReviewedTtsSegments: React.FC<{
           projectId: ttsWorkspaceId(),
           voiceId,
           emotion,
+          forceRegenerate: Boolean(segment.jobId),
           ...(bgmMood ? { bgmMood } : {}),
         });
         const next = [...segmentsRef.current];
@@ -249,7 +268,7 @@ export const ReviewedTtsSegments: React.FC<{
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-[11px] font-semibold text-fg">分段试听与审核</div>
-          <div className="text-[9px] text-fg-2">逐段试听；发现方言就只重做该段。所有段确认后再手动合并。</div>
+          <div className="text-[9px] text-fg-2">逐段试听；标记会自动保存在此浏览器，刷新后可恢复。所有段确认后再手动合并。</div>
         </div>
         <Volume2 size={14} className="shrink-0 text-primary" aria-hidden />
       </div>
@@ -302,7 +321,13 @@ export const ReviewedTtsSegments: React.FC<{
               </button>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 rounded border border-green-500/30 px-2 py-1 text-[9px] text-green-400 disabled:opacity-50"
+                aria-pressed={segment.accepted}
+                aria-label={`第 ${index + 1} 段${segment.accepted ? "已确认，点击取消确认" : "未确认，点击确认"}`}
+                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[9px] font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 disabled:opacity-50 ${
+                  segment.accepted
+                    ? "border-emerald-500 bg-emerald-600 text-white shadow-sm ring-2 ring-emerald-500/30"
+                    : "border-border bg-bg-1 text-fg hover:bg-bg-2"
+                }`}
                 disabled={segment.status !== "done" || Boolean(segment.needsRegeneration)}
                 onClick={() => {
                   const next = [...segmentsRef.current];
@@ -310,7 +335,7 @@ export const ReviewedTtsSegments: React.FC<{
                   updateSegments(next);
                 }}
               >
-                <Check size={10} aria-hidden />{segment.accepted ? "取消确认" : "这段可以"}
+                <Check size={10} aria-hidden />{segment.accepted ? "已确认 · 取消确认" : "这段可以"}
               </button>
               {segment.status === "queued" || segment.status === "running" ? <Loader2 size={12} className="animate-spin text-primary" aria-label="语音生成中" /> : null}
             </div>

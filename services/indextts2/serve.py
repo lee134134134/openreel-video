@@ -227,11 +227,35 @@ def _group_long_enumerations(text: str) -> str:
     return "".join(out)
 
 
+# Chinese polyphone / error-prone character corrections. IndexTTS2's G2P
+# picks one reading for a polyphone; a stable spoken context lets us pin it.
+# Values use pinyin + tone digit (kang2 = káng); the frontend's
+# save_pinyin_tones protects them so the model reads the pinned reading.
+# Keep in sync with checkpoints/glossary.yaml and the server-side map.
+_ZH_PRONUNCIATION_FIXES: dict[str, str] = {
+    "替你扛": "替你kang2",  # káng 口语；gāng 仅文读（力能扛鼎）
+    "扛住": "kang2住",
+    "扛起": "kang2起",
+    "扛了": "kang2了",
+    "硬扛": "硬kang2",
+    "肩膀": "jian1bang3",  # 误读 jiānbǎng 常见腔调；稳定为 jiānbǎng
+}
+
+
+def _apply_zh_pronunciation_fixes(text: str) -> str:
+    t = str(text or "")
+    for term, reading in _ZH_PRONUNCIATION_FIXES.items():
+        if term in t:
+            t = t.replace(term, reading)
+    return t
+
+
 def naturalize_text(text: str) -> str:
     """Deterministic cleanup before synthesis. Never rewrites wording."""
     t = str(text or "")
     if not t.strip():
         return ""
+    t = _apply_zh_pronunciation_fixes(t)
     t = re.sub(r"https?://\S+", "", t)
     t = re.sub(r"`([^`]+)`", r"\1", t)
     t = re.sub(r"\*\*([^*]+)\*\*", r"\1", t)

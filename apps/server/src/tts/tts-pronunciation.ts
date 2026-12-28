@@ -37,9 +37,24 @@ const DEFAULT_PRONUNCIATION: Array<[string, string]> = [
   ["FDE", "F D E"],
 ];
 
+/**
+ * 中文多音字/易错字语境矫正（与 services/indextts2 的 glossary.yaml、
+ * serve.py _ZH_PRONUNCIATION_FIXES 保持同源）。用「拼音+声调数字」写法
+ * （kang2 = káng），IndexTTS2 前端会保护拼音标注，模型直接读指定读音。
+ * 边界正则 (?<![A-Za-z0-9])…(?![A-Za-z0-9]) 对中文字符同样成立。
+ */
+const DEFAULT_ZH_PRONUNCIATION: Array<[string, string]> = [
+  ["替你扛", "替你kang2"], // káng 口语；gāng 仅文读（力能扛鼎）
+  ["扛住", "kang2住"],
+  ["扛起", "kang2起"],
+  ["扛了", "kang2了"],
+  ["硬扛", "硬kang2"],
+  ["肩膀", "jian1bang3"], // jiānbǎng；膀 多音（膀胱 páng）
+];
+
 export function loadPronunciationMap(): Array<[string, string]> {
   const raw = String(process.env.TTS_PRONUNCIATION_MAP ?? "").trim();
-  if (!raw) return DEFAULT_PRONUNCIATION;
+  if (!raw) return [...DEFAULT_PRONUNCIATION, ...DEFAULT_ZH_PRONUNCIATION];
   try {
     if (raw.startsWith("{")) {
       const obj = JSON.parse(raw) as Record<string, string>;
@@ -64,7 +79,8 @@ import { ensureTerminalPunctuationForSpeech, toSpokenNarration } from "./spoken-
 
 export function applyPronunciationMap(text: string): string {
   let out = String(text ?? "");
-  for (const [from, to] of loadPronunciationMap()) {
+  const entries = [...loadPronunciationMap(), ...DEFAULT_ZH_PRONUNCIATION];
+  for (const [from, to] of entries) {
     if (!from) continue;
     // Replace whole-token occurrences; keep case-insensitive match for Latin acronyms.
     const escaped = from.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

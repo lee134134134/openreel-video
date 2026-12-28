@@ -1,0 +1,11 @@
+# IndexTTS2 术语读音表（glossary.yaml）
+# 加载路径：infer_v2_5.py -> text_process.load_glossary_from_yaml(model_dir/glossary.yaml)
+# 优先级最高：在 normalizer 之前应用，替换为指定读音。
+# 格式1：{"术语": {"zh": "中文读法/拼音", "en": "英文读法"}}
+# 格式2：{"术语": "拼音或读法"}（zh/en 共用）
+# 拼音用「拼音+声调数字」写法（如 kang2 = káng），会被 save_pinyin_tones 保护，不会破坏成英文读法。
+# 本表用于修正多音字/易错字读音，保证说普通话。
+
+# ---------- 多音字（语境稳定、口语高频） ----------
+# 扛：káng（口语「扛起、扛住、替你扛」），gāng 仅文读（力能扛鼎），模型易误读为 gāng
+"扛": {"zh": "kang2", "en": "carry"}
