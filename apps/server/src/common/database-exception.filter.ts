@@ -1,4 +1,4 @@
-import { ArgumentsHost, Catch, Logger } from "@nestjs/common";
+import { ArgumentsHost, Catch, HttpException, Logger } from "@nestjs/common";
 import { BaseExceptionFilter } from "@nestjs/core";
 import type { Response } from "express";
 
@@ -46,20 +46,46 @@ export class DatabaseExceptionFilter extends BaseExceptionFilter {
   private readonly logger = new Logger(DatabaseExceptionFilter.name);
 
   override catch(exception: unknown, host: ArgumentsHost): void {
-    if (!isDatabaseUnavailable(exception)) {
-      // `super.catch(...)` trips the Promise.catch lint rule; call the base
-      // prototype method explicitly to keep the inherited Nest handling.
-      BaseExceptionFilter.prototype.catch.call(this, exception, host);
+    if (isDatabaseUnavailable(exception)) {
+      const message = String((exception as { message?: unknown })?.message ?? exception);
+      this.logger.error(`数据库不可用: ${message}`);
+      const response = host.switchToHttp().getResponse<Response>();
+      response.status(503).json({
+        statusCode: 503,
+        code: "database_unavailable",
+        message:
+          "数据库不可用：请确认 PostgreSQL 已启动，且 DATABASE_URL 指向正确的端口（本机 5432 可能被其他项目占用）",
+        error: "database_unavailable",
+      });
       return;
     }
-    const message = String((exception as { message?: unknown })?.message ?? exception);
-    this.logger.error(`数据库不可用: ${message}`);
-    const response = host.switchToHttp().getResponse<Response>();
-    response.status(503).json({
-      statusCode: 503,
-      message:
-        "数据库不可用：请确认 PostgreSQL 已启动，且 DATABASE_URL 指向正确的端口（本机 5432 可能被其他项目占用）",
-      error: "Service Unavailable",
-    });
+
+    // P0.7: normalize HTTP exceptions to a stable envelope while preserving
+    // existing fields (`statusCode/message/error` and any domain payload).
+    if (exception instanceof HttpException) {
+      const status = exception.getStatus();
+      const res = exception.getResponse();
+      const body = typeof res === "string"
+        ? { message: res, error: res }
+        : (res && typeof res === "object" ? (res as Record<string, unknown>) : { message: String(res) });
+      const code = typeof body.code === "string"
+        ? body.code
+        : typeof body.error === "string"
+          ? body.error
+          : `http_${status}`;
+      const message = body.message ?? exception.message;
+      host.switchToHttp().getResponse<Response>().status(status).json({
+        statusCode: status,
+        ...body,
+        code,
+        message,
+        error: typeof body.error === "string" ? body.error : code,
+      });
+      return;
+    }
+
+    // `super.catch(...)` trips the Promise.catch lint rule; call the base
+    // prototype method explicitly to keep the inherited Nest handling.
+    BaseExceptionFilter.prototype.catch.call(this, exception, host);
   }
 }

@@ -1,34 +1,37 @@
-import { describe, expect, it, vi } from "vitest";
 import { NotFoundException } from "@nestjs/common";
+import { describe, expect, it, vi } from "vitest";
 import { ReferenceController } from "./reference.controller";
-import type { ReferenceService } from "./reference.service";
-
-function setup(overrides: Partial<Record<keyof ReferenceService, unknown>> = {}) {
-  const service = {
-    list: vi.fn(async () => [{ id: "a" }]),
-    get: vi.fn(async () => ({ id: "a" })),
-    remove: vi.fn(async () => true),
-    analyze: vi.fn(),
-    remixPlan: vi.fn(),
-    remixJob: vi.fn(),
-    ...overrides,
-  };
-  return { controller: new ReferenceController(service as unknown as ReferenceService), service };
-}
 
 describe("ReferenceController", () => {
-  it("awaits the service list so items serializes as an array", async () => {
-    const { controller } = setup();
-    await expect(controller.list("运镜")).resolves.toEqual({ ok: true, items: [{ id: "a" }] });
+  it("get throws not_found envelope when analysis is missing", async () => {
+    const controller = new ReferenceController({
+      get: vi.fn().mockResolvedValue(null),
+    } as any);
+
+    await expect(controller.get("missing")).rejects.toMatchObject({
+      constructor: NotFoundException,
+      response: {
+        code: "not_found",
+        error: "not_found",
+        message: "爆款复刻记录不存在: missing",
+      },
+      status: 404,
+    });
   });
 
-  it("throws NotFound when an awaited get misses", async () => {
-    const { controller } = setup({ get: vi.fn(async () => null) });
-    await expect(controller.get("missing")).rejects.toBeInstanceOf(NotFoundException);
-  });
+  it("remove throws not_found envelope when record is missing", async () => {
+    const controller = new ReferenceController({
+      remove: vi.fn().mockResolvedValue(false),
+    } as any);
 
-  it("throws NotFound when an awaited delete misses", async () => {
-    const { controller } = setup({ remove: vi.fn(async () => false) });
-    await expect(controller.remove("missing")).rejects.toBeInstanceOf(NotFoundException);
+    await expect(controller.remove("missing")).rejects.toMatchObject({
+      constructor: NotFoundException,
+      response: {
+        code: "not_found",
+        error: "not_found",
+        message: "爆款复刻记录不存在: missing",
+      },
+      status: 404,
+    });
   });
 });

@@ -136,6 +136,7 @@ export class EditingSession implements EditingHost {
       ...(baseVersion !== undefined ? { baseVersion } : {}),
     };
     let result: ServerProjectSaveResult & { error?: string };
+    let shouldCreate = false;
     try {
       result = await apiRequest<ServerProjectSaveResult & { error?: string }>(
         `/projects/${encodeURIComponent(project.id)}`,
@@ -146,9 +147,14 @@ export class EditingSession implements EditingHost {
         const details = (error.details ?? {}) as { latestVersion?: number; baseVersion?: number; diff?: unknown };
         throw new ProjectVersionConflictError(details.baseVersion ?? baseVersion, details.latestVersion, details.diff);
       }
-      throw error;
+      if (error instanceof ServerApiError && error.status === 404) {
+        shouldCreate = true;
+        result = { id: project.id, title, error: "not_found" };
+      } else {
+        throw error;
+      }
     }
-    if (result.error === "not_found") {
+    if (shouldCreate || result.error === "not_found") {
       result = await apiRequest<ServerProjectSaveResult>(
         "/projects",
         { method: "POST", body: JSON.stringify({ id: project.id, title, data, source: options.source ?? "agent" }) },

@@ -30,7 +30,7 @@ export const AIGenTab: React.FC<{ onOpenSubtitles: () => void }> = ({ onOpenSubt
                 开始视频创作
               </Text>
               <Text type="supporting" color="secondary" display="block" className="mt-1 text-[11px] leading-4 text-fg-3">
-                描述主题与画面风格，规划分镜并生成成片
+                打开 AI 工作室：规划分镜、生成成片或继续已有创作
               </Text>
             </div>
             <ChevronRight
@@ -46,16 +46,18 @@ export const AIGenTab: React.FC<{ onOpenSubtitles: () => void }> = ({ onOpenSubt
             type="button"
             onClick={onOpenSubtitles}
             className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-1/70 px-3 text-left text-[11px] font-medium text-fg-2 transition-colors hover:bg-bg-2 hover:text-fg"
+            title="打开项目字幕工作区（项目级字幕）"
           >
-            <span>字幕编辑</span>
+            <span>项目字幕</span>
             <ChevronRight size={13} aria-hidden className="shrink-0 text-fg-3" />
           </button>
           <button
             type="button"
             onClick={openMovieStudio}
             className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-border/60 bg-bg-1/70 px-3 text-left text-[11px] font-medium text-fg-2 transition-colors hover:bg-bg-2 hover:text-fg"
+            title="打开 AI 工作室；在工作室内选择“数字人视频”或“文章转语音”"
           >
-            <span>口播与配音</span>
+            <span>数字人/配音</span>
             <ChevronRight size={13} aria-hidden className="shrink-0 text-fg-3" />
           </button>
         </div>

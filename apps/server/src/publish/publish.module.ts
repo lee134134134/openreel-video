@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, OnModuleDestroy, OnModuleInit, Param, Post, Put, Query } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Module, NotFoundException, OnModuleDestroy, OnModuleInit, Param, Post, Put, Query } from "@nestjs/common";
 import { PublishStateService } from "./publish-state.service";
 import { PublishService, type PublishHttpInput } from "./publish.service";
 import { PublishRegistry } from "../registry/registry.module";
@@ -61,7 +61,7 @@ export class PublishController {
   @Get("records/:id/metrics")
   async metrics(@Param("id") id: string): Promise<unknown> {
     const record = await this.state.getRecord(id);
-    if (!record) return { error: "not_found" };
+    if (!record) throw new NotFoundException({ code: "not_found", message: "Publish record not found", error: "not_found" });
     // P2-2 scaffold: pluggable platform metrics adapters can fill this later.
     return {
       recordId: record.id,
@@ -80,7 +80,9 @@ export class PublishController {
   @Put("credentials/:connectorId")
   async credentials(@Param("connectorId") connectorId: string, @Body() body: Record<string, unknown>): Promise<unknown> {
     this.state.ensureNotLocked();
-    if (!this.registry.has(connectorId)) return { error: "unknown_connector" };
+    if (!this.registry.has(connectorId)) {
+      throw new BadRequestException({ code: "unknown_connector", message: `Unknown connector: ${connectorId}`, error: "unknown_connector" });
+    }
     await this.state.setCredentials(connectorId, body ?? {});
     return { ok: true };
   }

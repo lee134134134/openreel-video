@@ -108,7 +108,16 @@ export class ProjectsService {
       const latest = await this.latestVersionNumber(id);
       if (latest !== patch.baseVersion) {
         const diff = this.diffSummary(existing.data, patch.data !== undefined ? JSON.stringify(patch.data) : existing.data, existing.title, patch.title ?? existing.title);
-        throw new ConflictException({ error: "version_conflict", projectId: id, baseVersion: patch.baseVersion, latestVersion: latest, diff });
+        throw new ConflictException({
+          statusCode: 409,
+          code: "version_conflict",
+          message: "Project version conflict",
+          error: "version_conflict",
+          projectId: id,
+          baseVersion: patch.baseVersion,
+          latestVersion: latest,
+          diff,
+        });
       }
     }
     if (patch.data !== undefined) this.assertValidInput(patch.data, "update");

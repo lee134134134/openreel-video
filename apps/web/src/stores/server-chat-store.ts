@@ -42,11 +42,13 @@ export interface ProjectConversation {
   messages: ServerChatMessage[];
   plans: PlanArtifact[];
   lastAccessedAt?: number;
+  archivedAt?: number;
 }
 
 const MAX_STORED_MESSAGES = 200;
 const MAX_STORED_PLANS = 50;
 const MAX_STORED_CONVERSATIONS = 12;
+const MAX_ARCHIVED_PER_PROJECT = 5;
 
 interface ServerChatState {
   serverUrl: string;
@@ -62,6 +64,7 @@ interface ServerChatState {
   quote: VideoQuote | null;
   projectId: string | null;
   conversations: Record<string, ProjectConversation>;
+  archivedByProject: Record<string, ProjectConversation[]>;
   setQuote: (quote: VideoQuote | null) => void;
   syncProject: (projectId: string) => void;
   setServerUrl: (url: string) => void;
@@ -72,8 +75,9 @@ interface ServerChatState {
   retryLast: () => Promise<void>;
   clearError: () => void;
   clearChat: () => void;
-  /** Reset the conversation and bump a revision so the composer clears its draft. */
-  startNewChat: () => void;
+  /** Archive current conversation (if any) and start a fresh draft. */
+  startNewChat: () => { archived: boolean };
+  restoreArchivedChat: (index?: number) => boolean;
   chatRevision: number;
   updatePlan: (artifactId: string, plan: VideogenPlan) => void;
   /** Add a plan produced outside the agent loop (e.g. article adaptation). */
@@ -99,6 +103,7 @@ export const useServerChatStore = create<ServerChatState>()(
       quote: null,
       projectId: null,
       conversations: {},
+      archivedByProject: {},
 
       setQuote: (quote) => set({ quote }),
       syncProject: (projectId) => {
@@ -262,9 +267,26 @@ export const useServerChatStore = create<ServerChatState>()(
       },
       startNewChat: () => {
         activeRequest?.abort();
+        let archived = false;
         set((state) => {
           const conversations = { ...state.conversations };
-          if (state.projectId !== null) delete conversations[state.projectId];
+          const archivedByProject = { ...state.archivedByProject };
+          const hasContent = state.messages.length > 0 || state.plans.length > 0 || Boolean(state.sessionId);
+          if (state.projectId !== null) {
+            if (hasContent) {
+              const current: ProjectConversation = {
+                sessionId: state.sessionId,
+                messages: state.messages.slice(-MAX_STORED_MESSAGES),
+                plans: state.plans.slice(-MAX_STORED_PLANS),
+                lastAccessedAt: Date.now(),
+                archivedAt: Date.now(),
+              };
+              const prev = archivedByProject[state.projectId] ?? [];
+              archivedByProject[state.projectId] = [current, ...prev].slice(0, MAX_ARCHIVED_PER_PROJECT);
+              archived = true;
+            }
+            delete conversations[state.projectId];
+          }
           return {
             messages: [],
             plans: [],
@@ -274,9 +296,48 @@ export const useServerChatStore = create<ServerChatState>()(
             error: null,
             quote: null,
             conversations,
+            archivedByProject,
             chatRevision: state.chatRevision + 1,
           };
         });
+        return { archived };
+      },
+      restoreArchivedChat: (index = 0) => {
+        let restored = false;
+        set((state) => {
+          if (state.projectId === null) return state;
+          const archivedByProject = { ...state.archivedByProject };
+          const list = [...(archivedByProject[state.projectId] ?? [])];
+          const target = list[index];
+          if (!target) return state;
+          // Save current draft before restoring, if it has content.
+          const hasContent = state.messages.length > 0 || state.plans.length > 0 || Boolean(state.sessionId);
+          if (hasContent) {
+            list[index] = {
+              sessionId: state.sessionId,
+              messages: state.messages.slice(-MAX_STORED_MESSAGES),
+              plans: state.plans.slice(-MAX_STORED_PLANS),
+              lastAccessedAt: Date.now(),
+              archivedAt: Date.now(),
+            };
+          } else {
+            list.splice(index, 1);
+          }
+          archivedByProject[state.projectId] = list.slice(0, MAX_ARCHIVED_PER_PROJECT);
+          restored = true;
+          return {
+            sessionId: target.sessionId,
+            messages: target.messages,
+            plans: target.plans,
+            sending: false,
+            thinking: null,
+            error: null,
+            quote: null,
+            archivedByProject,
+            chatRevision: state.chatRevision + 1,
+          };
+        });
+        return restored;
       },
       updatePlan: (artifactId, plan) => set((state) => ({
         plans: state.plans.map((artifact) => artifact.id === artifactId ? { ...artifact, plan } : artifact),
@@ -303,6 +364,16 @@ export const useServerChatStore = create<ServerChatState>()(
             lastAccessedAt: conversation.lastAccessedAt,
           };
         }
+        const archivedByProject: Record<string, ProjectConversation[]> = {};
+        for (const [projectId, list] of Object.entries(state.archivedByProject ?? {})) {
+          archivedByProject[projectId] = (list ?? []).slice(0, MAX_ARCHIVED_PER_PROJECT).map((conversation) => ({
+            sessionId: conversation.sessionId,
+            messages: conversation.messages.slice(-MAX_STORED_MESSAGES),
+            plans: conversation.plans.slice(-MAX_STORED_PLANS),
+            lastAccessedAt: conversation.lastAccessedAt,
+            archivedAt: conversation.archivedAt,
+          }));
+        }
         return {
           serverUrl: state.serverUrl,
           model: state.model,
@@ -311,6 +382,7 @@ export const useServerChatStore = create<ServerChatState>()(
           messages: state.messages.slice(-MAX_STORED_MESSAGES),
           plans: state.plans.slice(-MAX_STORED_PLANS),
           conversations: trimConversations(conversations, MAX_STORED_CONVERSATIONS),
+          archivedByProject,
         };
       },
     },

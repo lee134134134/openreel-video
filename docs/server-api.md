@@ -201,7 +201,8 @@ consistency).
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | /api/uploads | multipart `file` (+ optional `kind`, `filename`) → {id, filename, path, byteSize, kind, url} |
+| POST | /api/uploads | multipart `file` (+ optional `kind`, `filename`) → {id, filename, path, byteSize, kind, url}；缺少 file 返回 400 `missing_file`（P0.7：旧行为曾为 404，已纠正，需关注未知客户端） |
+| GET | /api/uploads/check?path=... | 检查 dataDir 内已上传文件是否可访问（仅 `/api/files/<relpath>` 或相对路径）；返回 `{ok,exists,code?,message?,path,byteSize?,ext?}`；不读取任意宿主机路径 |
 | GET | /api/files/<relpath-under-dataDir> | stream file (mp4/png/wav/...) |
 
 `/api/files/*` sets `Cross-Origin-Resource-Policy: cross-origin` because the editor page is served
@@ -260,13 +261,73 @@ invalidates stored credentials: re-enter them in Plugin Center (or via
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | /api/health | `{ok, app, ffmpeg, db, dataDir, pluginDir, device, llm:{baseUrl,model,keyConfigured}}` |
+| GET | /api/health | Liveness + dependency readiness/capability matrix |
+| GET | /api/health/gpu-lock | GPU lock status (`gpu-resource-lock` protocol) |
 
-`ffmpeg` is a real `-version` probe, `db` a `SELECT 1`, so this doubles as the server readiness check
-used by the AI Studio panel. `device` is the same auto-detected hardware route served by
-`GET /api/videogen/device`; `route=legacy` on Intel Mac (no local video diffusion), `route=fastmetal`
-on Apple Silicon with ≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/FLF2V fallback).
+`GET /api/health` returns:
+
+- `ok`: **liveness**（进程可响应，兼容旧前端）；不要单独用它判断具体工作流是否可执行。
+- `ready`: 核心依赖是否可用（当前由已探测的必需能力决定）。
+- `status`: `ready | degraded`（总体状态摘要）。
+- `checkedAt`: ISO 时间戳。
+- `ffmpeg` / `db`: 真实探测结果（`ffmpeg -version`、`SELECT 1`）。
+- `capabilities[]`: `{id, state: ready|degraded|unavailable|unknown, requiredFor[], message?}`。未探测的外部依赖（如 indexTTS2/ComfyUI）返回 `unknown`，不得伪装为 ready。
+- `device` / `llm`: 设备路由与 LLM 配置摘要（不含密钥值）。
+
+`device` is the same auto-detected hardware route served by `GET /api/videogen/device`;
+`route=legacy` on Intel Mac (no local video diffusion), `route=fastmetal` on Apple Silicon with
+≥30GB unified memory (FastMetal T2V first, ComfyUI I2V/FLF2V fallback).
 `VIDEOGEN_ROUTE=auto|legacy|comfyui|fastmetal` overrides detection.
+
+## 错误约定（P0.7 渐进收敛）
+- 新/改动接口优先返回正确 HTTP 状态（400/404/409/5xx 等），并在错误体中包含机器可读 `code` 与可读 `message`；兼容期可同时保留旧 `error` 字段。
+- 全局兜底（`apps/server/src/common/database-exception.filter.ts`）：DB 不可用返回 503 + `code:"database_unavailable"`；Nest `HttpException` 统一补齐 `statusCode/code/message/error`（保留领域原有字段）；其它异常仍走 Nest 默认处理。
+- 示例：`{ "statusCode": 404, "code": "not_found", "message": "Project not found", "error": "not_found" }`。
+- 不回传密钥、内部堆栈或敏感路径；前端应优先按 HTTP 状态 + `code` 处理，旧 `error` 字符串仅作兼容兜底。
+
+## Tasks (unified query)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | /api/tasks | Cross-domain task list (query-only aggregation) |
+
+Query params: `domain` (`videogen|render|publish|tts`), `status` (`queued|running|succeeded|failed|cancelled`), `projectId`, `limit` (default 50, max 200), `cursor` (ISO `updatedAt` boundary, returns items older than cursor).
+
+Response:
+
+```json
+{
+  "items": [
+    {
+      "id": "...",
+      "domain": "render",
+      "kind": "compose",
+      "state": "running",
+      "status": "running",
+      "sourceStatus": "running",
+      "progress": 0.42,
+      "stage": "encoding",
+      "title": "...",
+      "projectId": "...",
+      "detailUrl": "/api/render/jobs/...",
+      "createdAt": "...",
+      "updatedAt": "...",
+      "startedAt": "...",
+      "finishedAt": null,
+      "error": null,
+      "availableActions": []
+    }
+  ],
+  "nextCursor": "2026-12-27T00:00:00.000Z"
+}
+```
+
+Notes:
+- This endpoint is a **read/query aggregation**; create/cancel/retry/detail remain on domain APIs.
+- `progress` is `number | null`; unknown progress is `null` (never fake 0.5).
+- `status` is normalized; `sourceStatus` preserves the domain-native status.
+- `availableActions` are best-effort hints from current backend capability, not a guarantee of side effects.
+- TTS jobs are included from persisted `tts_jobs` records.
 
 ## Projects
 

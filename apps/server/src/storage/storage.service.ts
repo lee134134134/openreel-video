@@ -87,11 +87,18 @@ export class StorageService {
     }));
   }
 
-  /** Read orchestrator-approved file path (must live under dataDir). */
-  resolveDataFile(relPath: string): string | null {
+  /** Resolve a path under dataDir without requiring existence (safe containment check). */
+  resolveDataPath(relPath: string): string | null {
     const abs = path.resolve(path.join(this.settings.settings.dataDir, relPath));
     const root = path.resolve(this.settings.settings.dataDir + path.sep);
     if (!abs.startsWith(root)) return null;
+    return abs;
+  }
+
+  /** Read orchestrator-approved file path (must live under dataDir). */
+  resolveDataFile(relPath: string): string | null {
+    const abs = this.resolveDataPath(relPath);
+    if (!abs) return null;
     if (!fs.existsSync(abs)) return null;
     return abs;
   }

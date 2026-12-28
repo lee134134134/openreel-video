@@ -3,13 +3,28 @@ const ENV_SERVER_URL = (import.meta as any).env?.VITE_OPENREEL_SERVER_URL as str
 // In docker we serve web+api same-origin via nginx and set VITE_OPENREEL_SERVER_URL=/api.
 const DEFAULT_SERVER_URL = (ENV_SERVER_URL && ENV_SERVER_URL.trim()) || "http://localhost:4000";
 
+export type ReadinessState = "ready" | "degraded" | "unavailable" | "unknown";
+
+export interface CapabilityCheck {
+  id: string;
+  state: ReadinessState;
+  requiredFor: string[];
+  message?: string;
+}
+
 export interface ServerHealth {
+  /** Liveness: server responded. */
   ok: boolean;
+  /** Readiness: required dependencies for core workflows are available. */
+  ready?: boolean;
+  status?: ReadinessState;
+  checkedAt?: string;
   app?: string;
   ffmpeg?: boolean;
   db?: boolean;
   dataDir?: string;
   pluginDir?: string;
+  capabilities?: CapabilityCheck[];
   llm?: { baseUrl?: string; model?: string; keyConfigured?: boolean };
   modelCount?: number;
   message?: string;
@@ -21,14 +36,18 @@ export interface ServerModel {
 }
 
 export class ServerApiError extends Error {
+  readonly code?: string;
+
   constructor(
     message: string,
     readonly status: number,
     /** Parsed JSON error body (e.g. version_conflict details) when available. */
     readonly details?: unknown,
+    code?: string,
   ) {
     super(message);
     this.name = "ServerApiError";
+    this.code = code;
   }
 }
 
@@ -82,8 +101,8 @@ export async function apiRequest<T>(
     throw error;
   }
   if (!response.ok) {
-    const { detail, body } = await readErrorDetail(response);
-    throw new ServerApiError(detail || `服务器请求失败 (${response.status})`, response.status, body);
+    const { detail, body, code } = await readErrorDetail(response);
+    throw new ServerApiError(detail || `服务器请求失败 (${response.status})`, response.status, body, code);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -155,11 +174,12 @@ function normalizeServerUrl(value: string): string {
   return trimmed || DEFAULT_SERVER_URL;
 }
 
-async function readErrorDetail(response: Response): Promise<{ detail: string; body: unknown }> {
+async function readErrorDetail(response: Response): Promise<{ detail: string; body: unknown; code?: string }> {
   try {
-    const body = (await response.json()) as { message?: string | string[]; error?: string };
+    const body = (await response.json()) as { message?: string | string[]; error?: string; code?: string };
     const detail = Array.isArray(body.message) ? body.message.join("；") : body.message || body.error || "";
-    return { detail, body };
+    const code = typeof body.code === "string" ? body.code : typeof body.error === "string" ? body.error : undefined;
+    return { detail, body, code };
   } catch {
     return { detail: "", body: undefined };
   }

@@ -58,6 +58,9 @@ export const AiTab: React.FC<AiTabProps> = ({
             defaultOpen={false}
           >
             <div className="space-y-3">
+              <p className="text-[11px] leading-4 text-text-tertiary">
+                项目级字幕：对当前音视频片段生成字幕并写入时间线。片段样式/内容编辑请在下方“可编辑字幕”。
+              </p>
               <AutoCaptionPanel
                 clipId={clipId}
                 maxWordsPerLine={captionWordsPerLine}

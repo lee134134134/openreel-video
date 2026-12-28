@@ -42,9 +42,25 @@ export function PublishRecordsList(): JSX.Element {
 }
 
 function RecordRow({ record, refreshing, onRefresh, onConfirm, onCancel }: { record: PublishRecord; refreshing: boolean; onRefresh: () => void; onConfirm: () => void; onCancel: () => void }): JSX.Element {
+  const [pending, setPending] = useState<"confirm" | "cancel" | null>(null);
   const failed = record.state === "failed";
   const success = record.state === "published";
   const needsAction = record.state === "awaiting_manual_confirm" || record.state === "scheduled";
+  const busy = pending !== null;
+
+  const handleConfirm = async () => {
+    const actionLabel = record.state === "scheduled" ? "立即执行该排期发布" : "确认已在平台完成发布";
+    if (typeof window !== "undefined" && !window.confirm(`${actionLabel}？\n\n记录：${record.title}`)) return;
+    setPending("confirm");
+    try { await Promise.resolve(onConfirm()); } finally { setPending(null); }
+  };
+
+  const handleCancel = async () => {
+    if (typeof window !== "undefined" && !window.confirm(`确认取消该发布记录？\n\n记录：${record.title}`)) return;
+    setPending("cancel");
+    try { await Promise.resolve(onCancel()); } finally { setPending(null); }
+  };
+
   return (
     <div className="flex items-center gap-3 border-b border-border bg-bg-1 px-3 py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
@@ -55,10 +71,11 @@ function RecordRow({ record, refreshing, onRefresh, onConfirm, onCancel }: { rec
         <div className="mt-1 text-[10px] text-fg-muted">{record.platform} · {formatDate(record.createdAt)}{record.platformPostId ? ` · ${record.platformPostId}` : ""}</div>
         {record.error && <div className="mt-1 text-[10px] text-status-error">{record.error}</div>}
         {record.scheduledAt && <div className="mt-1 text-[10px] text-fg-muted">计划：{formatDate(record.scheduledAt)}</div>}
+        {success && <div className="mt-1 text-[10px] text-fg-muted">效果指标：暂未接入（播放/点赞/评论/分享数据接口待接入，不显示占位数值）</div>}
       </div>
-      {needsAction && <Button label={record.state === "scheduled" ? "立即执行" : "确认发布"} size="sm" variant="primary" onClick={onConfirm} />}
-      {needsAction && <Button label="取消" size="sm" variant="ghost" onClick={onCancel} />}
-      <IconButton label="刷新平台状态" icon={<RefreshCw size={13} className={refreshing ? "animate-spin" : ""} aria-hidden />} size="sm" variant="ghost" isDisabled={refreshing} onClick={onRefresh} />
+      {needsAction && <Button label={pending === "confirm" ? "处理中…" : (record.state === "scheduled" ? "立即执行" : "确认发布")} size="sm" variant="primary" isDisabled={busy} onClick={() => void handleConfirm()} />}
+      {needsAction && <Button label={pending === "cancel" ? "取消中…" : "取消"} size="sm" variant="ghost" isDisabled={busy} onClick={() => void handleCancel()} />}
+      <IconButton label="刷新平台状态" icon={<RefreshCw size={13} className={refreshing ? "animate-spin" : ""} aria-hidden />} size="sm" variant="ghost" isDisabled={refreshing || busy} onClick={onRefresh} />
       {record.url && <Button label="查看" size="sm" variant="ghost" href={record.url} target="_blank" rel="noreferrer" icon={<ExternalLink size={12} aria-hidden />} />}
     </div>
   );

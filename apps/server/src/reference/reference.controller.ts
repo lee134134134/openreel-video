@@ -14,7 +14,13 @@ export class ReferenceController {
   @Get("analyses/:id")
   async get(@Param("id") id: string): Promise<unknown> {
     const analysis = await this.reference.get(id);
-    if (!analysis) throw new NotFoundException(`爆款复刻记录不存在: ${id}`);
+    if (!analysis) {
+      throw new NotFoundException({
+        code: "not_found",
+        message: `爆款复刻记录不存在: ${id}`,
+        error: "not_found",
+      });
+    }
     return analysis;
   }
 
@@ -25,7 +31,13 @@ export class ReferenceController {
 
   @Delete("analyses/:id")
   async remove(@Param("id") id: string): Promise<unknown> {
-    if (!(await this.reference.remove(id))) throw new NotFoundException(`爆款复刻记录不存在: ${id}`);
+    if (!(await this.reference.remove(id))) {
+      throw new NotFoundException({
+        code: "not_found",
+        message: `爆款复刻记录不存在: ${id}`,
+        error: "not_found",
+      });
+    }
     return { ok: true };
   }
 
