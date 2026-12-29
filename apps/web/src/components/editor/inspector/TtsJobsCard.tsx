@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Loader2, RefreshCw, Square, Volume2 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { ToolcraftCard as Card } from "@openreel/ui";
@@ -40,11 +40,13 @@ export const TtsJobsCard: React.FC<{
   onRetry: (job: TtsJobSummary) => Promise<void>;
   onRetryFromSegment?: (job: TtsJobSummary, fromPosition: number) => Promise<void>;
   onCancel: (job: TtsJobSummary) => Promise<void>;
-}> = ({ jobs, onLoad, onRetry, onRetryFromSegment, onCancel }) => {
+  focusedJobId?: string;
+}> = ({ jobs, onLoad, onRetry, onRetryFromSegment, onCancel, focusedJobId }) => {
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [segmentsByJob, setSegmentsByJob] = useState<Record<string, TtsJobSegments>>({});
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const cardRefs = useRef(new Map<string, HTMLDivElement>());
   const jobsKey = useMemo(
     () => jobs.map((job) => `${job.id}:${job.status}:${job.updatedAt}:${job.chunkDone ?? 0}`).join("|"),
     [jobs],
@@ -82,6 +84,11 @@ export const TtsJobsCard: React.FC<{
     // jobsKey captures status/progress changes without depending on array identity.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobsKey]);
+
+  useEffect(() => {
+    if (!focusedJobId) return;
+    cardRefs.current.get(focusedJobId)?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+  }, [focusedJobId, jobsKey]);
 
   if (jobs.length === 0) return null;
 
@@ -141,6 +148,7 @@ export const TtsJobsCard: React.FC<{
         const failed = job.status === "failed";
         const cancelled = job.status === "cancelled";
         const done = job.status === "done";
+        const focused = job.id === focusedJobId;
         const segments = segmentsByJob[job.id];
         const failedSegments = (segments?.segments ?? []).filter((segment) => segment.status === "failed");
         const retryFromPosition = failedSegments.reduce(
@@ -155,7 +163,19 @@ export const TtsJobsCard: React.FC<{
           : (job.elapsedSec ?? 0);
         const shownElapsedSec = job.status === "running" ? Math.max(job.elapsedSec ?? 0, elapsedTick) : (job.elapsedSec ?? 0);
         return (
-          <div key={job.id} className="space-y-2 rounded-md border border-border/60 bg-background-tertiary p-2.5">
+          <div
+            key={job.id}
+            id={`tts-task-${encodeURIComponent(job.id)}`}
+            data-task-focused={focused ? "true" : undefined}
+            ref={(element) => {
+              if (element) cardRefs.current.set(job.id, element);
+              else cardRefs.current.delete(job.id);
+            }}
+            className={`space-y-2 rounded-md border bg-background-tertiary p-2.5 ${
+              focused ? "border-accent ring-2 ring-accent" : "border-border/60"
+            }`}
+          >
+            {focused ? <div className="text-[9px] font-medium text-accent">已定位到此配音任务</div> : null}
             <div className="flex items-center gap-1.5">
               {failed || cancelled ? (
                 <AlertTriangle size={12} className={`shrink-0 ${cancelled ? "text-amber-400" : "text-red-400"}`} aria-hidden />

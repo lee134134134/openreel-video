@@ -26,6 +26,7 @@ export interface UploadDTO {
 
 export interface PublishParams {
   connectorId: string;
+  projectId?: string;
   title: string;
   description: string;
   tags?: string[];
@@ -33,6 +34,7 @@ export interface PublishParams {
   videoPath?: string;
   uploadId?: string;
   videogenJobId?: string;
+  qualityGateJobId?: string;
   startTimeISO?: string;
   /** User explicitly confirmed the third-party publish (needed for manual-confirm platforms). */
   manualConfirm?: boolean;
@@ -121,6 +123,22 @@ export function regenerateVideogenScene(
   patch?: Record<string, unknown>,
 ): Promise<VideogenJobDTO> {
   return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/scenes/${sceneIndex}/regenerate`, jsonPost(patch ?? {}));
+}
+
+export function reviewVideogenScene(
+  jobId: string,
+  sceneIndex: number,
+  status: "pending" | "approved" | "rejected",
+  notes?: string,
+): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(
+    `/videogen/jobs/${id(jobId)}/scenes/${sceneIndex}/review`,
+    jsonPost({ status, notes }),
+  );
+}
+
+export function composeReviewedVideogenScenes(jobId: string): Promise<VideogenJobDTO> {
+  return apiRequest<VideogenJobDTO>(`/videogen/jobs/${id(jobId)}/compose-reviewed`, jsonPost({}));
 }
 
 export function getVideogenJob(jobId: string): Promise<VideogenJobDTO> {

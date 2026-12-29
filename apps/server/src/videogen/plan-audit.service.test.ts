@@ -41,7 +41,7 @@ describe("PlanAuditService", () => {
 
   it("merges LLM semantic mismatch findings and marks fail", async () => {
     const llm = {
-      config: { apiKey: "test" },
+      config: { apiKey: "test", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn(async () => ({
         content: JSON.stringify({
           scenes: [

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { getClipWaveformBarAmplitudes } from "./utils";
+import { getClipWaveformBarAmplitudes, getTtsReviewClipStyle } from "./utils";
+
+describe("getTtsReviewClipStyle", () => {
+  it("gives unconfirmed TTS clips a distinct color from confirmed clips", () => {
+    const accepted = getTtsReviewClipStyle(true);
+    const unconfirmed = getTtsReviewClipStyle(false);
+    expect(unconfirmed.bg).not.toBe(accepted.bg);
+    expect(unconfirmed.border).not.toBe(accepted.border);
+    expect(unconfirmed.text).not.toBe(accepted.text);
+  });
+});
 
 describe("getClipWaveformBarAmplitudes", () => {
   it("keeps silent waveform buckets at zero", () => {

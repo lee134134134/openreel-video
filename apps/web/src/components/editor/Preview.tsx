@@ -5,6 +5,7 @@ import React, {
   useState,
   useMemo,
 } from "react";
+import { createAudioBufferCacheKeyResolver } from "@/services/audio-buffer-cache";
 import { PreviewTimecode } from "./PreviewTimecode";
 import { ExportProgressOverlay } from "./ExportProgressOverlay";
 import { useProjectFonts } from "../../hooks/useProjectFonts";
@@ -880,8 +881,13 @@ export const Preview: React.FC = () => {
   const processedAudioBufferCacheRef = useRef<Map<string, AudioBuffer>>(new Map());
   const noAudioBufferRef = useRef<Set<string>>(new Set());
 
-  const getAudioBufferCacheKey = (mediaId: string, audioTrackIndex?: number): string =>
-    `${mediaId}:${audioTrackIndex ?? 0}`;
+const audioBufferCacheKeyResolver = useMemo(() => createAudioBufferCacheKeyResolver(), []);
+const getAudioBufferCacheKey = (mediaId: string, audioTrackIndex?: number): string => {
+  const source = getOriginalMediaItem(mediaId)?.blob;
+  return source
+    ? audioBufferCacheKeyResolver(mediaId, audioTrackIndex, source)
+    : `${mediaId}:${audioTrackIndex ?? 0}:source-missing`;
+};
 
   const loadAudioBuffer = async (
     audioContext: AudioContext | BaseAudioContext,
@@ -2370,6 +2376,7 @@ export const Preview: React.FC = () => {
       getResolvedClipAudioEffects,
       getResolvedClipVolumeAutomation,
       mediaClipHasAudio,
+    getOriginalMediaItem,
     ],
   );
 

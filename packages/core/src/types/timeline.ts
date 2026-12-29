@@ -84,6 +84,8 @@ export interface ClipMetadata {
   readonly appliedTemplates?: AppliedEditingTemplate[];
   readonly templateManaged?: boolean;
   readonly templateTrackType?: "text" | "graphics";
+  /** TTS 分段配音确认状态：true=已确认，false=已生成待确认 */
+  readonly ttsAccepted?: boolean;
   readonly [key: string]: unknown;
 }
 

@@ -8,7 +8,7 @@ import { GpuResourceLockService } from "../common/gpu-resource-lock.service";
 import { StorageModule } from "../storage/storage.module";
 import { StorageService } from "../storage/storage.service";
 import { DatabaseService } from "../database/database.module";
-import { GenerationJobsService } from "../jobs/generation-jobs.service";
+import { GenerationJobsService, type GenerationJobStatus } from "../jobs/generation-jobs.service";
 import { LlmModule } from "../llm/llm.module";
 import { OpencodeClient, hasOpencodeCredentials } from "../llm/opencode.client";
 import { resolveWorkflowContractText, resolveWorkflowSkills } from "../llm/workflow-skills";
@@ -58,6 +58,12 @@ interface SynthesizeBody {
 interface SpeakBody extends SynthesizeBody {
   /** Explicit retake: synthesize fresh audio instead of replaying cached chunks. */
   forceRegenerate?: boolean;
+  /** Stable client segment identity, persisted with the job input for recovery. */
+  segmentId?: string;
+  /** Text revision identity for which this take was requested. */
+  sourceRevision?: string;
+  /** Immutable identity for this generation attempt. */
+  takeId?: string;
   /** Markdown/text content (alternative to text). */
   markdown?: string;
   /** Optional background music mood; mixed under speech when provided. */
@@ -69,6 +75,13 @@ interface SpeakBody extends SynthesizeBody {
 }
 
 type TtsJobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+type TtsReviewStatus = "pending" | "accepted" | "rejected";
+
+function safeTtsIdentity(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const identity = value.trim();
+  return /^[A-Za-z0-9._:-]{1,128}$/.test(identity) ? identity : undefined;
+}
 
 interface TtsJobRecord {
   id: string;
@@ -85,6 +98,10 @@ interface TtsJobRecord {
   uploadId?: string;
   /** Owning project, so a completed job can be linked back to its script draft. */
   projectId?: string;
+  /** Per-take editorial review, stored in the same recoverable job record. */
+  reviewStatus?: TtsReviewStatus;
+  reviewedAt?: number;
+  reviewNote?: string;
   error?: string;
   /** 0..1 across synthesized chunks; absent until the first chunk finishes. */
   progress?: number;
@@ -282,6 +299,10 @@ export function buildNarrationCues(text: string, durationSec?: number): Narratio
 
 @Controller("tts")
 export class TtsController implements OnModuleInit {
+  private readonly oralizeOwner = `tts-oralize:${process.pid}:${crypto.randomUUID().slice(0, 8)}`;
+  private readonly oralizeLeaseMs = Math.max(30_000, Number(process.env.TTS_ORALIZE_LEASE_MS ?? 120_000) || 120_000);
+  private readonly oralizeHeartbeats = new Map<string, NodeJS.Timeout>();
+
   constructor(
     private readonly registry: TtsRegistry,
     private readonly storage: StorageService,
@@ -664,23 +685,46 @@ export class TtsController implements OnModuleInit {
   }
 
   private async resumeOralizeJobs(): Promise<void> {
-    for (const job of await this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND)) {
+    const jobs = this.generationJobs.listClaimable
+      ? await this.generationJobs.listClaimable<ScriptBody>(ORALIZE_JOB_KIND)
+      : await this.generationJobs.listRecoverable<ScriptBody>(ORALIZE_JOB_KIND);
+    for (const job of jobs) {
       if (!job.input) continue;
-      await this.generationJobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+      let claimedId = job.id;
+      const canClaim = typeof this.generationJobs.claim === "function" && typeof this.generationJobs.updateClaimed === "function";
+      if (canClaim) {
+        const got = await this.generationJobs.claim!(job.id, this.oralizeOwner, this.oralizeLeaseMs);
+        if (!got) continue;
+        claimedId = got.id;
+        await this.generationJobs.updateClaimed!(job.id, this.oralizeOwner, {
+          status: "running",
+          stage: "服务重启后继续执行",
+          error: "",
+        });
+      } else {
+        await this.generationJobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+      }
       // Defer: the LLM client is ready, but do not block Nest startup.
       setTimeout(() => {
-        void this.runOralizeJob(job.id, job.input!).catch((err) => {
-          void this.generationJobs.update(job.id, {
-            status: "failed",
-            stage: "失败",
-            error: String((err as Error)?.message ?? err),
-          });
+        void this.runOralizeJob(claimedId, job.input!, canClaim).catch((err) => {
+          void (canClaim
+            ? this.generationJobs.updateClaimed!(claimedId, this.oralizeOwner, {
+                status: "failed",
+                stage: "失败",
+                error: String((err as Error)?.message ?? err),
+              })
+            : this.generationJobs.update(claimedId, {
+                status: "failed",
+                stage: "失败",
+                error: String((err as Error)?.message ?? err),
+              }));
         });
       }, 0);
     }
   }
 
-  private async runOralizeJob(jobId: string, body: ScriptBody): Promise<unknown> {
+  private async runOralizeJob(jobId: string, body: ScriptBody, alreadyClaimed = false): Promise<unknown> {
+    const canClaim = typeof this.generationJobs.claim === "function" && typeof this.generationJobs.updateClaimed === "function";
     const existing = await this.generationJobs.get(jobId);
     if (existing?.output) {
       await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1 });
@@ -688,7 +732,23 @@ export class TtsController implements OnModuleInit {
       return existing.output;
     }
     if (existing?.status === "cancelled") return null;
-    await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
+    if (canClaim) {
+      const claimed = alreadyClaimed ? existing : await this.generationJobs.claim!(jobId, this.oralizeOwner, this.oralizeLeaseMs);
+      if (!claimed) return null;
+      this.startOralizeHeartbeat(jobId);
+      await this.generationJobs.updateClaimed!(jobId, this.oralizeOwner, {
+        status: "running",
+        stage: "生成口播稿",
+        progress: 0.05,
+        error: "",
+      });
+    } else {
+      await this.generationJobs.update(jobId, { status: "running", stage: "生成口播稿", progress: 0.05, error: "" });
+    }
+    const patch = async (p: { status?: GenerationJobStatus; stage?: string; progress?: number; state?: OralizeCheckpoint; output?: unknown; error?: string }) => {
+      if (canClaim) return await this.generationJobs.updateClaimed!(jobId, this.oralizeOwner, p);
+      return await this.generationJobs.update(jobId, p);
+    };
     const isCancelled = async (): Promise<boolean> => {
       const row = await this.generationJobs.get(jobId);
       return row?.status === "cancelled";
@@ -699,7 +759,7 @@ export class TtsController implements OnModuleInit {
         (progress, stage) => {
           void (async () => {
             if (await isCancelled()) return;
-            await this.generationJobs.update(jobId, {
+            await patch({
               status: "running",
               stage: stage ?? "生成口播稿",
               progress: Math.max(0.05, Math.min(0.98, progress)),
@@ -710,24 +770,42 @@ export class TtsController implements OnModuleInit {
         existing?.state as OralizeCheckpoint | undefined,
         async (state) => {
           if (await isCancelled()) return;
-          await this.generationJobs.update(jobId, { state });
+          await patch({ state });
         },
       );
       // A user-cancelled job keeps its cancelled status and does not overwrite
       // the saved draft.
       if (await isCancelled()) return output;
-      await this.generationJobs.update(jobId, { status: "done", stage: "完成", progress: 1, output });
+      await patch({ status: "done", stage: "完成", progress: 1, output });
       await this.persistOralizeDraft(jobId, body, output);
       return output;
     } catch (err) {
       if (await isCancelled()) return existing?.output ?? null;
-      await this.generationJobs.update(jobId, {
+      await patch({
         status: "failed",
         stage: "失败",
         error: String((err as Error)?.message ?? err),
       });
       throw err;
+    } finally {
+      this.stopOralizeHeartbeat(jobId);
     }
+  }
+
+  private startOralizeHeartbeat(jobId: string): void {
+    this.stopOralizeHeartbeat(jobId);
+    if (!this.generationJobs.renewLease) return;
+    const timer = setInterval(() => {
+      void this.generationJobs.renewLease!(jobId, this.oralizeOwner, this.oralizeLeaseMs).catch(() => undefined);
+    }, Math.max(10_000, Math.floor(this.oralizeLeaseMs / 3)));
+    (timer as unknown as { unref?: () => void }).unref?.();
+    this.oralizeHeartbeats.set(jobId, timer);
+  }
+
+  private stopOralizeHeartbeat(jobId: string): void {
+    const timer = this.oralizeHeartbeats.get(jobId);
+    if (timer) clearInterval(timer);
+    this.oralizeHeartbeats.delete(jobId);
   }
 
   /**
@@ -1065,7 +1143,14 @@ export class TtsController implements OnModuleInit {
       createdAt: Date.now(),
       projectId: String(body?.projectId ?? "").trim() || undefined,
       warnings,
-      input: { ...body, text, markdown: undefined },
+      input: {
+        ...body,
+        text,
+        markdown: undefined,
+        segmentId: safeTtsIdentity(body.segmentId),
+        sourceRevision: safeTtsIdentity(body.sourceRevision),
+        takeId: safeTtsIdentity(body.takeId),
+      },
     });
     this.pruneJobs();
     await this.persistJobs();
@@ -1090,6 +1175,38 @@ export class TtsController implements OnModuleInit {
     return this.jobView(job);
   }
 
+  @Post("jobs/:id/review")
+  async reviewJob(
+    @Param("id") id: string,
+    @Body() body: { projectId?: string; reviewStatus?: TtsReviewStatus; reviewNote?: unknown },
+  ): Promise<unknown> {
+    const job = await this.getJobRecord(id);
+    if (!job) throw new NotFoundException("配音任务不存在或已过期");
+    const projectId = String(body?.projectId ?? "").trim();
+    if (!projectId) throw new BadRequestException("projectId 为必填项");
+    if (job.projectId !== projectId) {
+      throw new BadRequestException("配音任务不属于当前项目");
+    }
+    if (job.status !== "done") {
+      throw new BadRequestException(`只有已完成的分段任务可以审核（当前状态：${job.status}）`);
+    }
+    const reviewStatus = body?.reviewStatus;
+    if (reviewStatus !== "pending" && reviewStatus !== "accepted" && reviewStatus !== "rejected") {
+      throw new BadRequestException("审核状态无效");
+    }
+    if (body.reviewNote !== undefined && typeof body.reviewNote !== "string") {
+      throw new BadRequestException("审核备注必须是文本");
+    }
+    const reviewNote = typeof body.reviewNote === "string" ? body.reviewNote.trim() : "";
+    if (reviewNote.length > 500) throw new BadRequestException("审核备注不能超过 500 个字符");
+
+    job.reviewStatus = reviewStatus;
+    job.reviewedAt = reviewStatus === "pending" ? undefined : Date.now();
+    job.reviewNote = reviewNote || undefined;
+    await this.persistJobs();
+    return this.jobView(job);
+  }
+
   /**
    * Explicitly merge reviewed, completed segment jobs into one downloadable
    * MP3. This endpoint deliberately does not attach the result to a project
@@ -1106,7 +1223,7 @@ export class TtsController implements OnModuleInit {
     }
     const files: string[] = [];
     for (const id of ids) {
-      const job = this.jobs.get(id);
+      const job = await this.getJobRecord(id);
       if (!job || job.status !== "done" || !job.uploadId) {
         throw new BadRequestException("所有分段必须先完成配音后才能合并");
       }
@@ -1149,6 +1266,77 @@ export class TtsController implements OnModuleInit {
     } finally {
       fs.rmSync(listPath, { force: true });
     }
+  }
+
+  /**
+   * Map completed, reviewed segment jobs to their downloadable audio, in
+   * script order, so the client can import each take as a media asset and
+   * place it on an audio (voiceover) track at sequential positions.
+   *
+   * The project timeline itself stays client-owned; this endpoint only
+   * validates the jobs and returns stable references (url + uploadId +
+   * durationSec) for the takes. Regenerated segments swap their jobId and
+   * call this again; the client replaces the clip's media asset in place.
+   */
+  @Post("script/segments/timeline")
+  async reviewedSegmentsTimeline(
+    @Body() body: { projectId?: string; jobIds?: string[] },
+  ): Promise<{
+    segments: Array<{
+      jobId: string;
+      url: string;
+      uploadId: string;
+      durationSec: number;
+      filename: string;
+    }>;
+    skipped: Array<{ jobId: string; reason: string }>;
+  }> {
+    const projectId = String(body?.projectId ?? "").trim();
+    const ids = Array.isArray(body?.jobIds) ? body.jobIds.map((id) => String(id).trim()) : [];
+    if (!projectId || ids.length < 1 || ids.length > 200 || ids.some((id) => !id)) {
+      throw new BadRequestException("projectId 和 1–200 个分段任务 id 为必填项");
+    }
+    const segments: Array<{
+      jobId: string;
+      url: string;
+      uploadId: string;
+      durationSec: number;
+      filename: string;
+    }> = [];
+    // 单个分段缺失/未完成/文件丢失不应阻断其他可用分段的插入。
+    const skipped: Array<{ jobId: string; reason: string }> = [];
+    for (const id of ids) {
+      const job = await this.getJobRecord(id);
+      if (!job || job.status !== "done" || !job.uploadId) {
+        skipped.push({ jobId: id, reason: "分段配音任务不存在或尚未完成" });
+        continue;
+      }
+      if (job.projectId !== projectId) {
+        skipped.push({ jobId: id, reason: "分段任务不属于当前工作区" });
+        continue;
+      }
+      let upload: { id: string; path: string };
+      try {
+        upload = await this.storage.get(job.uploadId);
+      } catch {
+        skipped.push({ jobId: id, reason: "分段音频文件不存在或已被清理" });
+        continue;
+      }
+      const resolved = path.resolve(upload.path);
+      const uploadRoot = path.resolve(this.storage.uploadDir() + path.sep);
+      if (!resolved.startsWith(uploadRoot) || !fs.existsSync(resolved)) {
+        skipped.push({ jobId: id, reason: "分段音频文件不存在或路径无效" });
+        continue;
+      }
+      segments.push({
+        jobId: id,
+        url: `/api/files/uploads/${encodeURIComponent(path.basename(resolved))}`,
+        uploadId: upload.id,
+        durationSec: job.durationSec ?? 0,
+        filename: path.basename(resolved),
+      });
+    }
+    return { segments, skipped };
   }
 
   /** Per-segment audit trail persisted in PostgreSQL (quality metrics, status). */
@@ -1259,6 +1447,12 @@ export class TtsController implements OnModuleInit {
       warnings: job.warnings ?? (job.input ? collectIntegrityWarnings(job.input) : []),
       cues: job.cues ?? [],
       voiceId: job.voiceId,
+      segmentId: job.input?.segmentId,
+      sourceRevision: job.input?.sourceRevision,
+      takeId: job.input?.takeId,
+      reviewStatus: job.reviewStatus ?? "pending",
+      reviewedAt: job.reviewedAt,
+      reviewNote: job.reviewNote,
       attempts: job.attempts ?? 0,
       retryable: (job.status === "failed" || job.status === "cancelled") && Boolean(job.input),
       cancellable: job.status === "queued" || job.status === "running",
@@ -1274,6 +1468,22 @@ export class TtsController implements OnModuleInit {
   /** Abort handles for running jobs (user cancel). */
   private readonly aborts = new Map<string, AbortController>();
   private queue: Promise<void> = Promise.resolve();
+
+  private async getJobRecord(id: string): Promise<TtsJobRecord | undefined> {
+    const inMemory = this.jobs.get(id);
+    if (inMemory) return inMemory;
+    try {
+      const row = await this.db.get<{ record?: string }>("SELECT record FROM tts_jobs WHERE id = ?", [id]);
+      if (!row?.record) return undefined;
+      const job = JSON.parse(String(row.record)) as TtsJobRecord;
+      if (!job?.id) return undefined;
+      // Keep only valid records; do not enqueue recovered review-only lookups.
+      this.jobs.set(job.id, job);
+      return job;
+    } catch {
+      return undefined;
+    }
+  }
 
   private enqueue(id: string): void {
     this.queue = this.queue.then(() => this.runJob(id)).catch(() => undefined);

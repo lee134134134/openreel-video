@@ -263,7 +263,7 @@ describe("RenderedVideoCard", () => {
             id: `rec-${body.connectorId}`,
             connectorId: body.connectorId,
             platform: body.connectorId.replace("publish-", ""),
-            state: "queued_remote",
+            state: "awaiting_manual_confirm",
             title: body.title,
             videoPath: "jobs/abc-720p.mp4",
             url: `https://example.com/${body.connectorId}`,
@@ -277,10 +277,10 @@ describe("RenderedVideoCard", () => {
     });
 
     render(<RenderedVideoCard job={approvedJob} />);
-    fireEvent.click(screen.getByText("发布到 YouTube"));
-    expect(await screen.findByText(/YouTube · 已上传待平台处理/)).toBeTruthy();
-    fireEvent.click(screen.getByText("发布到 B站"));
-    expect(await screen.findByText(/B站 · 已上传待平台处理/)).toBeTruthy();
+    fireEvent.click(screen.getByText("提交待确认 · YouTube"));
+    expect(await screen.findByText(/YouTube · 待确认/)).toBeTruthy();
+    fireEvent.click(screen.getByText("提交待确认 · B站"));
+    expect(await screen.findByText(/B站 · 待确认/)).toBeTruthy();
 
     const posts = fetchMock.mock.calls
       .filter(([input]) => String(input).endsWith("/api/publish"))
@@ -290,12 +290,12 @@ describe("RenderedVideoCard", () => {
       videogenJobId: "job-1",
       title: "验证画面",
       privacy: "public",
-      manualConfirm: true,
+      manualConfirm: false,
     });
     expect(posts[1]).toMatchObject({
       connectorId: "publish-bilibili",
       videogenJobId: "job-1",
-      manualConfirm: true,
+      manualConfirm: false,
     });
   });
 
@@ -332,7 +332,7 @@ describe("RenderedVideoCard", () => {
             id: `rec-${body.connectorId}`,
             connectorId: body.connectorId,
             platform: body.connectorId.replace("publish-", ""),
-            state: "queued_remote",
+            state: "awaiting_manual_confirm",
             title: body.title,
             videoPath: body.videoPath,
             url: `https://example.com/${body.connectorId}`,
@@ -347,10 +347,10 @@ describe("RenderedVideoCard", () => {
 
     render(<RenderedVideoCard job={job} />);
     fireEvent.click(screen.getByText("切 ≤5 分钟短视频"));
-    fireEvent.click(await screen.findByText("发布快手"));
-    expect(await screen.findByText("已发布")).toBeTruthy();
-    fireEvent.click(screen.getByText("发布抖音"));
-    await waitFor(() => expect(screen.getAllByText("已发布").length).toBe(2));
+    fireEvent.click(await screen.findByText("申请发布快手"));
+    expect(await screen.findByText("待确认")).toBeTruthy();
+    fireEvent.click(screen.getByText("申请发布抖音"));
+    await waitFor(() => expect(screen.getAllByText("待确认").length).toBe(2));
 
     const posts = fetchMock.mock.calls
       .filter(([input]) => String(input).endsWith("/api/publish"))
@@ -360,12 +360,12 @@ describe("RenderedVideoCard", () => {
       connectorId: "publish-kuaishou",
       videoPath: "/api/files/jobs/abc-clip-1-9x16.mp4",
       title: "验证画面 · 切片 1",
-      manualConfirm: true,
+      manualConfirm: false,
     });
     expect(posts[1]).toMatchObject({
       connectorId: "publish-douyin",
       videoPath: "/api/files/jobs/abc-clip-1-9x16.mp4",
-      manualConfirm: true,
+      manualConfirm: false,
     });
   });
 

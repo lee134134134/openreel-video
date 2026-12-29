@@ -1,7 +1,7 @@
 import { cloneProjectForEdit } from "./clone-project-for-edit";
 import { v4 as uuidv4 } from "uuid";
 import type { StoreApi } from "zustand";
-import type { Action, ActionResult } from "@openreel/core";
+import type { Action, ActionResult, ClipMetadata } from "@openreel/core";
 import type { ProjectState } from "../project-store";
 import { calculateTimelineDuration } from "./index";
 import { extractAudioTracks } from "../../services/separate-audio";
@@ -32,14 +32,19 @@ export type ClipSlice = Pick<
 export function createClipSlice(set: Set, get: Get): ClipSlice {
   const separatingClips = new Set<string>();
   return {
-    addClip: async (trackId: string, mediaId: string, startTime: number) => {
+    addClip: async (
+      trackId: string,
+      mediaId: string,
+      startTime: number,
+      metadata?: ClipMetadata,
+    ) => {
       const { project, actionExecutor } = get();
       const projectCopy = cloneProjectForEdit(project);
       const action: Action = {
         type: "clip/add",
         id: uuidv4(),
         timestamp: Date.now(),
-        params: { trackId, mediaId, startTime },
+        params: { trackId, mediaId, startTime, ...(metadata ? { metadata } : {}) },
       };
       const result = await actionExecutor.execute(action, projectCopy);
       if (result.success) {

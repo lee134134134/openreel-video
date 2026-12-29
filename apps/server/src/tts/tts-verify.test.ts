@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkCriticalTokens, normalizeForCompare, normalizePronunciationEquivalence, textMismatchSignature, textSimilarity } from "./tts-verify";
+import { analyzeTextAlignment, checkCriticalTokens, normalizeForCompare, normalizePronunciationEquivalence, textMismatchSignature, textSimilarity } from "./tts-verify";
 
 describe("normalizeForCompare", () => {
   it("keeps chinese/letters/numbers and strips punctuation/space", () => {
@@ -47,6 +47,31 @@ describe("textSimilarity", () => {
   });
 });
 
+
+describe("analyzeTextAlignment (local garble gate)", () => {
+  it("reports no mismatch for identical normalized text", () => {
+    const result = analyzeTextAlignment("你好，世界！", "你好世界");
+    expect(result.longestMismatch).toBeUndefined();
+  });
+
+  it("keeps normal homophone ASR drift short", () => {
+    const result = analyzeTextAlignment("等到上线以后再补地基", "登到上线以后再补地机");
+    expect(result.longestMismatch?.length ?? 0).toBeLessThanOrEqual(2);
+  });
+
+  it("finds a garbled sentence even when global similarity stays high", () => {
+    const filler = "系统里还有不少看不见的活，比如出了错怎么办，比如并发请求一下子冲上来怎么办，比如资源用完了谁来释放。这些问题，AI 不一定会主动想到。";
+    const expected = filler.repeat(4) + "它更擅长把眼前这条路走通，却不一定会抬头看路边有没有坑。" + filler.repeat(4);
+    const transcript =
+      filler.repeat(4) +
+      "它更擅长把眼前这条路走通，却不应为的定会退台台Kibay代部的部个会对不足为铁控为铁自在开控我们还跟PonPon文坑玩看。" +
+      filler.repeat(4);
+    expect(textSimilarity(expected, transcript)).toBeGreaterThan(0.82);
+    const result = analyzeTextAlignment(expected, transcript);
+    expect(result.longestMismatch?.length ?? 0).toBeGreaterThanOrEqual(8);
+    expect(result.longestMismatch?.expectedText).toContain("抬头");
+  });
+});
 
 describe("textMismatchSignature (P1-4 same-position misread)", () => {
   it("is stable for the same wrong transcript and flags repeated same-position misread", () => {

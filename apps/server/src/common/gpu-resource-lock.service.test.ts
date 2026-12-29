@@ -112,6 +112,32 @@ describe("GpuResourceLockService", () => {
     }
   });
 
+  it("retries a transient heartbeat owner-file write failure", async () => {
+    class TransientWriteFailureLock extends GpuResourceLockService {
+      private writeCount = 0;
+
+      protected override writeOwner(record: GpuOwnerRecord): void {
+        this.writeCount += 1;
+        if (this.writeCount === 2) throw new Error("transient owner write failure");
+        super.writeOwner(record);
+      }
+    }
+
+    const lock = new TransientWriteFailureLock(root);
+    const lease = await lock.acquire({ owner: "test-transient-heartbeat", kind: "gpu", leaseMs: 3_000 });
+    const before = readOwner(root);
+    try {
+      await sleep(2_200);
+      const after = readOwner(root);
+      expect(after.token).toBe(lease.token);
+      expect(after.heartbeatAt).toBeGreaterThan(before.heartbeatAt);
+      expect(after.expiresAt).toBeGreaterThan(before.expiresAt);
+      expect(lease.expiresAt).toBe(after.expiresAt);
+    } finally {
+      lease.release();
+    }
+  });
+
   it("does not delete another owner's lock when the old lease is released", async () => {
     const lock = new GpuResourceLockService(root);
     const lease = await lock.acquire({ owner: "test-old", kind: "gpu", leaseMs: 60_000 });

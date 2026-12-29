@@ -3,12 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { StorageService } from "./storage.service";
+import type { DatabaseService } from "../database/database.module";
+import type { SettingsService } from "../config/settings.module";
 
 describe("StorageService path containment", () => {
   it("resolveDataPath allows in-dataDir path and rejects traversal outside", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openreel-storage-"));
-    const svc = new StorageService();
-    (svc as any).settings = { settings: { dataDir: root } };
+    const svc = new StorageService(
+      {} as DatabaseService,
+      { settings: { dataDir: root } } as unknown as SettingsService,
+    );
     try {
       const inside = await svc.resolveDataPath("uploads/a.mp4");
       expect(inside).toBe(path.join(root, "uploads", "a.mp4"));
@@ -24,8 +28,10 @@ describe("StorageService path containment", () => {
 
   it("resolveDataFile returns null for missing in-dataDir file", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openreel-storage-"));
-    const svc = new StorageService();
-    (svc as any).settings = { settings: { dataDir: root } };
+    const svc = new StorageService(
+      {} as DatabaseService,
+      { settings: { dataDir: root } } as unknown as SettingsService,
+    );
     try {
       expect(svc.resolveDataFile("uploads/missing.mp4")).toBeNull();
     } finally {

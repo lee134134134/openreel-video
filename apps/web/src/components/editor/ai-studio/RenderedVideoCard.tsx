@@ -449,14 +449,14 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             </button>
           ))}
         </div>
-        <div className="mt-1.5 grid grid-cols-2 gap-1" aria-label="一键发布 YouTube 与 B站">
+        <div className="mt-1.5 grid grid-cols-2 gap-1" aria-label="提交待复核的 YouTube 与 B站发布请求">
           {(["youtube", "bilibili"] as const).map((target) => {
             const meta = DIRECT_PUBLISH_CONNECTORS[target];
             const busy = publishingTarget === target;
             return (
               <Button
                 key={target}
-                label={busy ? `正在发布 ${meta.label}…` : `发布到 ${meta.label}`}
+                label={busy ? `提交 ${meta.label} 请求…` : `提交待确认 · ${meta.label}`}
                 size="sm"
                 variant="ghost"
                 className="whitespace-nowrap border border-red-500/30 bg-red-500/10 px-1.5 text-[10px] text-red-600 hover:bg-red-500/20 dark:text-red-400"
@@ -476,7 +476,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
               return (
                 <div key={target} className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate text-fg-2">
-                    {meta.label} · {outcome.state === "failed" ? "发布失败" : outcome.state === "queued_remote" ? "已上传待平台处理" : outcome.state === "published" ? "已发布" : outcome.state}
+                    {meta.label} · {publishStateLabel(outcome.state)}
                   </span>
                   {outcome.url ? (
                     <a href={outcome.url} target="_blank" rel="noreferrer" className="shrink-0 text-accent underline-offset-2 hover:underline">
@@ -547,14 +547,14 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                           onClick={() => void publishClip(clip, platform)}
                           className="rounded border border-orange-500/40 bg-orange-500/10 px-1.5 py-0.5 text-[9px] text-orange-600 transition-colors hover:bg-orange-500/20 disabled:opacity-50 dark:text-orange-400"
                         >
-                          {busy ? `发布${meta.label}中…` : `发布${meta.label}`}
+                          {busy ? `提交${meta.label}请求中…` : `申请发布${meta.label}`}
                         </button>
-                        {outcome?.url ? (
+                        {outcome?.state === "published" && outcome.url ? (
                           <a href={outcome.url} target="_blank" rel="noreferrer" className="text-[9px] text-accent underline-offset-2 hover:underline">
                             已发布
                           </a>
                         ) : outcome ? (
-                          <span className="text-[9px] text-fg-muted">{outcome.state}</span>
+                          <span className="text-[9px] text-fg-muted">{publishStateLabel(String(outcome.state))}</span>
                         ) : null}
                       </span>
                     );
@@ -783,7 +783,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     return (narration || title).slice(0, 4500);
   }
 
-  /** Explicit one-click publish of the finished video to YouTube or Bilibili. */
+  /** Stage a request; the user reviews exact metadata in Publish Center before submission. */
   async function publishDirect(target: DirectPublishTarget) {
     if (publishingTarget) return;
     const meta = DIRECT_PUBLISH_CONNECTORS[target];
@@ -796,14 +796,14 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         description: buildPublishDescription(),
         tags: ["OpenReel", "AI视频", "电影级"],
         privacy: "public",
-        manualConfirm: true,
+        manualConfirm: false,
       });
       setPublished((current) => ({
         ...current,
         [target]: { state: String(record.state ?? ""), url: record.url },
       }));
       toast.success(
-        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 发布已提交`,
+        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 已进入待确认队列`,
         record.url ?? (record.state === "failed" ? record.error ?? "请检查连接器凭据" : `状态：${record.state}`),
       );
     } catch (error) {
@@ -813,7 +813,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     }
   }
 
-  /** Explicit one-click publish of a sliced short clip to Kuaishou or Douyin. */
+  /** Stage a sliced-clip request; final submission requires Publish Center confirmation. */
   async function publishClip(clip: VideogenClipRendition, platform: ClipPublishPlatform) {
     const meta = CLIP_PUBLISH_CONNECTORS[platform];
     const key = `${clip.index}:${platform}`;
@@ -823,18 +823,19 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
       const record = await publishToPlatform({
         connectorId: meta.connectorId,
         videoPath: clip.url,
+        qualityGateJobId: job.id,
         title: `${title} · 切片 ${clip.index + 1}`.slice(0, 100),
         description: buildPublishDescription(),
         tags: ["OpenReel", "AI视频", "短视频"],
         privacy: "public",
-        manualConfirm: true,
+        manualConfirm: false,
       });
       setPublished((current) => ({
         ...current,
         [key]: { state: String(record.state ?? ""), url: record.url },
       }));
       toast.success(
-        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 发布已提交`,
+        record.state === "failed" ? `${meta.label} 发布失败` : `${meta.label} 已进入待确认队列`,
         record.url ?? (record.state === "failed" ? record.error ?? "请检查连接器凭据" : `状态：${record.state}`),
       );
     } catch (error) {
@@ -855,6 +856,14 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
     if (!target) return;
     openModal("publishCenter", { videoPath: target, videoUrl: publishUrl, title, videogenJobId: job.id });
   }
+}
+
+function publishStateLabel(state: string): string {
+  if (state === "awaiting_manual_confirm") return "待确认";
+  if (state === "queued_remote") return "已上传待平台处理";
+  if (state === "published") return "已发布";
+  if (state === "failed") return "发布失败";
+  return state;
 }
 
 /** Grab a frame from the loaded video so the card never sits on a blank

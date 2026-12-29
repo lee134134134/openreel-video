@@ -1,8 +1,13 @@
-import { describe, it, expect, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import type { VideogenPlan } from "@openreel/plugin-sdk";
 import { VideogenService } from "./videogen.service";
+import { areCurrentVideogenScenesApproved } from "./videogen.service";
 import type { DatabaseService } from "../database/database.module";
 import { createTestDatabase } from "../database/testing";
+import { writeClipCheckpoint } from "./clip-checkpoint";
 
 const plan: VideogenPlan = {
   options: { title: "Test", aspectRatio: "9:16", fps: 30, resolution: 720 },
@@ -10,21 +15,47 @@ const plan: VideogenPlan = {
   estimatedDurationSec: 0,
 };
 
-function makeService(db: DatabaseService): VideogenService {
-  return new VideogenService(db, null as never, null as never, null as never, null as never, null as never, null as never);
+function makeService(
+  db: DatabaseService,
+  uploadDir: string,
+  dependencies: {
+    registry?: unknown;
+    settings?: unknown;
+    render?: unknown;
+    ttsRegistry?: unknown;
+  } = {},
+): VideogenService {
+  const storage = {
+    uploadDir: () => uploadDir,
+    ensureDir: (dir: string) => fs.mkdirSync(dir, { recursive: true }),
+    jobsDir: () => path.join(path.dirname(uploadDir), "jobs"),
+    resolveDataFile: (relative: string) => path.join(path.dirname(uploadDir), relative),
+  };
+  return new VideogenService(
+    db,
+    (dependencies.registry ?? null) as never,
+    storage as never,
+    (dependencies.settings ?? null) as never,
+    (dependencies.render ?? null) as never,
+    (dependencies.ttsRegistry ?? null) as never,
+    null as never,
+  );
 }
 
 describe("VideogenService project scoping", () => {
   let db: DatabaseService;
   let service: VideogenService;
+  let tempDir: string;
 
   beforeEach(() => {
     db = createTestDatabase();
-    service = makeService(db);
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "openreel-videogen-test-"));
+    service = makeService(db, path.join(tempDir, "uploads"));
   });
 
   afterEach(async () => {
     await db.onModuleDestroy();
+    fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
   it("keeps project lists isolated while preserving unassigned legacy jobs in the global list", async () => {
@@ -135,7 +166,217 @@ describe("VideogenService project scoping", () => {
     await service.update(running.id, { state: "running" });
     await service.update(queued.id, { state: "queued" });
     await service.update(done.id, { state: "done" });
+    const awaitingReview = await service.create(plan);
+    await service.update(awaitingReview.id, { state: "awaiting_scene_review" });
 
     expect((await service.listRecoverable()).map((job) => job.id).sort()).toEqual([running.id, queued.id].sort());
+  });
+
+  it("keeps scene-review jobs visible to project lists without auto-recovering them", async () => {
+    const awaitingReview = await service.create(plan);
+    await service.update(awaitingReview.id, { state: "awaiting_scene_review" });
+
+    expect((await service.list("project-1")).map((job) => job.id)).toContain(awaitingReview.id);
+    expect((await service.listRecoverable()).map((job) => job.id)).not.toContain(awaitingReview.id);
+  });
+
+  it("requires a matching approval fingerprint for every current scene", () => {
+    expect(areCurrentVideogenScenesApproved(undefined, 1)).toBe(false);
+    expect(areCurrentVideogenScenesApproved([], 0)).toBe(false);
+    expect(areCurrentVideogenScenesApproved([
+      { index: 0, state: "done", reviewStatus: "approved", clipFingerprint: "a", reviewFingerprint: "a" },
+      { index: 1, state: "done", reviewStatus: "approved", clipFingerprint: "b", reviewFingerprint: "old" },
+    ], 2)).toBe(false);
+    expect(areCurrentVideogenScenesApproved([
+      { index: 0, state: "done", reviewStatus: "approved", clipFingerprint: "a", reviewFingerprint: "a" },
+      { index: 1, state: "locked", reviewStatus: "approved", clipFingerprint: "b", reviewFingerprint: "b" },
+    ], 2)).toBe(true);
+  });
+
+  it("invalidates stale per-scene approval against the durable clip checkpoint", async () => {
+    const job = await service.create({
+      ...plan,
+      scenes: [{ index: 0, narration: "测试旁白", durationSec: 1, visualPrompt: "测试画面" }],
+    });
+    const outDir = path.join(tempDir, "uploads", `videogen-${job.id.slice(0, 8)}`);
+    fs.mkdirSync(outDir, { recursive: true });
+    const mediaPath = path.join(outDir, "scene-0.png");
+    fs.writeFileSync(mediaPath, "image fixture");
+    writeClipCheckpoint(path.join(outDir, "clips.json"), {
+      "0": { sceneIndex: 0, mediaPath, kind: "image", durationSec: 1 },
+    });
+    await service.update(job.id, {
+      state: "awaiting_scene_review",
+      sceneStatus: [{
+        index: 0,
+        state: "done",
+        reviewStatus: "approved",
+        clipFingerprint: "stale-fingerprint",
+        reviewFingerprint: "stale-fingerprint",
+      }],
+    });
+
+    await expect(service.reviewScene(job.id, 0, { status: "approved" })).rejects.toThrow("旧审核已失效");
+    const refreshed = await service.get(job.id);
+    expect(refreshed?.sceneStatus?.[0]?.reviewStatus).toBe("pending");
+    expect(refreshed?.sceneStatus?.[0]).not.toHaveProperty("reviewFingerprint");
+    expect(refreshed?.sceneStatus?.[0]?.clipFingerprint).not.toBe("stale-fingerprint");
+    const approved = await service.reviewScene(job.id, 0, { status: "approved", notes: "画面与脚本一致" });
+    expect(approved.sceneStatus?.[0]).toMatchObject({
+      reviewStatus: "approved",
+      reviewNotes: "画面与脚本一致",
+      reviewEvents: [{
+        status: "approved",
+        notes: "画面与脚本一致",
+        fingerprint: refreshed?.sceneStatus?.[0]?.clipFingerprint,
+      }],
+    });
+  });
+
+  it("does not allow composition until all scenes have current approved fingerprints", async () => {
+    const job = await service.create({
+      ...plan,
+      scenes: [
+        { index: 0, narration: "第一镜", durationSec: 1, visualPrompt: "画面一" },
+        { index: 1, narration: "第二镜", durationSec: 1, visualPrompt: "画面二" },
+      ],
+    });
+    await service.update(job.id, {
+      state: "awaiting_scene_review",
+      sceneStatus: [
+        { index: 0, state: "done", reviewStatus: "approved", clipFingerprint: "a", reviewFingerprint: "a" },
+        { index: 1, state: "done", reviewStatus: "pending", clipFingerprint: "b" },
+      ],
+    });
+
+    await expect(service.composeReviewedScenes(job.id)).rejects.toThrow("所有当前镜头都必须审核通过");
+    expect((await service.get(job.id))?.state).toBe("awaiting_scene_review");
+  });
+
+  it("runs the real execute gate before composition and preserves unaffected approved scenes", async () => {
+    const adapter = {
+      id: "test-adapter",
+      label: "test adapter",
+      spec: { id: "test-adapter", label: "test adapter", type: "video" },
+      generateScene: vi.fn(async (scene: { index?: number }, options: { outDir: string }) => {
+        const mediaPath = path.join(options.outDir, `scene-${scene.index}.png`);
+        fs.writeFileSync(mediaPath, "new image fixture");
+        return {
+          sceneIndex: scene.index ?? 0,
+          mediaPath,
+          kind: "image" as const,
+          durationSec: 1,
+        };
+      }),
+    };
+    const render = { findReusableVideogenCompose: vi.fn() };
+    const runService = makeService(db, path.join(tempDir, "uploads"), {
+      registry: { resolve: vi.fn(() => adapter) },
+      settings: { settings: { ffmpegPath: "unused-ffmpeg", ffprobePath: "unused-ffprobe" } },
+      render,
+      ttsRegistry: { list: () => [] },
+    });
+    (runService as unknown as { lastFrame: () => Promise<undefined> }).lastFrame = async () => undefined;
+
+    const job = await runService.create({
+      ...plan,
+      scenes: [
+        { index: 0, narration: "保留已通过镜头", durationSec: 1, visualPrompt: "第一镜" },
+        { index: 1, narration: "重新生成镜头", durationSec: 1, visualPrompt: "第二镜" },
+      ],
+    });
+    const outDir = path.join(tempDir, "uploads", `videogen-${job.id.slice(0, 8)}`);
+    fs.mkdirSync(outDir, { recursive: true });
+    const firstPath = path.join(outDir, "scene-0.png");
+    const secondPath = path.join(outDir, "scene-1.png");
+    fs.writeFileSync(firstPath, "first image fixture");
+    fs.writeFileSync(secondPath, "second image fixture");
+    writeClipCheckpoint(path.join(outDir, "clips.json"), {
+      "0": { sceneIndex: 0, mediaPath: firstPath, kind: "image", durationSec: 1 },
+      "1": { sceneIndex: 1, mediaPath: secondPath, kind: "image", durationSec: 1 },
+    });
+
+    const waiting = await runService.execute(job.id);
+    expect(waiting?.state).toBe("awaiting_scene_review");
+    expect(waiting?.sceneStatus?.map((status) => status.previewUrl)).toEqual([
+      `/api/files/uploads/videogen-${job.id.slice(0, 8)}/scene-0.png`,
+      `/api/files/uploads/videogen-${job.id.slice(0, 8)}/scene-1.png`,
+    ]);
+    expect(render.findReusableVideogenCompose).not.toHaveBeenCalled();
+    await runService.reviewScene(job.id, 0, { status: "approved" });
+    await runService.reviewScene(job.id, 1, { status: "approved" });
+
+    await runService.updateScene(job.id, 1, { visualPrompt: "更新后的第二镜" });
+    const regenerated = await runService.execute(job.id);
+    expect(regenerated?.state).toBe("awaiting_scene_review");
+    expect(adapter.generateScene).toHaveBeenCalledTimes(1);
+    expect(adapter.generateScene.mock.calls[0]?.[0].index).toBe(1);
+    expect(regenerated?.sceneStatus?.[0]?.reviewStatus).toBe("approved");
+    expect(regenerated?.sceneStatus?.[1]?.reviewStatus).toBe("pending");
+    const previousTake = regenerated?.sceneStatus?.[1]?.archivedTakes?.[0];
+    expect(previousTake?.previewUrl).toContain("/scene-takes/1/");
+    expect(previousTake?.fingerprint).toBeTruthy();
+    const archivedFile = path.join(
+      tempDir,
+      "uploads",
+      decodeURIComponent(previousTake!.previewUrl!.replace("/api/files/uploads/", "")),
+    );
+    expect(fs.readFileSync(archivedFile, "utf8")).toBe("second image fixture");
+    expect(render.findReusableVideogenCompose).not.toHaveBeenCalled();
+  });
+
+  it("refuses approval when a checkpoint asset cannot be safely previewed", async () => {
+    const job = await service.create({
+      ...plan,
+      scenes: [{ index: 0, narration: "外部素材", durationSec: 1, visualPrompt: "外部素材" }],
+    });
+    const outDir = path.join(tempDir, "uploads", `videogen-${job.id.slice(0, 8)}`);
+    const outsidePath = path.join(tempDir, "outside.png");
+    fs.mkdirSync(outDir, { recursive: true });
+    fs.writeFileSync(outsidePath, "external fixture");
+    writeClipCheckpoint(path.join(outDir, "clips.json"), {
+      "0": { sceneIndex: 0, mediaPath: outsidePath, kind: "image", durationSec: 1 },
+    });
+    const runService = makeService(db, path.join(tempDir, "uploads"), {
+      registry: { resolve: () => ({ id: "test-adapter" }) },
+      settings: { settings: { ffmpegPath: "unused-ffmpeg", ffprobePath: "unused-ffprobe" } },
+    });
+    (runService as unknown as { lastFrame: () => Promise<undefined> }).lastFrame = async () => undefined;
+
+    const waiting = await runService.execute(job.id);
+    expect(waiting?.state).toBe("awaiting_scene_review");
+    expect(waiting?.sceneStatus?.[0]?.previewUrl).toBeUndefined();
+    await expect(runService.reviewScene(job.id, 0, { status: "approved" })).rejects.toThrow("没有安全可用的预览");
+  });
+
+  it("invalidates a completed output when a scene's visible content changes, but not for lock-only edits", async () => {
+    const job = await service.create({
+      ...plan,
+      scenes: [{ index: 0, narration: "原旁白", durationSec: 1, visualPrompt: "原画面" }],
+    });
+    await service.update(job.id, {
+      state: "done",
+      videoPath: "jobs/old.mp4",
+      reviewCutPath: "jobs/old.mp4",
+      reviewStatus: "approved",
+      sceneStatus: [{
+        index: 0,
+        state: "done",
+        reviewStatus: "approved",
+        clipFingerprint: "same",
+        reviewFingerprint: "same",
+      }],
+    });
+
+    await service.updateScene(job.id, 0, { locked: true });
+    expect((await service.get(job.id))?.videoUrl).toContain("old.mp4");
+    expect((await service.get(job.id))?.sceneStatus?.[0]?.reviewStatus).toBe("approved");
+
+    await service.updateScene(job.id, 0, { visualPrompt: "更新后的画面" });
+    const invalidated = await service.get(job.id);
+    expect(invalidated?.state).toBe("draft");
+    expect(invalidated?.videoUrl).toBeUndefined();
+    expect(invalidated?.reviewStatus).toBe("pending");
+    expect(invalidated?.sceneStatus?.[0]?.reviewStatus).toBe("pending");
   });
 });

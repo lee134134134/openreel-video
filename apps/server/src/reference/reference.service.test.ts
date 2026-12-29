@@ -6,9 +6,9 @@ import { ReferenceService } from "./reference.service";
 let db: DatabaseService | undefined;
 const savedEnv: Record<string, string | undefined> = {};
 
-function setup(client: unknown = {}): ReferenceService {
+function setup(client: unknown = {}, videogenOverride?: Record<string, unknown>): ReferenceService {
   db = createTestDatabase();
-  const videogen = {
+  const videogen = videogenOverride ?? {
     create: vi.fn(async () => ({ id: "job-1" })),
     start: vi.fn(async () => undefined),
     get: vi.fn(async () => ({ id: "job-1", state: "queued" })),
@@ -59,9 +59,52 @@ describe("ReferenceService", () => {
     expect(await service.get(analysis.id)).toBeNull();
   });
 
+  it("scopes new analyses and remix jobs to a project without hiding legacy global records", async () => {
+    const videogen = {
+      create: vi.fn(async () => ({ id: "job-1" })),
+      start: vi.fn(async () => undefined),
+      get: vi.fn(async () => ({ id: "job-1", state: "queued" })),
+    };
+    const service = setup({}, videogen);
+    const projectOne = await service.analyze({
+      projectId: "project-one",
+      title: "项目一参考",
+      text: "第一句。第二句。第三句。",
+    });
+    const projectTwo = await service.analyze({
+      projectId: "project-two",
+      title: "项目二参考",
+      text: "另一段。再一段。最后一段。",
+    });
+    const legacy = await service.analyze({
+      title: "旧全局参考",
+      text: "旧内容。下一句。收尾。",
+    });
+
+    expect(projectOne.projectId).toBe("project-one");
+    expect(projectTwo.projectId).toBe("project-two");
+    const projectOneItems = (await service.list(undefined, "project-one")).map((item) => item.id);
+    expect(projectOneItems).toEqual(expect.arrayContaining([legacy.id, projectOne.id]));
+    expect(projectOneItems).toHaveLength(2);
+    await expect(service.remixPlan({
+      projectId: "project-one",
+      analysisId: projectTwo.id,
+      topic: "不能跨项目复刻",
+    })).rejects.toThrow(/不属于当前项目/);
+    await expect(service.remove(projectTwo.id, "project-one")).resolves.toBe(false);
+
+    const { job } = await service.remixJob({
+      projectId: "project-one",
+      analysisId: projectOne.id,
+      topic: "项目内新主题",
+    });
+    expect(job).toMatchObject({ id: "job-1" });
+    expect(videogen.create).toHaveBeenCalledWith(expect.any(Object), undefined, "project-one");
+  });
+
   it("normalizes and persists the LLM rhythm skeleton", async () => {
     const client = {
-      config: { apiKey: "test" },
+      config: { apiKey: "test", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn(async () => ({
         content: JSON.stringify({
           title: "爆款参考",
@@ -90,7 +133,7 @@ describe("ReferenceService", () => {
 
   it("falls back to the deterministic skeleton when the LLM returns junk", async () => {
     const client = {
-      config: { apiKey: "test" },
+      config: { apiKey: "test", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn(async () => ({ content: "这不是 JSON" })),
     };
     const service = setup(client);
@@ -101,7 +144,7 @@ describe("ReferenceService", () => {
 
   it("remixes a stored analysis into a validated VideogenPlan via the LLM", async () => {
     const client = {
-      config: { apiKey: "test" },
+      config: { apiKey: "test", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi
         .fn()
         .mockResolvedValueOnce({

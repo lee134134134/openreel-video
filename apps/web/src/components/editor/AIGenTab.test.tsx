@@ -21,7 +21,7 @@ describe("AIGenTab", () => {
 
     expect(screen.getByText("开始视频创作")).toBeInTheDocument();
     expect(screen.queryByText("AI 电影工作台")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "字幕编辑" }));
+    fireEvent.click(screen.getByRole("button", { name: "项目字幕" }));
 
     expect(onOpenSubtitles).toHaveBeenCalledOnce();
   });
@@ -35,7 +35,7 @@ describe("AIGenTab", () => {
 
     useUIStore.getState().setPanelVisible("agentChat", false);
     useUIStore.getState().setChatMode("edit");
-    fireEvent.click(screen.getByRole("button", { name: "口播与配音" }));
+    fireEvent.click(screen.getByRole("button", { name: "数字人/配音" }));
 
     expect(useUIStore.getState().chatMode).toBe("studio");
     expect(useUIStore.getState().panels.agentChat.visible).toBe(true);

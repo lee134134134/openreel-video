@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { BadRequestException, UnprocessableEntityException } from "@nestjs/common";
 import { ProjectsService } from "./projects.service";
-import type { DatabaseService } from "../database/database.module";
+import type { DatabaseService, DbTx } from "../database/database.module";
 
 function validProject() {
   return {
@@ -63,6 +63,7 @@ function validProject() {
 function createDb(seed: Array<Record<string, unknown>>) {
   const rows = new Map<string, Record<string, unknown>>(seed.map((row) => [String(row.id), { ...row }]));
   const versions: Array<Record<string, unknown>> = [];
+  let transactionTail: Promise<void> = Promise.resolve();
   const db = {
     now: () => "2026-01-01T00:00:00.000Z",
     query: async <T,>(sql: string, params: unknown[] = []) => {
@@ -104,6 +105,19 @@ function createDb(seed: Array<Record<string, unknown>>) {
         return { changes: rows.delete(String(params[0])) ? 1 : 0 };
       }
       return { changes: 0 };
+    },
+    transaction: async <T,>(fn: (tx: DbTx) => Promise<T>) => {
+      let release!: () => void;
+      const previous = transactionTail;
+      transactionTail = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        return await fn(db as unknown as DbTx);
+      } finally {
+        release();
+      }
     },
   };
   return { db: db as unknown as DatabaseService, rows, versions };
@@ -229,5 +243,30 @@ describe("ProjectsService strict project document validation", () => {
     });
     const ok = await service.update("p1", { title: "V3", data: validProject(), baseVersion: 2 });
     expect(ok?.title).toBe("V3");
+  });
+
+  it("allows only one concurrent writer for the same baseVersion", async () => {
+    const { db, versions } = createDb([]);
+    const service = new ProjectsService(db);
+    await service.create({ id: "p1", title: "V1", data: validProject() });
+
+    const outcomes = await Promise.allSettled([
+      service.update("p1", { title: "Writer A", data: validProject(), baseVersion: 1 }),
+      service.update("p1", { title: "Writer B", data: validProject(), baseVersion: 1 }),
+    ]);
+
+    expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    const rejected = outcomes.find((outcome) => outcome.status === "rejected");
+    expect(rejected).toMatchObject({
+      status: "rejected",
+      reason: {
+        response: expect.objectContaining({
+          error: "version_conflict",
+          baseVersion: 1,
+          latestVersion: 2,
+        }),
+      },
+    });
+    expect(versions.map((entry) => entry.version)).toEqual([1, 2]);
   });
 });

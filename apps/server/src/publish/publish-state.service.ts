@@ -148,8 +148,18 @@ export class PublishStateService {
       scheduledAt: r.scheduled_at ? String(r.scheduled_at) : undefined,
       requestedVia: r.requested_via === "chat" || r.requested_via === "panel" ? r.requested_via : undefined,
       idempotencyKey: r.idempotency_key ? String(r.idempotency_key) : undefined,
+      audit: parseAudit(r.audit),
       attemptCount: r.attempt_count === null || r.attempt_count === undefined ? undefined : Number(r.attempt_count),
       lastCheckedAt: r.last_checked_at ? String(r.last_checked_at) : undefined,
     };
+  }
+}
+
+function parseAudit(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  try {
+    return JSON.parse(value) as unknown;
+  } catch {
+    return undefined;
   }
 }

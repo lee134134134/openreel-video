@@ -52,17 +52,23 @@ export class ReferenceService {
     private readonly planAudit: PlanAuditService,
   ) {}
 
-  async list(query?: string): Promise<ReferenceAnalysis[]> {
+  async list(query?: string, projectId?: string): Promise<ReferenceAnalysis[]> {
     const q = String(query ?? "").trim();
     const rows = q
       ? await this.db.query<ReferenceRow>(
           `SELECT * FROM reference_analyses
            WHERE title ILIKE ? OR summary ILIKE ? OR tags ILIKE ?
-           ORDER BY created_at DESC LIMIT 100`,
+           ORDER BY created_at DESC${projectId ? "" : " LIMIT 100"}`,
           [`%${q}%`, `%${q}%`, `%${q}%`],
         )
-      : await this.db.query<ReferenceRow>("SELECT * FROM reference_analyses ORDER BY created_at DESC LIMIT 100");
-    return rows.map((row) => this.toAnalysis(row));
+      : await this.db.query<ReferenceRow>(
+          `SELECT * FROM reference_analyses ORDER BY created_at DESC${projectId ? "" : " LIMIT 100"}`,
+        );
+    const analyses = rows.map((row) => this.toAnalysis(row));
+    const normalizedProjectId = String(projectId ?? "").trim();
+    return normalizedProjectId
+      ? analyses.filter((analysis) => !analysis.projectId || analysis.projectId === normalizedProjectId)
+      : analyses;
   }
 
   async get(id: string): Promise<ReferenceAnalysis | null> {
@@ -70,7 +76,9 @@ export class ReferenceService {
     return row ? this.toAnalysis(row) : null;
   }
 
-  async remove(id: string): Promise<boolean> {
+  async remove(id: string, projectId?: string): Promise<boolean> {
+    const analysis = await this.get(id);
+    if (!analysis || (projectId && analysis.projectId && analysis.projectId !== String(projectId).trim())) return false;
     const result = await this.db.run("DELETE FROM reference_analyses WHERE id = ?", [id]);
     return Number(result.changes) > 0;
   }
@@ -172,6 +180,8 @@ export class ReferenceService {
         payload = fallback();
       }
     }
+    const projectId = String(input.projectId ?? "").trim();
+    if (projectId) payload = { ...payload, projectId };
 
     const now = this.db.now();
     await this.db.run(
@@ -198,6 +208,10 @@ export class ReferenceService {
   async remixPlan(input: RemixInput): Promise<VideogenPlan & { fidelity?: RemixFidelityReport }> {
     const analysis = await this.get(String(input.analysisId ?? ""));
     if (!analysis) throw new NotFoundException(`爆款复刻记录不存在: ${input.analysisId}`);
+    const projectId = String(input.projectId ?? "").trim();
+    if (projectId && analysis.projectId && analysis.projectId !== projectId) {
+      throw new NotFoundException(`爆款复刻记录不属于当前项目: ${input.analysisId}`);
+    }
     const topic = String(input.topic ?? "").trim();
     if (!topic) throw new Error("topic 不能为空");
     const remix: RemixInput = { ...input, topic };
@@ -273,7 +287,8 @@ export class ReferenceService {
   /** 复刻并直接创建/排队渲染任务。 */
   async remixJob(input: RemixInput): Promise<{ plan: VideogenPlan; job: unknown }> {
     const plan = await this.remixPlan(input);
-    const job = await this.videogen.create(plan);
+    const projectId = String(input.projectId ?? "").trim() || undefined;
+    const job = await this.videogen.create(plan, undefined, projectId);
     this.videogen.start(job.id);
     return { plan, job: await this.videogen.get(job.id) };
   }
@@ -381,6 +396,7 @@ export class ReferenceService {
     const payload = JSON.parse(String(row.payload ?? "{}")) as ReferenceAnalysisPayload;
     return {
       ...payload,
+      projectId: typeof payload.projectId === "string" ? payload.projectId : undefined,
       id: String(row.id ?? ""),
       title: String(row.title ?? payload.title ?? ""),
       summary: String(row.summary ?? payload.summary ?? ""),

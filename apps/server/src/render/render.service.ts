@@ -116,6 +116,79 @@ export class RenderService {
     return jobs.filter((job): job is RenderJobRow => Boolean(job));
   }
 
+  /** Jobs which may be claimed by a worker now; live leases stay owned by their current worker. */
+  async listClaimable(): Promise<RenderJobRow[]> {
+    const now = this.db.now();
+    const rows = await this.db.query<{ id: string }>(
+      "SELECT id FROM render_jobs WHERE state = 'queued' OR (state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) ORDER BY created_at ASC",
+      [now],
+    );
+    const jobs = await Promise.all(rows.map((row) => this.get(row.id)));
+    return jobs.filter((job): job is RenderJobRow => Boolean(job));
+  }
+
+  /**
+   * Atomically claim a queued job or take over a job whose worker lease expired.
+   * The conditional UPDATE is the cross-process arbiter; callers must not execute
+   * unless this method returns a row.
+   */
+  async claim(id: string, owner: string, leaseMs: number): Promise<RenderJobRow | undefined> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + Math.max(1, leaseMs)).toISOString();
+    const result = await this.db.run(
+      "UPDATE render_jobs SET state = 'running', lease_owner = ?, lease_expires_at = ?, stage = '正在领取渲染任务', error = NULL, updated_at = ? WHERE id = ? AND (state = 'queued' OR (state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))",
+      [owner, expiresAt, now, id, now],
+    );
+    return result.changes > 0 ? this.get(id) : undefined;
+  }
+
+  async renewLease(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + Math.max(1, leaseMs)).toISOString();
+    const result = await this.db.run(
+      "UPDATE render_jobs SET lease_expires_at = ?, updated_at = ? WHERE id = ? AND lease_owner = ? AND state = 'running'",
+      [expiresAt, now, id, owner],
+    );
+    return result.changes > 0;
+  }
+
+  /** Release a claim after graceful shutdown so another process can resume promptly. */
+  async releaseClaim(id: string, owner: string): Promise<boolean> {
+    const result = await this.db.run(
+      "UPDATE render_jobs SET state = 'queued', stage = '服务关闭后等待恢复', lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND lease_owner = ? AND state = 'running'",
+      [this.db.now(), id, owner],
+    );
+    return result.changes > 0;
+  }
+
+  /** Update only while this worker still owns the live job lease. */
+  async updateClaimed(
+    id: string,
+    owner: string,
+    patch: Partial<{ state: string; progress: number; stage: string; error: string; outputUrl: string; logTail: string; warnings: string[] }>,
+  ): Promise<boolean> {
+    const sets: string[] = [];
+    const values: Array<string | number | null> = [];
+    if (patch.state !== undefined) { sets.push("state = ?"); values.push(patch.state); }
+    if (patch.progress !== undefined) { sets.push("progress = ?"); values.push(patch.progress); }
+    if (patch.stage !== undefined) { sets.push("stage = ?"); values.push(patch.stage); }
+    if (patch.error !== undefined) { sets.push("error = ?"); values.push(patch.error); }
+    if (patch.outputUrl !== undefined) { sets.push("output_url = ?"); values.push(patch.outputUrl); }
+    if (patch.logTail !== undefined) { sets.push("log_tail = ?"); values.push(patch.logTail); }
+    if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
+    if (!sets.length) return false;
+    if (["done", "failed", "cancelled"].includes(patch.state ?? "")) {
+      sets.push("lease_owner = NULL", "lease_expires_at = NULL");
+    }
+    sets.push("updated_at = ?");
+    values.push(this.db.now(), id, owner);
+    const result = await this.db.run(
+      `UPDATE render_jobs SET ${sets.join(", ")} WHERE id = ? AND lease_owner = ? AND state = 'running'`,
+      values,
+    );
+    return result.changes > 0;
+  }
+
   /**
    * Find an existing compose render for the same video job whose inputs match
    * `signature`. After a server restart the old render job is requeued by the
@@ -200,6 +273,9 @@ export class RenderService {
     if (patch.logTail !== undefined) { sets.push("log_tail = ?"); values.push(patch.logTail); }
     if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
     if (!sets.length) return;
+    if (["done", "failed", "cancelled"].includes(patch.state ?? "")) {
+      sets.push("lease_owner = NULL", "lease_expires_at = NULL");
+    }
     sets.push("updated_at = ?");
     values.push(this.db.now(), id);
     await this.db.run(`UPDATE render_jobs SET ${sets.join(", ")} WHERE id = ?`, values);

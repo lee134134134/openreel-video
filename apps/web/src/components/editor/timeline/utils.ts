@@ -337,6 +337,17 @@ export const getTrackInfo = (track: Track, index: number): TrackInfo => {
   }
 };
 
+/** 配音线 TTS 分段：已确认沿用音频绿色，未确认用橙色区分。 */
+export const getTtsReviewClipStyle = (accepted: boolean): ClipStyle => {
+  if (accepted) return getClipStyle("audio");
+  return {
+    bg: "bg-[#fde7c2]",
+    border: "border-[#e0a23c]",
+    text: "text-[#7a4b08]",
+    selectedText: "text-[#7a4b08]",
+  };
+};
+
 export const getClipStyle = (trackType: string): ClipStyle => {
   switch (trackType) {
     case "video":

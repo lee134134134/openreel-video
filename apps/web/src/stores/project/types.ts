@@ -1,9 +1,11 @@
 import type {
   Project,
+  ProjectTtsState,
   ProjectSettings,
   MediaItem,
   Track,
   Clip,
+  ClipMetadata,
   AutomationPoint,
   Transition,
   Action,
@@ -164,6 +166,7 @@ export interface ProjectState {
     trackId: string,
     mediaId: string,
     startTime: number,
+    metadata?: ClipMetadata,
   ) => Promise<ActionResult>;
   placeMediaClip: (
     mediaId: string,
@@ -473,6 +476,14 @@ export interface ProjectState {
     points: AutomationPoint[],
   ) => boolean;
   clearClipAudioDucking: (clipId: string) => boolean;
+  updateClipMetadata: (
+    clipId: string,
+    patch: Record<string, unknown>,
+  ) => boolean;
+  updateProjectTtsState: (
+    projectId: string,
+    updater: (current: ProjectTtsState | undefined) => ProjectTtsState,
+  ) => boolean;
 
   updateClipKeyframes: (clipId: string, keyframes: Keyframe[]) => boolean;
 

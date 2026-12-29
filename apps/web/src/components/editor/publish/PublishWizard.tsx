@@ -9,6 +9,7 @@ import {
 import { listUploads, uploadSourceFile, type UploadDTO } from "../../../services/server-ai/agents";
 import { usePublishStore } from "../../../stores/publish-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { useProjectStore } from "../../../stores/project-store";
 import { useUIStore } from "../../../stores/ui-store";
 import { toast } from "../../../stores/notification-store";
 
@@ -25,16 +26,36 @@ export function PublishWizard({ onPublished }: { onPublished: () => void }): JSX
   const connectors = usePublishStore((state) => state.connectors);
   const updateDraft = usePublishStore((state) => state.updateDraft);
   const publishDraft = usePublishStore((state) => state.publishDraft);
+  const activeProjectId = useProjectStore((state) =>
+    state.hasOpenProject ? state.project.id : undefined,
+  );
   const resetDraft = usePublishStore((state) => state.resetDraft);
   const publishing = usePublishStore((state) => state.publishing);
   const error = usePublishStore((state) => state.error);
   const connector = connectors.find((item) => item.id === draft.connectorId);
   const sourceReady = Boolean(draft.uploadId || draft.videoPath || draft.videogenJobId);
-  const canPublish = Boolean(connector?.ok && sourceReady && draft.title.trim());
+  const [reviewAcknowledged, setReviewAcknowledged] = useState(false);
+  const confirmationKey = JSON.stringify({
+    source: draft.source,
+    sourceLabel: draft.sourceLabel,
+    videoPath: draft.videoPath,
+    uploadId: draft.uploadId,
+    videogenJobId: draft.videogenJobId,
+    connectorId: draft.connectorId,
+    title: draft.title,
+    description: draft.description,
+    tags: draft.tags,
+    privacy: draft.privacy,
+    scheduledAt: draft.scheduledAt,
+  });
+  useEffect(() => {
+    setReviewAcknowledged(false);
+  }, [confirmationKey]);
+  const canPublish = Boolean(connector?.ok && sourceReady && draft.title.trim() && reviewAcknowledged);
 
   const submit = async () => {
     try {
-      const record = await publishDraft();
+      const record = await publishDraft(activeProjectId);
       toast.success("发布请求已提交", record.title);
       resetDraft();
       onPublished();
@@ -68,10 +89,23 @@ export function PublishWizard({ onPublished }: { onPublished: () => void }): JSX
           <div className="space-y-2 rounded-lg border border-border bg-bg-1 p-4 text-[12px]">
             <Summary label="视频源" value={draft.sourceLabel || "未选择"} />
             <Summary label="发布平台" value={connector?.label || "未选择"} />
+            <Summary label="发布账号" value={connector?.account || "连接器未返回账号名称"} />
             <Summary label="标题" value={draft.title || "未填写"} />
+            <Summary label="描述" value={draft.description || "未填写"} />
+            <Summary label="标签" value={draft.tags || "无"} />
             <Summary label="隐私" value={PRIVACY_OPTIONS.find((item) => item.value === draft.privacy)?.label ?? draft.privacy} />
             <Summary label="发布时间" value={draft.scheduledAt ? new Date(draft.scheduledAt).toLocaleString("zh-CN") : "立即发布"} />
             {!connector?.ok && <p className="pt-2 text-status-error">发布账号未连接，请先在连接器页完成连接。</p>}
+            <label className="mt-3 flex items-start gap-2 border-t border-border pt-3 text-[11px] leading-relaxed text-fg-2">
+              <input
+                type="checkbox"
+                aria-label="我已核对发布目标并确认拥有素材授权"
+                checked={reviewAcknowledged}
+                onChange={(event) => setReviewAcknowledged(event.target.checked)}
+                className="mt-0.5"
+              />
+              <span>我已核对平台、账号、成片版本、标题/描述/标签与隐私设置，并确认素材及肖像、音乐等拥有发布授权。</span>
+            </label>
           </div>
         )}
         {error && <p role="alert" className="mt-3 text-[11px] text-status-error">{error}</p>}
@@ -114,7 +148,7 @@ function SourceStep(): JSX.Element {
       <div>
         <div className="mb-2 text-[11px] font-medium text-fg-2">选择已生成的成片</div>
         <div className="grid max-h-36 gap-2 overflow-y-auto sm:grid-cols-2">
-          {Object.values(jobs).filter((job) => job.state === "done" && job.videoUrl).map((job) => <button type="button" key={job.id} onClick={() => updateDraft({ source: "server", videoPath: job.videoUrl, videoUrl: job.videoUrl, videogenJobId: job.id, uploadId: undefined, sourceLabel: job.plan.options.title, title: draft.title || job.plan.options.title })} className={`rounded-md border p-2.5 text-left text-[11px] ${draft.videogenJobId === job.id ? "border-accent bg-accent-soft text-accent" : "border-border bg-bg-1 text-fg-2 hover:bg-hover"}`}>{job.plan.options.title}<span className="mt-1 block text-[10px] text-fg-muted">{Math.round(job.durationSec ?? job.plan.estimatedDurationSec)} 秒</span></button>)}
+          {Object.values(jobs).filter((job) => job.state === "done" && job.reviewStatus === "approved" && job.eval?.passed && job.publishVideoUrl).map((job) => <button type="button" key={job.id} onClick={() => updateDraft({ source: "server", videoPath: job.publishVideoUrl, videoUrl: job.publishVideoUrl, videogenJobId: job.id, uploadId: undefined, sourceLabel: `${job.plan.options.title} · 720p 发布版`, title: draft.title || job.plan.options.title })} className={`rounded-md border p-2.5 text-left text-[11px] ${draft.videogenJobId === job.id ? "border-accent bg-accent-soft text-accent" : "border-border bg-bg-1 text-fg-2 hover:bg-hover"}`}>{job.plan.options.title}<span className="mt-1 block text-[10px] text-fg-muted">{Math.round(job.durationSec ?? job.plan.estimatedDurationSec)} 秒 · 720p 已审核</span></button>)}
         </div>
       </div>
       <div>

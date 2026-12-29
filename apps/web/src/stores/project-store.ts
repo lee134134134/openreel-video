@@ -5,10 +5,12 @@ import { useUIStore } from "./ui-store";
 import { subscribeWithSelector } from "zustand/middleware";
 import type {
   Project,
+  ProjectTtsState,
   ProjectSettings,
   MediaItem,
   Track,
   Clip,
+  ClipMetadata,
   AutomationPoint,
   Transition,
   Action,
@@ -98,6 +100,7 @@ import {
   createMissingMediaItem,
   restoreMediaItem,
 } from "../utils/media-recovery";
+import { validateProjectTtsAssetManifest } from "../services/tts-project-ledger";
 import { projectManager } from "../services/project-manager";
 import {
   planCreationObjectEdit,
@@ -200,6 +203,7 @@ export interface ProjectState {
     trackId: string,
     mediaId: string,
     startTime: number,
+    metadata?: ClipMetadata,
   ) => Promise<ActionResult>;
   addClipToNewTrack: (
     mediaId: string,
@@ -605,6 +609,14 @@ export interface ProjectState {
     points: AutomationPoint[],
   ) => boolean;
   clearClipAudioDucking: (clipId: string) => boolean;
+  updateClipMetadata: (
+    clipId: string,
+    patch: Record<string, unknown>,
+  ) => boolean;
+  updateProjectTtsState: (
+    projectId: string,
+    updater: (current: ProjectTtsState | undefined) => ProjectTtsState,
+  ) => boolean;
 
   // Keyframe actions
   updateClipKeyframes: (clipId: string, keyframes: Keyframe[]) => boolean;
@@ -3067,6 +3079,40 @@ export const useProjectStore = create<ProjectState>()(
               }
             }),
           );
+          const ttsIntegrityIssues = await validateProjectTtsAssetManifest(
+            recoveredProject.aiStudio?.tts,
+            restoredItems,
+          );
+          const relinkIssues = ttsIntegrityIssues.filter(
+            (issue) => issue.reason !== "hash-unavailable",
+          );
+          if (relinkIssues.length > 0) {
+            const affectedItems = new Set(
+              relinkIssues
+                .map((issue) => restoredItems.find((item) => item.id === issue.mediaId)?.name)
+                .filter((name): name is string => Boolean(name)),
+            );
+            const names = [...affectedItems];
+            useNotificationStore.getState().addNotification({
+              type: "warning",
+              title: "部分 TTS 音频需要重新关联",
+              message: names.length
+                ? `项目已恢复，但 ${names.join("、")} 缺失或校验不符。请在素材面板重新关联原始音频；在核对前不要删除对应片段。`
+                : `项目已恢复，但有 ${relinkIssues.length} 条 TTS 音频缺失或校验不符。请在素材面板重新关联原始音频；在核对前不要删除对应片段。`,
+              duration: 0,
+            });
+          }
+          const hashCheckUnavailable = ttsIntegrityIssues.filter(
+            (issue) => issue.reason === "hash-unavailable",
+          );
+          if (hashCheckUnavailable.length > 0 && relinkIssues.length === 0) {
+            useNotificationStore.getState().addNotification({
+              type: "warning",
+              title: "TTS 音频哈希未能核验",
+              message: `项目媒体已恢复，但当前环境无法核验 ${hashCheckUnavailable.length} 条音频的 SHA-256。请试听并检查素材后再继续编辑。`,
+              duration: 0,
+            });
+          }
 
           const projectWithMedia: Project = {
             ...recoveredProject,
@@ -4546,6 +4592,53 @@ export const useProjectStore = create<ProjectState>()(
         }
 
         set({ project: updatedProject });
+        return true;
+      },
+
+      updateClipMetadata: (
+        clipId: string,
+        patch: Record<string, unknown>,
+      ) => {
+        const { project } = get();
+        const updatedProject = updateProjectClip(project, clipId, (clip) => {
+          const nextMetadata: Record<string, unknown> = {
+            ...(clip.metadata ?? {}),
+          };
+          for (const [key, value] of Object.entries(patch)) {
+            if (value === undefined) delete nextMetadata[key];
+            else nextMetadata[key] = value;
+          }
+          return {
+            ...clip,
+            metadata:
+              Object.keys(nextMetadata).length > 0
+                ? nextMetadata
+                : undefined,
+          };
+        });
+        if (!updatedProject) return false;
+        set({ project: updatedProject });
+        return true;
+      },
+
+      updateProjectTtsState: (
+        projectId: string,
+        updater: (current: ProjectTtsState | undefined) => ProjectTtsState,
+      ) => {
+        const { project, hasOpenProject } = get();
+        if (!hasOpenProject || project.id !== projectId) return false;
+        const tts = updater(project.aiStudio?.tts);
+        set({
+          project: {
+            ...project,
+            aiStudio: {
+              ...(project.aiStudio ?? { version: 1 as const }),
+              version: 1,
+              tts,
+            },
+            modifiedAt: Date.now(),
+          },
+        });
         return true;
       },
 

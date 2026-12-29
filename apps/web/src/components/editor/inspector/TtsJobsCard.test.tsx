@@ -84,6 +84,32 @@ describe("TtsJobsCard", () => {
     await waitFor(() => expect(onRetry).toHaveBeenCalled());
   });
 
+  it("highlights and scrolls the focused task even when it is not otherwise recent", () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    getSegmentsMock.mockResolvedValue({
+      summary: { total: 0, pending: 0, running: 0, done: 0, failed: 0 },
+      segments: [],
+    });
+    const focused = { ...baseJob, id: "older-job", status: "done" as const, url: "/older.mp3" };
+    render(
+      <TtsJobsCard
+        jobs={[focused]}
+        focusedJobId="older-job"
+        onLoad={vi.fn()}
+        onRetry={vi.fn()}
+        onCancel={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("已定位到此配音任务")).toBeInTheDocument();
+    expect(document.getElementById("tts-task-older-job")).toHaveAttribute("data-task-focused", "true");
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "center", behavior: "smooth" });
+  });
+
   it("retries from the latest failed leaf when an old adaptive parent is also marked failed", async () => {
     getSegmentsMock.mockResolvedValue({
       summary: { total: 31, pending: 21, running: 0, done: 8, failed: 2 },

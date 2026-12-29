@@ -1,4 +1,5 @@
 import { Injectable, Logger, Optional } from "@nestjs/common";
+import { randomUUID } from "node:crypto";
 import type {
   AdaptArticleArgs,
   VideogenPlan,
@@ -128,6 +129,9 @@ function keyImageDirective(mode?: AdaptArticleArgs["keyImageMode"]): string {
 @Injectable()
 export class ScriptService {
   private readonly logger = new Logger(ScriptService.name);
+  private readonly owner = `videogen-script-${randomUUID().slice(0, 8)}`;
+  private readonly leaseMs = Math.max(30_000, Number(process.env.VIDEOGEN_SCRIPT_JOB_LEASE_MS ?? 120_000) || 120_000);
+  private readonly heartbeats = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly client: OpencodeClient,
@@ -146,7 +150,11 @@ export class ScriptService {
       { ...input, article },
       { stage: "生成剧本与分镜" },
     );
-    return this.runScriptJob(job.id, input);
+    try {
+      return await this.runScriptJob(job.id, input);
+    } finally {
+      this.stopHeartbeat(job.id);
+    }
   }
 
   async listJobs(): Promise<unknown> {
@@ -162,26 +170,65 @@ export class ScriptService {
     const job = await this.jobs.get<AdaptArticleArgs, ScriptJobState>(jobId);
     if (!job?.input?.article) return null;
     await this.jobs.update(jobId, { status: "queued", stage: "重新执行", error: "" });
-    void this.runScriptJob(jobId, job.input).catch((err) => {
-      void this.jobs.update(jobId, {
-        status: "failed",
-        stage: "失败",
-        error: String((err as Error)?.message ?? err),
-      });
-    });
+    void this.runScriptJob(jobId, job.input)
+      .catch((err) => {
+        void this.jobs.update(jobId, {
+          status: "failed",
+          stage: "失败",
+          error: String((err as Error)?.message ?? err),
+        });
+      })
+      .finally(() => this.stopHeartbeat(jobId));
     return await this.jobs.get(jobId);
+  }
+
+  private startHeartbeat(jobId: string): void {
+    this.stopHeartbeat(jobId);
+    this.heartbeats.set(jobId, setInterval(() => {
+      void this.jobs.renewLease(jobId, this.owner, this.leaseMs).catch(() => undefined);
+    }, Math.max(5_000, Math.floor(this.leaseMs / 3))));
+  }
+
+  private stopHeartbeat(jobId: string): void {
+    const timer = this.heartbeats.get(jobId);
+    if (timer) clearInterval(timer);
+    this.heartbeats.delete(jobId);
+  }
+
+  private async claimJob(jobId: string): Promise<boolean> {
+    const claimed = await this.jobs.claim(jobId, this.owner, this.leaseMs);
+    if (!claimed) return false;
+    this.startHeartbeat(jobId);
+    return true;
+  }
+
+  private async patchJob(jobId: string, patch: Parameters<GenerationJobsService["update"]>[1]): Promise<void> {
+    const owned = await this.jobs.updateClaimed(jobId, this.owner, patch);
+    if (!owned) {
+      const current = await this.jobs.get(jobId).catch(() => undefined);
+      if (current?.status === "cancelled") throw new Error("cancelled");
+    }
   }
 
   /** Re-run screenplay jobs interrupted by a server restart. */
   async resumeAfterRestart(): Promise<void> {
     try {
-      for (const job of await this.jobs.listRecoverable<AdaptArticleArgs, ScriptJobState>(SCRIPT_JOB_KIND)) {
+      const candidates = typeof (this.jobs as any).listClaimable === "function"
+        ? await (this.jobs as any).listClaimable(SCRIPT_JOB_KIND)
+        : await this.jobs.listRecoverable<AdaptArticleArgs, ScriptJobState>(SCRIPT_JOB_KIND);
+      for (const job of candidates) {
         if (!job.input?.article) {
           await this.jobs.update(job.id, { status: "failed", error: "缺少原始文章，无法恢复" });
           continue;
         }
-        await this.jobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
-        void this.runScriptJob(job.id, job.input).catch((err) => {
+        if (typeof (this.jobs as any).claim === "function") {
+          const claimed = await this.claimJob(job.id);
+          if (!claimed) continue;
+        } else {
+          await this.jobs.update(job.id, { status: "queued", stage: "服务重启后继续执行", error: "" });
+        }
+        void this.runScriptJob(job.id, job.input, typeof (this.jobs as any).claim === "function").catch((err) => {
+          this.stopHeartbeat(job.id);
           void this.jobs.update(job.id, {
             status: "failed",
             stage: "失败",
@@ -194,7 +241,13 @@ export class ScriptService {
     }
   }
 
-  private async runScriptJob(jobId: string, input: AdaptArticleArgs): Promise<VideogenScriptResult> {
+  private async runScriptJob(jobId: string, input: AdaptArticleArgs, alreadyClaimed = false): Promise<VideogenScriptResult> {
+    const hasClaimApi = typeof (this.jobs as any).claim === "function";
+    if (hasClaimApi && !alreadyClaimed) {
+      const claimed = await this.claimJob(jobId);
+      if (!claimed) return (await this.jobs.get(jobId)) as any;
+    }
+    if (hasClaimApi) this.startHeartbeat(jobId);
     const article = String(input.article ?? "").trim();
     const sections = splitScriptSections(article, SCRIPT_SECTION_CHARS);
     const narration = resolveNarrationConfig(input);
@@ -333,6 +386,8 @@ export class ScriptService {
       await this.jobs.update(jobId, { status: "failed", stage: "失败", error: message, state });
       this.logger.warn(`文章改编失败，使用离线分镜兜底: ${message.slice(0, 240)}`);
       return this.fallback(article, request, input);
+    } finally {
+      if (hasClaimApi) this.stopHeartbeat(jobId);
     }
   }
 

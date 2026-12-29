@@ -153,7 +153,7 @@ export class PublishModule implements OnModuleInit, OnModuleDestroy {
     });
     this.tools.register({
       name: "publish_video",
-      description: "将已生成的视频（videogenJobId）发布到指定平台连接器（connectorId, 如 publish-youtube）",
+      description: "创建发布请求；必须先等待用户在发布中心复核平台、标题、隐私和素材，再由用户确认提交。",
       parameters: {
         type: "object",
         properties: {
@@ -167,7 +167,7 @@ export class PublishModule implements OnModuleInit, OnModuleDestroy {
         required: ["connectorId", "videogenJobId", "title"],
       },
       execute: async (args, ctx) => {
-        ctx.emitStatus?.("正在向平台发布视频…");
+        ctx.emitStatus?.("正在准备发布请求，等待用户复核确认…");
         const rank = args.privacy === "public" || args.privacy === "private" || args.privacy === "unlisted" || args.privacy === "draft" ? args.privacy : undefined;
         const tags = Array.isArray(args.tags) ? args.tags.map(String) : undefined;
         return this.publish.publish({
@@ -178,6 +178,7 @@ export class PublishModule implements OnModuleInit, OnModuleDestroy {
           description: args.description !== undefined ? String(args.description) : undefined,
           tags,
           privacy: rank,
+          projectId: typeof ctx.projectId === "string" ? ctx.projectId : undefined,
           requestedVia: "chat",
         });
       },

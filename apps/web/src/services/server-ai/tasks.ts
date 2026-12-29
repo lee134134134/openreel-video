@@ -3,8 +3,35 @@ import { apiRequest } from "./api";
 export type UnifiedTaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type TaskDomain = "videogen" | "render" | "publish" | "tts" | string;
 
+export interface TtsTaskTarget {
+  type: "tts-segment";
+  segmentId: string;
+  sourceRevision?: string;
+  takeId?: string;
+}
+
+export interface PublishRecordTaskTarget {
+  type: "publish-record";
+  recordId: string;
+}
+
+export interface VideogenSceneTaskTarget {
+  type: "videogen-scene";
+  jobId: string;
+  sceneIndex: number;
+}
+
+export interface RenderJobTaskTarget {
+  type: "render-job";
+  jobId: string;
+}
+
+export type TaskTarget = TtsTaskTarget | PublishRecordTaskTarget | VideogenSceneTaskTarget | RenderJobTaskTarget;
+
 export interface UnifiedTask {
   id: string;
+  /** Stable derived cross-workflow locator (deterministic from domain + id). */
+  creativeTaskId?: string;
   domain: TaskDomain;
   kind: string;
   state: UnifiedTaskStatus;
@@ -14,6 +41,7 @@ export interface UnifiedTask {
   stage?: string;
   title: string;
   projectId?: string;
+  target?: TaskTarget;
   detailUrl: string;
   createdAt: string;
   updatedAt: string;

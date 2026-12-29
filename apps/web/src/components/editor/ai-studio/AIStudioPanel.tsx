@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type JSX } from "react";
 import { useUIStore } from "../../../stores/ui-store";
-import { Plus, Sparkles, X, AudioLines, Radio, Loader2, Film, Clock } from "@/icons/lucide-compat";
+import { Plus, Sparkles, X, AudioLines, Loader2, Film, Clock } from "@/icons/lucide-compat";
 
 import {
   ToolcraftIconButton as IconButton,
@@ -29,20 +29,23 @@ import { DigitalHumanStudioPanel } from "./DigitalHumanStudioPanel";
 import { ReferenceLibraryPanel } from "./ReferenceLibraryPanel";
 import { TaskCenterPanel } from "./TaskCenterPanel";
 import { createAgentSession } from "../../../services/server-ai/agents";
+import type { TtsTaskTarget, UnifiedTask } from "../../../services/server-ai/tasks";
 import { toast } from "../../../stores/notification-store";
 
-type StudioTab = "video" | "article" | "presenter" | "remix";
+type StudioTab = "video" | "audio" | "remix";
+type StudioSurface = "video" | "article" | "presenter" | "remix";
+type VideoMode = "real" | "digital-human";
 
-/** Which skill category the current studio tab consumes. */
-const SKILL_CATEGORY_BY_TAB: Record<StudioTab, SkillCategory> = {
+/** Which skill category the active studio surface consumes. */
+const SKILL_CATEGORY_BY_SURFACE: Record<StudioSurface, SkillCategory> = {
   video: "video",
   article: "tts",
   presenter: "oral",
   remix: "general",
 };
 
-/** Server-side workflow each studio tab routes through (skills/skill-routing.json). */
-const WORKFLOW_BY_TAB: Record<StudioTab, string> = {
+/** Server-side workflow each surface routes through (skills/skill-routing.json). */
+const WORKFLOW_BY_SURFACE: Record<StudioSurface, string> = {
   video: "video-script",
   article: "tts",
   presenter: "oral-presenter",
@@ -51,14 +54,20 @@ const WORKFLOW_BY_TAB: Record<StudioTab, string> = {
 
 const STUDIO_TABS: ReadonlyArray<{ id: StudioTab; label: string; icon: JSX.Element }> = [
   { id: "video", label: "视频生成", icon: <Sparkles size={12} aria-hidden /> },
-  { id: "article", label: "文章转语音", icon: <AudioLines size={12} aria-hidden /> },
-  { id: "presenter", label: "数字人视频", icon: <Radio size={12} aria-hidden /> },
-  { id: "remix", label: "爆款复刻", icon: <Film size={12} aria-hidden /> },
+  { id: "audio", label: "音频生成", icon: <AudioLines size={12} aria-hidden /> },
+  { id: "remix", label: "爆款视频复刻", icon: <Film size={12} aria-hidden /> },
 ];
 
 export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Element {
   const [tab, setTab] = useState<StudioTab>("video");
+  const [videoMode, setVideoMode] = useState<VideoMode>("real");
   const [showTasks, setShowTasks] = useState(false);
+  const [sessionNonces, setSessionNonces] = useState<Record<StudioSurface, number>>({
+    video: 0,
+    article: 0,
+    presenter: 0,
+    remix: 0,
+  });
   const health = useServerChatStore((state) => state.health);
   const checking = useServerChatStore((state) => state.checkingHealth);
   const checkHealth = useServerChatStore((state) => state.checkHealth);
@@ -68,9 +77,14 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
   const toggleSkill = useSkillsStore((state) => state.toggleSkill);
   const sending = useServerChatStore((state) => state.sending);
   const loadJobs = useVideogenJobsStore((state) => state.loadJobs);
+  const loadJob = useVideogenJobsStore((state) => state.loadJob);
   const resetJobs = useVideogenJobsStore((state) => state.resetJobs);
   const startNewConversation = useVideogenJobsStore((state) => state.startNewConversation);
   const projectId = useProjectStore((state) => state.project.id);
+  const [focusedVideoJobId, setFocusedVideoJobId] = useState<string | undefined>();
+  const [focusedVideoSceneIndex, setFocusedVideoSceneIndex] = useState<number | undefined>();
+  const [focusedTtsJobId, setFocusedTtsJobId] = useState<string | undefined>();
+  const [focusedTtsTarget, setFocusedTtsTarget] = useState<TtsTaskTarget | undefined>();
   const syncProject = useServerChatStore((state) => state.syncProject);
   const { activeJobs } = useTtsJobs();
   const activeTts = activeJobs[0];
@@ -106,10 +120,10 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
     state.messages.length > 0 || state.plans.length > 0 || Boolean(state.sessionId),
   );
 
-  const handleNewCreation = useCallback(async () => {
+  const handleNewCreation = useCallback(async (): Promise<boolean> => {
     if (hasDraftContent) {
       const confirmed = window.confirm("开始新对话会将当前对话存入本项目的历史草稿，可随时恢复。继续吗？");
-      if (!confirmed) return;
+      if (!confirmed) return false;
     }
     const { archived } = startNewChat();
     startNewConversation();
@@ -120,7 +134,33 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
     } catch {
       // A fresh session is optional — the next turn creates one automatically.
     }
+    return true;
   }, [startNewConversation, startNewChat, hasDraftContent]);
+
+  const bumpSessionNonce = useCallback((target: StudioSurface) => {
+    setSessionNonces((prev) => ({ ...prev, [target]: prev[target] + 1 }));
+  }, []);
+
+  const activeSurface: StudioSurface = tab === "video"
+    ? videoMode === "digital-human" ? "presenter" : "video"
+    : tab === "audio" ? "article" : "remix";
+
+  /** 顶层只保留三个入口；视频/数字人是视频入口内的模式。 */
+  const handleActiveTabNew = useCallback(async () => {
+    const target = activeSurface;
+    if (target === "video") {
+      const created = await handleNewCreation();
+      if (created) bumpSessionNonce("video");
+      return;
+    }
+    if (target === "article") {
+      bumpSessionNonce("article");
+      return;
+    }
+    bumpSessionNonce(target);
+    const label = target === "presenter" ? "数字人视频" : "爆款复刻";
+    toast.success(`已新建${label}页面`, "当前页内容已清空，可开始新的内容生成。");
+  }, [activeSurface, handleNewCreation, bumpSessionNonce]);
 
   const handleRestoreArchived = useCallback(() => {
     const restored = restoreArchivedChat(0);
@@ -131,9 +171,50 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
     }
   }, [restoreArchivedChat]);
 
-  const skillCategory = SKILL_CATEGORY_BY_TAB[tab];
+  const handleOpenTask = useCallback(async (task: UnifiedTask) => {
+    if (!task.projectId || task.projectId !== projectId) {
+      toast.warning("无法定位任务", "任务不属于当前项目，已拒绝跨项目打开。");
+      return;
+    }
+    if (task.domain === "videogen") {
+      try {
+        await loadJob(task.id, projectId);
+        setFocusedVideoJobId(task.id);
+        setFocusedVideoSceneIndex(task.target?.type === "videogen-scene" ? task.target.sceneIndex : undefined);
+        setFocusedTtsJobId(undefined);
+        setFocusedTtsTarget(undefined);
+        setVideoMode("real");
+        setTab("video");
+        setShowTasks(false);
+      } catch (error) {
+        toast.error("无法定位视频任务", error instanceof Error ? error.message : "读取任务失败");
+      }
+      return;
+    }
+    if (task.domain === "tts") {
+      setFocusedVideoJobId(undefined);
+      setFocusedTtsJobId(task.id);
+      setFocusedTtsTarget(task.target?.type === "tts-segment" ? task.target : undefined);
+      setTab("audio");
+      setShowTasks(false);
+    }
+    if (task.domain === "render" && task.target?.type === "render-job") {
+      setShowTasks(false);
+      const url = `${window.location.origin}/api/render/jobs/${encodeURIComponent(task.target.jobId)}`;
+      window.open(url, "_blank", "noopener,noreferrer");
+      toast.info("已打开渲染任务详情", `creativeTaskId: ${task.creativeTaskId ?? "—"}`);
+      return;
+    }
+    if (task.domain === "publish" && task.target?.type === "publish-record") {
+      setShowTasks(false);
+      useUIStore.getState().openModal("publishCenter");
+      toast.info("已打开发布中心", `已定位发布记录 ${task.target.recordId}（creativeTaskId: ${task.creativeTaskId ?? "—"}；记录级高亮待后续接入）。`);
+    }
+  }, [loadJob, projectId]);
+
+  const skillCategory = SKILL_CATEGORY_BY_SURFACE[activeSurface];
   const categoryInfo = SKILL_CATEGORIES.find((entry) => entry.id === skillCategory);
-  const routeSkillIds = SKILL_WORKFLOWS.find((workflow) => workflow.id === WORKFLOW_BY_TAB[tab])?.skills ?? [];
+  const routeSkillIds = SKILL_WORKFLOWS.find((workflow) => workflow.id === WORKFLOW_BY_SURFACE[activeSurface])?.skills ?? [];
   const autoSkillIds = new Set(routeSkillIds);
   const availableSkills = [
     ...skillsForCategory(skillCategory, customSkills),
@@ -245,35 +326,50 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
               onClick={handleRestoreArchived}
             />
           )}
-          {!showTasks && <IconButton label="新建对话" icon={<Plus size={14} aria-hidden />} size="sm" variant="ghost" isDisabled={sending} onClick={() => { void handleNewCreation(); }} />}
           {onClose && <IconButton label="关闭" icon={<X size={14} aria-hidden />} size="sm" variant="ghost" onClick={onClose} />}
         </div>
       </header>
       {!showTasks && (
       <div className="shrink-0 border-b border-border/70 px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-[10px] bg-bg-2/60 p-0.5">
-          {STUDIO_TABS.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setTab(item.id)}
-              aria-pressed={tab === item.id}
-              className={`inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1.5 text-[10.5px] font-medium tracking-[-0.01em] transition-all duration-150 ${
-                tab === item.id
-                  ? "bg-bg-elev text-fg shadow-[0_1px_2px_rgba(0,0,0,0.10),inset_0_0_0_1px_rgba(0,0,0,0.04)]"
-                  : "text-fg-3 hover:text-fg-2"
-              }`}
-            >
-              {item.icon}<span className="truncate">{item.label}</span>
-            </button>
-          ))}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto rounded-[10px] bg-bg-2/60 p-0.5">
+            {STUDIO_TABS.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+            onClick={() => {
+              setFocusedVideoJobId(undefined);
+              setFocusedTtsJobId(undefined);
+              setTab(item.id);
+            }}
+                aria-pressed={tab === item.id}
+                className={`inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1.5 text-[10.5px] font-medium tracking-[-0.01em] transition-all duration-150 ${
+                  tab === item.id
+                    ? "bg-bg-elev text-fg shadow-[0_1px_2px_rgba(0,0,0,0.10),inset_0_0_0_1px_rgba(0,0,0,0.04)]"
+                    : "text-fg-3 hover:text-fg-2"
+                }`}
+              >
+                {item.icon}<span className="truncate">{item.label}</span>
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            title={`新建${STUDIO_TABS.find((item) => item.id === tab)?.label ?? ""}页面`}
+            disabled={tab === "video" && sending}
+            onClick={() => void handleActiveTabNew()}
+            className="inline-flex shrink-0 items-center justify-center gap-0.5 rounded-[8px] border border-primary/40 bg-primary/10 px-2 py-1.5 text-[10.5px] font-medium text-primary transition-colors hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus size={11} aria-hidden />
+            新增
+          </button>
         </div>
       </div>
       )}
-      {!showTasks && tab !== "article" && activeTts && (
+          {!showTasks && tab !== "audio" && activeTts && (
         <button
           type="button"
-          onClick={() => setTab("article")}
+          onClick={() => setTab("audio")}
           className="mx-2.5 mt-1.5 flex shrink-0 items-center gap-1.5 rounded-md border border-accent/30 bg-accent-soft px-2 py-1 text-left text-[10px] text-accent"
         >
           <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden />
@@ -289,14 +385,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
       {showTasks ? (
         <div className="min-h-0 flex-1 overflow-hidden">
           <TaskCenterPanel
-            onOpenWorkflow={(tab) => {
-              setShowTasks(false);
-              setTab(tab);
-              toast.info(
-                "已切换到对应工作流",
-                "仅定位到工作流入口，具体任务/草稿定位待后续接入。",
-              );
-            }}
+            onOpenTask={(task) => { void handleOpenTask(task); }}
             onOpenPublish={() => {
               setShowTasks(false);
               useUIStore.getState().openModal("publishCenter");
@@ -306,10 +395,59 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
         </div>
       ) : (
         <>
-          {tab === "video" && (<><ServerChatThread /><ServerChatComposer /></>)}
-          {tab === "article" && <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3"><TextToSpeechPanel /></div>}
-          {tab === "presenter" && <div className="min-h-0 flex-1 overflow-hidden"><DigitalHumanStudioPanel /></div>}
-          {tab === "remix" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel /></div>}
+          {tab === "video" && (
+            <>
+              <div className="shrink-0 border-b border-border/70 px-3 py-2">
+                <div className="flex gap-1 rounded-lg bg-bg-2/60 p-1" role="group" aria-label="视频生成模式">
+                  <button
+                    type="button"
+                    aria-pressed={videoMode === "real"}
+                    onClick={() => setVideoMode("real")}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "real" ? "bg-bg-elev text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+                  >
+                    真实视频
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={videoMode === "digital-human"}
+                    onClick={() => setVideoMode("digital-human")}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "digital-human" ? "bg-bg-elev text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+                  >
+                    数字人视频
+                  </button>
+                </div>
+              </div>
+              {videoMode === "real" ? (
+                <>
+                  <ServerChatThread
+                    key={`thread-${sessionNonces.video}`}
+                    focusedJobId={focusedVideoJobId}
+                    focusedSceneIndex={focusedVideoSceneIndex}
+                  />
+                  <ServerChatComposer key={`composer-${sessionNonces.video}`} />
+                </>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <p className="shrink-0 px-3 py-1.5 text-[10px] text-fg-muted">
+                    当前使用现有数字人/PPT 工作流；HTML 幻灯片渲染与视频导出尚未实现。
+                  </p>
+                  <div className="min-h-0 flex-1 overflow-hidden">
+                    <DigitalHumanStudioPanel newSessionNonce={sessionNonces.presenter} />
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+          {tab === "audio" && (
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+              <TextToSpeechPanel
+                newSessionNonce={sessionNonces.article}
+                focusedJobId={focusedTtsJobId}
+                focusedTarget={focusedTtsTarget}
+              />
+            </div>
+          )}
+          {tab === "remix" && <div className="min-h-0 flex-1 overflow-hidden"><ReferenceLibraryPanel key={sessionNonces.remix} /></div>}
         </>
       )}
     </div>

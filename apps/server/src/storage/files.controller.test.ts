@@ -108,7 +108,7 @@ describe("FilesController.upload", () => {
   it("returns 400 envelope when multipart file is missing", async () => {
     const { controller } = setup();
     try {
-      await controller.upload(undefined as never, {} as never);
+      await controller.upload(undefined as never, undefined, undefined);
       throw new Error("expected to throw");
     } catch (e: any) {
       expect(e?.getStatus?.()).toBe(400);

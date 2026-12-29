@@ -79,9 +79,15 @@ export class VideoPostprocessService {
     job: VideogenJobDTO,
     options: { loudness?: LoudnessSetting } = {},
   ): Promise<VideogenUpscaleRendition> {
+    if (job.state !== "done") {
+      throw new ConflictException("仅已完成且可审片的 480p 成片可以生成 720p 发布版");
+    }
     if (job.reviewStatus !== "approved") {
       const state = job.reviewStatus === "rejected" ? "已驳回" : "待审核";
       throw new ConflictException(`480p 审片成片审核通过后才能生成 720p 发布版（当前：${state}）`);
+    }
+    if (job.eval?.passed !== true) {
+      throw new ConflictException("整片 eval 通过后才能生成 720p 发布版");
     }
     if (Number(job.plan?.options?.resolution ?? 0) !== 480) {
       throw new ConflictException("仅支持从 480p 审片成片高清化到 720p 发布版");

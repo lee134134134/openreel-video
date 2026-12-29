@@ -53,10 +53,15 @@ CREATE TABLE IF NOT EXISTS render_jobs (
   transcode_options TEXT,
   videogen_job_id TEXT,
   log_tail TEXT,
+  lease_owner TEXT,
+  lease_expires_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
 ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS warnings TEXT;
+ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS lease_owner TEXT;
+ALTER TABLE render_jobs ADD COLUMN IF NOT EXISTS lease_expires_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_render_jobs_claim ON render_jobs (state, lease_expires_at, created_at);
 CREATE TABLE IF NOT EXISTS videogen_jobs (
   id TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -78,6 +83,8 @@ CREATE TABLE IF NOT EXISTS videogen_jobs (
   eval_json TEXT,
   scene_status_json TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
+  lease_owner TEXT,
+  lease_expires_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
@@ -87,6 +94,9 @@ ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS review_notes TEXT;
 ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS reviewed_at TEXT;
 ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS publish_video_path TEXT;
 ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS publish_rendition_json TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS lease_owner TEXT;
+ALTER TABLE videogen_jobs ADD COLUMN IF NOT EXISTS lease_expires_at TEXT;
+CREATE INDEX IF NOT EXISTS idx_videogen_jobs_claim ON videogen_jobs(state, lease_expires_at, created_at);
 CREATE TABLE IF NOT EXISTS publish_records (
   id TEXT PRIMARY KEY,
   platform TEXT NOT NULL,
@@ -214,11 +224,16 @@ CREATE TABLE IF NOT EXISTS generation_jobs (
   error TEXT,
   project_id TEXT,
   parent_id TEXT,
+  lease_owner TEXT,
+  lease_expires_at TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS lease_owner TEXT;
+ALTER TABLE generation_jobs ADD COLUMN IF NOT EXISTS lease_expires_at TEXT;
 CREATE INDEX IF NOT EXISTS idx_generation_jobs_kind ON generation_jobs(kind, status);
 CREATE INDEX IF NOT EXISTS idx_generation_jobs_project ON generation_jobs(project_id);
+CREATE INDEX IF NOT EXISTS idx_generation_jobs_claim ON generation_jobs(status, lease_expires_at, created_at);
 CREATE TABLE IF NOT EXISTS reference_analyses (
   id TEXT PRIMARY KEY,
   title TEXT NOT NULL,

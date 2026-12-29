@@ -67,17 +67,11 @@ function resolveActionEndpoint(domain: string, id: string, action: string): stri
   return null;
 }
 interface TaskCenterPanelProps {
-  onOpenWorkflow?: (tab: "video" | "article") => void;
+  onOpenTask?: (task: UnifiedTask) => void;
   onOpenPublish?: () => void;
 }
 
-function workflowTabForDomain(domain: string): "video" | "article" | null {
-  if (domain === "videogen") return "video";
-  if (domain === "tts") return "article";
-  return null;
-}
-
-export function TaskCenterPanel({ onOpenWorkflow, onOpenPublish }: TaskCenterPanelProps): JSX.Element {
+export function TaskCenterPanel({ onOpenTask, onOpenPublish }: TaskCenterPanelProps): JSX.Element {
   const projectId = useProjectStore((s) => s.project.id);
   const [items, setItems] = useState<UnifiedTask[]>([]);
   const [loading, setLoading] = useState(false);
@@ -284,6 +278,11 @@ export function TaskCenterPanel({ onOpenWorkflow, onOpenPublish }: TaskCenterPan
                     {task.stage ? <span title={task.stage}>阶段：{task.stage}</span> : null}
                     <span>更新：{formatTime(task.updatedAt)}</span>
                   </div>
+                  {task.creativeTaskId ? (
+                    <div className="mt-0.5 truncate text-[9px] text-fg-muted/80" title={task.creativeTaskId}>
+                      任务ID：{task.creativeTaskId}
+                    </div>
+                  ) : null}
                   {task.error ? (
                     <div className="mt-1 line-clamp-2 text-[10px] text-status-error" title={task.error}>{task.error}</div>
                   ) : null}
@@ -336,28 +335,24 @@ export function TaskCenterPanel({ onOpenWorkflow, onOpenPublish }: TaskCenterPan
                   >
                     {copiedId === `url:${task.id}` ? "已复制链接" : "复制链接"}
                   </button>
-                  {(() => {
-                    const tab = workflowTabForDomain(task.domain);
-                    if (!tab || !onOpenWorkflow) return null;
-                    return (
-                      <button
-                        type="button"
-                        className="rounded px-1.5 py-1 text-[10px] text-fg-muted hover:bg-bg-3 hover:text-fg"
-                        title="返回对应创作工作流（不保证定位到具体任务）"
-                        onClick={() => onOpenWorkflow(tab)}
-                      >
-                        打开工作流
-                      </button>
-                    );
-                  })()}
-                  {onOpenPublish && task.domain === "publish" && (
+                  {onOpenTask && (task.domain === "videogen" || task.domain === "tts" || task.domain === "render" || (task.domain === "publish" && task.target?.type === "publish-record")) && (
+                    <button
+                      type="button"
+                      className="rounded px-1.5 py-1 text-[10px] text-fg-muted hover:bg-bg-3 hover:text-fg"
+                      title={task.domain === "publish" ? "打开发布中心并定位到该发布记录" : task.domain === "render" ? "打开渲染任务详情并定位" : "打开当前项目中的对应工作流并定位到此任务"}
+                      onClick={() => onOpenTask(task)}
+                    >
+                      打开并定位
+                    </button>
+                  )}
+                  {onOpenPublish && task.domain === "publish" && !(task.target?.type === "publish-record") && (
                     <button
                       type="button"
                       className="rounded border border-border px-1.5 py-0.5 text-[10px] text-fg-muted hover:bg-bg-3 hover:text-fg"
                       title="打开发布中心查看发布记录（不保证定位到具体记录）"
                       onClick={() => onOpenPublish()}
                     >
-                      打开发布中心
+                      打开发布记录
                     </button>
                   )}
                   <button

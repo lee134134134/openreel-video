@@ -40,7 +40,7 @@ interface PublishState {
   resetDraft: () => void;
   selectGeneratedVideo: (input: { videoPath: string; videoUrl?: string; title: string; videogenJobId?: string }) => void;
   connect: (connectorId: string, values?: Record<string, unknown>) => Promise<void>;
-  publishDraft: () => Promise<PublishRecord>;
+  publishDraft: (projectId?: string) => Promise<PublishRecord>;
   refreshRecord: (recordId: string) => Promise<void>;
   confirmRecord: (recordId: string) => Promise<void>;
   cancelRecord: (recordId: string) => Promise<void>;
@@ -109,7 +109,7 @@ export const usePublishStore = create<PublishState>()((set, get) => ({
       throw error;
     }
   },
-  publishDraft: async () => {
+  publishDraft: async (projectId) => {
     const draft = get().draft;
     const connector = get().connectors.find((item) => item.id === draft.connectorId);
     if (!connector?.ok) throw new Error("请先连接发布账号");
@@ -120,6 +120,7 @@ export const usePublishStore = create<PublishState>()((set, get) => ({
     try {
       const record = await publish({
         connectorId: draft.connectorId,
+        projectId: projectId?.trim() || undefined,
         title: draft.title.trim(),
         description: draft.description.trim(),
         tags: draft.tags.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean),

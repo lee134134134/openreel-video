@@ -54,6 +54,8 @@ export interface PublishConnectorDTO {
   auth: string;
   /** true when required credentials validate today. */
   ok: boolean;
+  /** Safe account label returned by connector validation, never credentials. */
+  account?: string;
   setupUrl?: string;
   docs?: string;
 }
@@ -84,6 +86,8 @@ export interface PublishRecord {
   scheduledAt?: string;
   requestedVia?: "chat" | "panel";
   idempotencyKey?: string;
+  /** Safe request metadata for explicit confirmation; must never contain credentials. */
+  audit?: unknown;
   attemptCount?: number;
   lastCheckedAt?: string;
 }

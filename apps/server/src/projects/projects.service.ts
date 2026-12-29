@@ -1,5 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, UnprocessableEntityException } from "@nestjs/common";
-import { DatabaseService } from "../database/database.module";
+import { DatabaseService, type DbTx } from "../database/database.module";
 import {
   parseProjectDocument,
   validateProjectDocument,
@@ -86,50 +86,65 @@ export class ProjectsService {
     this.assertValidInput(project.data ?? {}, "create");
     const now = this.db.now();
     const data = JSON.stringify(project.data ?? {});
-    await this.db.run("INSERT INTO projects (id, title, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", [
-      id,
-      project.title,
-      data,
-      now,
-      now,
-    ]);
-    await this.recordVersion(id, project.title, data, project.source ?? "user");
+    await this.db.transaction(async (tx) => {
+      await tx.run("INSERT INTO projects (id, title, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?)", [
+        id,
+        project.title,
+        data,
+        now,
+        now,
+      ]);
+      await this.recordVersion(tx, id, project.title, data, project.source ?? "user");
+    });
     return (await this.get(id))!;
   }
 
   async update(id: string, patch: { title?: string; data?: unknown; source?: string; baseVersion?: number }): Promise<ProjectRow | null> {
-    const raw = await this.db.get<Record<string, unknown>>(
-      "SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ?",
-      [id],
-    );
-    if (!raw) return null;
-    const existing = this.mapRow(raw);
-    if (patch.baseVersion !== undefined) {
-      const latest = await this.latestVersionNumber(id);
-      if (latest !== patch.baseVersion) {
-        const diff = this.diffSummary(existing.data, patch.data !== undefined ? JSON.stringify(patch.data) : existing.data, existing.title, patch.title ?? existing.title);
-        throw new ConflictException({
-          statusCode: 409,
-          code: "version_conflict",
-          message: "Project version conflict",
-          error: "version_conflict",
-          projectId: id,
-          baseVersion: patch.baseVersion,
-          latestVersion: latest,
-          diff,
-        });
-      }
-    }
     if (patch.data !== undefined) this.assertValidInput(patch.data, "update");
-    const title = patch.title ?? existing.title;
-    const data = patch.data !== undefined ? JSON.stringify(patch.data) : existing.data;
-    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [title, data, this.db.now(), id]);
-    await this.recordVersion(id, title, data, patch.source ?? "user");
+    const updated = await this.db.transaction(async (tx) => {
+      // Serialize all project writers on the project row. The version check,
+      // data write and version snapshot must share this transaction so that
+      // concurrent requests using the same baseVersion cannot both succeed.
+      const raw = await tx.get<Record<string, unknown>>(
+        "SELECT id, title, data, created_at, updated_at FROM projects WHERE id = ? FOR UPDATE",
+        [id],
+      );
+      if (!raw) return false;
+      const existing = this.mapRow(raw);
+      if (patch.baseVersion !== undefined) {
+        const latest = await this.latestVersionNumber(id, tx);
+        if (latest !== patch.baseVersion) {
+          const diff = this.diffSummary(existing.data, patch.data !== undefined ? JSON.stringify(patch.data) : existing.data, existing.title, patch.title ?? existing.title);
+          throw new ConflictException({
+            statusCode: 409,
+            code: "version_conflict",
+            message: "Project version conflict",
+            error: "version_conflict",
+            projectId: id,
+            baseVersion: patch.baseVersion,
+            latestVersion: latest,
+            diff,
+          });
+        }
+      }
+      const title = patch.title ?? existing.title;
+      const data = patch.data !== undefined ? JSON.stringify(patch.data) : existing.data;
+      const result = await tx.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [
+        title,
+        data,
+        this.db.now(),
+        id,
+      ]);
+      if (result.changes !== 1) return false;
+      await this.recordVersion(tx, id, title, data, patch.source ?? "user");
+      return true;
+    });
+    if (!updated) return null;
     return this.get(id);
   }
 
-  private async latestVersionNumber(projectId: string): Promise<number> {
-    const last = await this.db.get<Record<string, unknown>>(
+  private async latestVersionNumber(projectId: string, db: DbTx = this.db): Promise<number> {
+    const last = await db.get<Record<string, unknown>>(
       "SELECT version FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
       [projectId],
     );
@@ -179,22 +194,31 @@ export class ProjectsService {
   }
 
   async restoreVersion(projectId: string, version: number): Promise<ProjectRow | null> {
-    const row = await this.db.get<Record<string, unknown>>(
-      "SELECT snapshot FROM project_versions WHERE project_id = ? AND version = ?",
-      [projectId, version],
-    );
-    if (!row) return null;
-    const snapshot = JSON.parse(String(row.snapshot)) as { title?: string; data?: unknown };
-    const existing = await this.db.get<Record<string, unknown>>(
-      "SELECT id FROM projects WHERE id = ?",
-      [projectId],
-    );
-    if (!existing) return null;
-    const title = snapshot.title ?? String(existing.title ?? "Untitled");
-    const data = typeof snapshot.data === "string" ? snapshot.data : JSON.stringify(snapshot.data ?? {});
-    this.assertValidInput(data, "restore");
-    await this.db.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [title, data, this.db.now(), projectId]);
-    await this.recordVersion(projectId, title, data, "restore");
+    const restored = await this.db.transaction(async (tx) => {
+      const existing = await tx.get<Record<string, unknown>>(
+        "SELECT id, title FROM projects WHERE id = ? FOR UPDATE",
+        [projectId],
+      );
+      if (!existing) return false;
+      const row = await tx.get<Record<string, unknown>>(
+        "SELECT snapshot FROM project_versions WHERE project_id = ? AND version = ?",
+        [projectId, version],
+      );
+      if (!row) return false;
+      const snapshot = JSON.parse(String(row.snapshot)) as { title?: string; data?: unknown };
+      const title = snapshot.title ?? String(existing.title ?? "Untitled");
+      const data = typeof snapshot.data === "string" ? snapshot.data : JSON.stringify(snapshot.data ?? {});
+      this.assertValidInput(data, "restore");
+      await tx.run("UPDATE projects SET title = ?, data = ?, updated_at = ? WHERE id = ?", [
+        title,
+        data,
+        this.db.now(),
+        projectId,
+      ]);
+      await this.recordVersion(tx, projectId, title, data, "restore");
+      return true;
+    });
+    if (!restored) return null;
     return this.get(projectId);
   }
 
@@ -203,27 +227,27 @@ export class ProjectsService {
     return info.changes > 0;
   }
 
-  private async recordVersion(projectId: string, title: string, data: string, source: string): Promise<void> {
-    const last = await this.db.get<Record<string, unknown>>(
+  private async recordVersion(db: DbTx, projectId: string, title: string, data: string, source: string): Promise<void> {
+    const last = await db.get<Record<string, unknown>>(
       "SELECT version FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1",
       [projectId],
     );
     const version = Number(last?.version ?? 0) + 1;
     const snapshot = JSON.stringify({ title, data });
-    await this.db.run(
+    await db.run(
       "INSERT INTO project_versions (id, project_id, version, source, snapshot, created_at) VALUES (?, ?, ?, ?, ?, ?)",
       [crypto.randomUUID(), projectId, version, source, snapshot, this.db.now()],
     );
-    await this.pruneVersions(projectId, 200);
+    await this.pruneVersions(db, projectId, 200);
   }
 
-  private async pruneVersions(projectId: string, keep: number): Promise<void> {
-    const rows = await this.db.query<Record<string, unknown>>(
+  private async pruneVersions(db: DbTx, projectId: string, keep: number): Promise<void> {
+    const rows = await db.query<Record<string, unknown>>(
       "SELECT id FROM project_versions WHERE project_id = ? ORDER BY version DESC LIMIT 1000 OFFSET ?",
       [projectId, keep],
     );
     for (const row of rows) {
-      await this.db.run("DELETE FROM project_versions WHERE id = ?", [String(row.id)]);
+      await db.run("DELETE FROM project_versions WHERE id = ?", [String(row.id)]);
     }
   }
 

@@ -10,6 +10,8 @@ import {
   subscribeVideogenEvents,
   updateVideogenScene,
   regenerateVideogenScene,
+  reviewVideogenScene,
+  composeReviewedVideogenScenes,
   type VideogenJobEvent,
 } from "../services/server-ai/agents";
 import { useProjectStore } from "./project-store";
@@ -24,11 +26,14 @@ interface VideogenJobsState {
   resetJobs: () => void;
   startNewConversation: () => void;
   loadJobs: (projectId?: string) => Promise<void>;
+  loadJob: (jobId: string, projectId: string) => Promise<VideogenJobDTO>;
   startJob: (plan: VideogenPlan, planArtifactId?: string) => Promise<VideogenJobDTO>;
   retryJob: (jobId: string) => Promise<void>;
   cancelJob: (jobId: string) => Promise<void>;
   updateScene: (jobId: string, sceneIndex: number, patch: Record<string, unknown>) => Promise<void>;
   regenerateScene: (jobId: string, sceneIndex: number, patch?: Record<string, unknown>) => Promise<void>;
+  reviewScene: (jobId: string, sceneIndex: number, status: "pending" | "approved" | "rejected", notes?: string) => Promise<void>;
+  composeReviewedScenes: (jobId: string) => Promise<void>;
   dismissJob: (jobId: string) => void;
   subscribe: (jobId: string) => void;
   upsertJob: (job: VideogenJobDTO) => void;
@@ -79,6 +84,23 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
           jobs.filter(isActive).forEach((job) => get().subscribe(job.id));
         } catch (error) {
           set((state) => ({ errors: { ...state.errors, list: errorMessage(error) } }));
+        }
+      },
+      loadJob: async (jobId, projectId) => {
+        try {
+          const job = await getVideogenJob(jobId);
+          if (job.projectId !== projectId) {
+            throw new Error("任务不属于当前项目，已拒绝打开。");
+          }
+          set((state) => ({
+            jobs: { ...state.jobs, [job.id]: job },
+            errors: omit(state.errors, job.id),
+          }));
+          if (isActive(job)) get().subscribe(job.id);
+          return job;
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+          throw error;
         }
       },
       startJob: async (plan, planArtifactId) => {
@@ -140,6 +162,24 @@ export const useVideogenJobsStore = create<VideogenJobsState>()(
           set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
         }
       },
+      reviewScene: async (jobId, sceneIndex, status, notes) => {
+        try {
+          const job = await reviewVideogenScene(jobId, sceneIndex, status, notes);
+          get().upsertJob(job);
+          set((state) => ({ errors: omit(state.errors, jobId) }));
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+        }
+      },
+      composeReviewedScenes: async (jobId) => {
+        try {
+          const job = await composeReviewedVideogenScenes(jobId);
+          get().upsertJob(job);
+          get().subscribe(jobId);
+        } catch (error) {
+          set((state) => ({ errors: { ...state.errors, [jobId]: errorMessage(error) } }));
+        }
+      },
       dismissJob: (jobId) => {
         subscriptions.get(jobId)?.();
         subscriptions.delete(jobId);
@@ -192,7 +232,7 @@ export function isJobVisibleSince(job: VideogenJobDTO, createdAfter: number): bo
   // because a legacy row has a missing or malformed timestamp. Live jobs are
   // different: they must remain visible after refresh so their SSE stream and
   // resume/retry controls are reachable.
-  if (job.state === "queued" || job.state === "running" || job.state === "draft") return true;
+  if (job.state === "queued" || job.state === "running" || job.state === "draft" || job.state === "awaiting_scene_review") return true;
   if (Number.isFinite(createdAt) && createdAt >= createdAfter) return true;
 
   const updatedAt = Date.parse(job.updatedAt);

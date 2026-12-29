@@ -11,6 +11,7 @@ import {
   calculateSnap,
   getClipStyle,
   getClipWaveformBarAmplitudes,
+  getTtsReviewClipStyle,
 } from "./utils";
 import { useClipContextMenuItems } from "./ClipContextMenu";
 import { toast } from "../../../stores/notification-store";
@@ -147,7 +148,14 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
   const isAudio = clipMediaType === "audio";
   const isImage = clipMediaType === "image";
   const isMotionClip = Boolean(clip.metadata?.motionClip);
-  const clipStyle = getClipStyle(clipMediaType);
+  const ttsAccepted =
+    isAudio && typeof clip.metadata?.ttsAccepted === "boolean"
+      ? clip.metadata.ttsAccepted
+      : null;
+  const clipStyle =
+    ttsAccepted === null
+      ? getClipStyle(clipMediaType)
+      : getTtsReviewClipStyle(ttsAccepted);
 
   const handleClick = (e: React.MouseEvent) => {
     if (e.button !== 0) return;
@@ -781,8 +789,9 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
           ref={clipRef}
           role="button"
           tabIndex={track.locked ? -1 : 0}
-          aria-label={`Select clip ${clipName}`}
+          aria-label={`Select clip ${clipName}${ttsAccepted === false ? "（未确认）" : ttsAccepted === true ? "（已确认）" : ""}`}
           aria-pressed={isSelected}
+          data-tts-review={ttsAccepted === null ? undefined : ttsAccepted ? "accepted" : "unconfirmed"}
           onClick={handleClick}
           data-timeline-clip
           onPointerDown={touchGesture.bodyPointerDown}
@@ -959,7 +968,7 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
                 y={28 - h}
                 width="2"
                 height={h}
-                fill="#8cc79a"
+                fill={ttsAccepted === false ? "#d39a3c" : "#8cc79a"}
               />
             );
           })}

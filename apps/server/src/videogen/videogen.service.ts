@@ -2,7 +2,18 @@ import { Injectable } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import type { VideogenPlan, VideogenJobDTO, VideogenPlanOptions, VideogenScenePlan, VideogenClip, VideoEvalReport } from "@openreel/plugin-sdk";
+import type {
+  VideogenPlan,
+  VideogenJobDTO,
+  VideogenPlanOptions,
+  VideogenScenePlan,
+  VideogenClip,
+  VideoEvalReport,
+  VideogenSceneStatus,
+  VideogenSceneReviewEvent,
+  VideogenSceneTakeArchive,
+  VideogenReviewStatus,
+} from "@openreel/plugin-sdk";
 import { DatabaseService } from "../database/database.module";
 import { VideogenRegistry, TtsRegistry } from "../registry/registry.module";
 import { StorageService } from "../storage/storage.service";
@@ -53,6 +64,48 @@ function clipFingerprint(clip: VideogenClip): string {
   return [mediaFingerprint(clip.mediaPath), mediaFingerprint(clip.audioPath), still, frames].join(";");
 }
 
+export function areCurrentVideogenScenesApproved(
+  statuses: readonly VideogenSceneStatus[] | undefined,
+  sceneCount: number,
+): boolean {
+  if (!statuses || statuses.length !== sceneCount || sceneCount === 0) return false;
+  return Array.from({ length: sceneCount }, (_, index) => {
+    const scene = statuses.find((item) => item.index === index);
+    return Boolean(
+      scene &&
+      scene.reviewStatus === "approved" &&
+      scene.clipFingerprint &&
+      scene.reviewFingerprint === scene.clipFingerprint,
+    );
+  }).every(Boolean);
+}
+
+function runtimeSceneStatus(
+  index: number,
+  scene: VideogenScenePlan,
+  clip: VideogenClip,
+  previous: VideogenSceneStatus | undefined,
+  preview: { url: string; kind: "video" | "image" } | undefined,
+  forcePending = false,
+): VideogenSceneStatus {
+  const fingerprint = clipFingerprint(clip);
+  const reviewStillApplies =
+    !forcePending && previous?.reviewFingerprint === fingerprint && previous.reviewStatus !== "pending";
+  return {
+    index,
+    state: scene.locked ? "locked" : "done",
+    reviewStatus: reviewStillApplies ? previous.reviewStatus : "pending",
+    reviewNotes: reviewStillApplies ? previous.reviewNotes : undefined,
+    reviewedAt: reviewStillApplies ? previous.reviewedAt : undefined,
+    reviewEvents: previous?.reviewEvents,
+    archivedTakes: previous?.archivedTakes,
+    clipFingerprint: fingerprint,
+    reviewFingerprint: reviewStillApplies ? fingerprint : undefined,
+    previewUrl: preview?.url,
+    previewKind: preview?.kind,
+  };
+}
+
 function isTransientVideogenError(message: string): boolean {
   return /超时|timeout|socket hang up|ECONNRESET|ECONNREFUSED|EPIPE|fetch failed|连接中断|网络|服务不可达|restart|重启|terminated|killed/i.test(
     message,
@@ -63,6 +116,9 @@ function isTransientVideogenError(message: string): boolean {
 export class VideogenService {
   private readonly active = new Set<string>();
   private readonly cancelled = new Set<string>();
+  private readonly owner = `videogen-${process.pid}-${Math.random().toString(16).slice(2)}`;
+  private readonly leaseMs = Math.max(15_000, Number(process.env.VIDEOGEN_JOB_LEASE_MS ?? 120_000) || 120_000);
+  private readonly heartbeats = new Map<string, NodeJS.Timeout>();
 
   constructor(
     private readonly db: DatabaseService,
@@ -188,6 +244,7 @@ export class VideogenService {
     } catch {
       // ignore; execute() will still observe cancelled state at next checkpoint
     }
+    this.stopHeartbeat(id);
     await this.update(id, { state: "cancelled", stage: "已中断（可继续）", error: "用户已中断生成" });
     return (await this.get(id))!;
   }
@@ -207,7 +264,7 @@ export class VideogenService {
       stage: string;
       error: string;
       durationSec: number;
-      videoPath: string;
+      videoPath: string | null;
       reviewCutPath: string | null;
       reviewStatus: "pending" | "approved" | "rejected";
       reviewNotes: string | null;
@@ -216,8 +273,8 @@ export class VideogenService {
       publishRendition: unknown;
       adapterId: string;
       warnings: string[];
-      eval: VideoEvalReport;
-      sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }>;
+      eval: VideoEvalReport | null;
+      sceneStatus: VideogenSceneStatus[];
     }>,
   ): Promise<void> {
     const sets: string[] = [];
@@ -236,9 +293,16 @@ export class VideogenService {
     if (patch.publishRendition !== undefined) { sets.push("publish_rendition_json = ?"); values.push(patch.publishRendition === null ? null : JSON.stringify(patch.publishRendition)); }
     if (patch.adapterId !== undefined) { sets.push("adapter_id = ?"); values.push(patch.adapterId); }
     if (patch.warnings !== undefined) { sets.push("warnings = ?"); values.push(JSON.stringify(patch.warnings)); }
-    if (patch.eval !== undefined) { sets.push("eval_json = ?"); values.push(JSON.stringify(patch.eval)); }
+    if (patch.eval !== undefined) {
+      sets.push("eval_json = ?");
+      values.push(patch.eval === null ? null : JSON.stringify(patch.eval));
+    }
     if (patch.sceneStatus !== undefined) { sets.push("scene_status_json = ?"); values.push(JSON.stringify(patch.sceneStatus)); }
     if (!sets.length) return;
+    if (patch.state && ["done", "failed", "cancelled"].includes(patch.state)) {
+      sets.push("lease_owner = NULL");
+      sets.push("lease_expires_at = NULL");
+    }
     sets.push("updated_at = ?");
     values.push(this.db.now(), id);
     await this.db.run(`UPDATE videogen_jobs SET ${sets.join(", ")} WHERE id = ?`, values);
@@ -308,7 +372,7 @@ export class VideogenService {
     // completed history into every project's thread. Still expose unfinished
     // legacy work in project views so a refresh can recover it.
     const query = projectId
-      ? "SELECT id FROM videogen_jobs WHERE project_id = ? OR (project_id IS NULL AND state IN ('queued', 'running', 'draft')) ORDER BY created_at DESC LIMIT 100"
+      ? "SELECT id FROM videogen_jobs WHERE project_id = ? OR (project_id IS NULL AND state IN ('queued', 'running', 'draft', 'awaiting_scene_review')) ORDER BY created_at DESC LIMIT 100"
       : "SELECT id FROM videogen_jobs ORDER BY created_at DESC LIMIT 100";
     const rows = await this.db.query<Record<string, unknown>>(query, projectId ? [projectId] : []);
     const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));
@@ -324,6 +388,60 @@ export class VideogenService {
     return jobs.filter((job): job is VideogenJobDTO => Boolean(job));
   }
 
+  async listClaimable(): Promise<VideogenJobDTO[]> {
+    const now = this.db.now();
+    const rows = await this.db.query<Record<string, unknown>>(
+      "SELECT id FROM videogen_jobs WHERE state = 'queued' OR (state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) ORDER BY created_at ASC",
+      [now],
+    );
+    const jobs = await Promise.all(rows.map((row) => this.get(String(row.id))));
+    return jobs.filter((job): job is VideogenJobDTO => Boolean(job));
+  }
+
+  private async claim(id: string): Promise<boolean> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + this.leaseMs).toISOString();
+    const result = await this.db.run(
+      "UPDATE videogen_jobs SET state = 'running', lease_owner = ?, lease_expires_at = ?, updated_at = ? WHERE id = ? AND (state = 'queued' OR (state = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))",
+      [this.owner, expiresAt, now, id, now],
+    );
+    return result.changes > 0;
+  }
+
+  private async renewLease(id: string): Promise<boolean> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + this.leaseMs).toISOString();
+    const result = await this.db.run(
+      "UPDATE videogen_jobs SET lease_expires_at = ?, updated_at = ? WHERE id = ? AND lease_owner = ? AND state = 'running'",
+      [expiresAt, now, id, this.owner],
+    );
+    return result.changes > 0;
+  }
+
+  private async releaseClaim(id: string, stage = "服务重启后继续执行"): Promise<boolean> {
+    const result = await this.db.run(
+      "UPDATE videogen_jobs SET state = 'queued', stage = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND lease_owner = ? AND state = 'running'",
+      [stage, this.db.now(), id, this.owner],
+    );
+    return result.changes > 0;
+  }
+
+  private startHeartbeat(id: string): void {
+    this.stopHeartbeat(id);
+    this.heartbeats.set(
+      id,
+      setInterval(() => {
+        void this.renewLease(id).catch(() => undefined);
+      }, Math.max(5_000, Math.floor(this.leaseMs / 3))),
+    );
+  }
+
+  private stopHeartbeat(id: string): void {
+    const timer = this.heartbeats.get(id);
+    if (timer) clearInterval(timer);
+    this.heartbeats.delete(id);
+  }
+
   /**
    * Put jobs that were still queued/running when the process exited back into
    * the queue so the UI keeps showing them as 进行中 instead of a stuck task.
@@ -331,10 +449,13 @@ export class VideogenService {
    */
   async resumeAfterRestart(): Promise<void> {
     try {
-      for (const job of await this.listRecoverable()) {
+      const recoverable = await this.listClaimable().catch(async () => this.listRecoverable());
+      for (const job of recoverable) {
         if (this.active.has(job.id)) continue;
+        const claimed = await this.claim(job.id).catch(() => false);
+        if (!claimed) continue;
         await this.update(job.id, { state: "queued", stage: "服务重启后继续执行", error: "" });
-        void this.execute(job.id).catch((err) => {
+        void this.execute(job.id, { alreadyClaimed: true }).catch((err) => {
           void this.update(job.id, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
         });
       }
@@ -346,10 +467,229 @@ export class VideogenService {
   async updateScene(jobId: string, sceneIndex: number, patch: Partial<VideogenScenePlan>): Promise<VideogenJobDTO> {
     const job = await this.get(jobId);
     if (!job) throw new Error(`videogen job not found: ${jobId}`);
+    if (this.active.has(jobId)) throw new Error("任务正在执行中，暂不能修改分镜");
+    if (!Number.isInteger(sceneIndex) || sceneIndex < 0) throw new Error(`scene not found: ${sceneIndex}`);
+    const currentScene = job.plan.scenes[sceneIndex];
+    if (!currentScene) throw new Error(`scene not found: ${sceneIndex}`);
+    const sceneChanged = Object.entries(patch).some(
+      ([key, value]) =>
+        key !== "locked" &&
+        JSON.stringify(value) !== JSON.stringify((currentScene as unknown as Record<string, unknown>)[key]),
+    );
     const scenes = job.plan.scenes.map((scene, i) => (i === sceneIndex ? { ...scene, ...patch, index: scene.index ?? i } : scene));
-    if (!scenes[sceneIndex]) throw new Error(`scene not found: ${sceneIndex}`);
+    const archivedTake = sceneChanged
+      ? this.archiveSceneTake(jobId, sceneIndex, String(scenes[sceneIndex].index ?? sceneIndex), job.sceneStatus?.[sceneIndex])
+      : undefined;
+    if (sceneChanged) this.invalidateSceneCheckpoint(jobId, String(scenes[sceneIndex].index ?? sceneIndex));
+    const sceneStatus = (job.sceneStatus ?? []).map((status) =>
+      sceneChanged && status.index === sceneIndex
+        ? {
+            ...status,
+            archivedTakes: archivedTake
+              ? [...(status.archivedTakes ?? []), archivedTake].slice(-50)
+              : status.archivedTakes,
+            reviewStatus: "pending" as const,
+            reviewNotes: undefined,
+            reviewedAt: undefined,
+            clipFingerprint: undefined,
+            reviewFingerprint: undefined,
+            previewUrl: undefined,
+            previewKind: undefined,
+          }
+        : status,
+    );
     const plan = { ...job.plan, scenes, estimatedDurationSec: scenes.reduce((sum, scene) => sum + (Number(scene.durationSec) || 0), 0) };
-    await this.db.run("UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?", [JSON.stringify(plan), this.db.now(), jobId]);
+    await this.db.run(
+      sceneChanged && job.state === "done"
+        ? "UPDATE videogen_jobs SET plan = ?, state = 'draft', progress = 0, stage = '分镜已修改，需重新生成', video_path = NULL, review_cut_path = NULL, review_status = 'pending', review_notes = NULL, reviewed_at = NULL, publish_video_path = NULL, publish_rendition_json = NULL, eval_json = NULL, updated_at = ? WHERE id = ?"
+        : "UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?",
+      [JSON.stringify(plan), this.db.now(), jobId],
+    );
+    if (job.sceneStatus && sceneChanged) await this.update(jobId, { sceneStatus });
+    return (await this.get(jobId))!;
+  }
+
+  private invalidateSceneCheckpoint(jobId: string, key: string): void {
+    const checkpointPath = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`, "clips.json");
+    if (!fs.existsSync(checkpointPath)) return;
+    try {
+      const checkpoint = readClipCheckpoint(checkpointPath);
+      if (!(key in checkpoint)) return;
+      delete checkpoint[key];
+      writeClipCheckpoint(checkpointPath, checkpoint);
+    } catch {
+      // Generation will re-check the checkpoint and fail closed if it is unreadable.
+    }
+  }
+
+  private archiveSceneTake(
+    jobId: string,
+    sceneIndex: number,
+    checkpointKey: string,
+    status?: VideogenSceneStatus,
+  ): VideogenSceneTakeArchive | undefined {
+    const checkpointPath = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`, "clips.json");
+    const clip = readClipCheckpoint(checkpointPath)[checkpointKey];
+    if (!clip?.mediaPath) return undefined;
+    const fingerprint = clipFingerprint(clip);
+    const existing = status?.archivedTakes?.find((take) => take.fingerprint === fingerprint);
+    if (existing) return existing;
+
+    const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
+    const archiveDir = path.join(outDir, "scene-takes", String(sceneIndex), `${fingerprint.slice(0, 20)}-${Date.now()}`);
+    fs.mkdirSync(archiveDir, { recursive: true });
+    const realOutDir = fs.realpathSync(outDir);
+    const copyAsset = (source: string | undefined, name: string): string | undefined => {
+      if (!source) return undefined;
+      try {
+        const realSource = fs.realpathSync(source);
+        const relative = path.relative(realOutDir, realSource);
+        if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || !fs.statSync(realSource).isFile()) {
+          return undefined;
+        }
+        const target = path.join(archiveDir, `${name}${path.extname(realSource)}`);
+        fs.copyFileSync(realSource, target);
+        return target;
+      } catch {
+        return undefined;
+      }
+    };
+    const mediaPath = copyAsset(clip.mediaPath, "media");
+    if (!mediaPath) return undefined;
+    const audioPath = copyAsset(clip.audioPath, "audio");
+    const frames = clip.frames?.map((frame, index) => copyAsset(frame, `frame-${index}`)).filter(
+      (frame): frame is string => Boolean(frame),
+    );
+    const archivedClip: VideogenClip = {
+      ...clip,
+      mediaPath,
+      audioPath,
+      frames: frames?.length ? frames : undefined,
+    };
+    fs.writeFileSync(path.join(archiveDir, "clip.json"), JSON.stringify(archivedClip, null, 2));
+    const preview = this.scenePreview(jobId, archivedClip);
+    return {
+      fingerprint,
+      archivedAt: this.db.now(),
+      ...(preview ? { previewUrl: preview.url, previewKind: preview.kind } : {}),
+    };
+  }
+
+  async reviewScene(
+    jobId: string,
+    sceneIndex: number,
+    input: { status: VideogenReviewStatus; notes?: string },
+  ): Promise<VideogenJobDTO> {
+    const job = await this.get(jobId);
+    if (!job) throw new Error(`videogen job not found: ${jobId}`);
+    if (job.state !== "awaiting_scene_review") throw new Error("当前任务不在逐镜审核阶段");
+    if (!Number.isInteger(sceneIndex) || sceneIndex < 0 || sceneIndex >= job.plan.scenes.length) {
+      throw new Error(`scene not found: ${sceneIndex}`);
+    }
+    if (!["pending", "approved", "rejected"].includes(input.status)) {
+      throw new Error("无效的镜头审核状态");
+    }
+    const scene = job.plan.scenes[sceneIndex];
+    const key = String(scene.index ?? sceneIndex);
+    const checkpoint = readClipCheckpoint(
+      path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`, "clips.json"),
+    );
+    const clip = checkpoint[key];
+    if (!clip || !(await this.usableCheckpointClip(clip))) {
+      throw new Error("当前镜头素材不存在或不可播放，请先重生成该镜头");
+    }
+    if (input.status === "approved" && !this.scenePreview(jobId, clip)) {
+      throw new Error("当前镜头没有安全可用的预览，不能审核通过；请重新生成该镜头");
+    }
+    const fingerprint = clipFingerprint(clip);
+    const current = job.sceneStatus?.find((status) => status.index === sceneIndex);
+    if (!current?.clipFingerprint || current.clipFingerprint !== fingerprint) {
+      const sceneStatus = (job.sceneStatus ?? []).map((status) =>
+        status.index === sceneIndex
+          ? {
+              ...status,
+              reviewStatus: "pending" as const,
+              reviewNotes: undefined,
+              reviewedAt: undefined,
+              clipFingerprint: fingerprint,
+              reviewFingerprint: undefined,
+            }
+          : status,
+      );
+      await this.update(jobId, { sceneStatus });
+      throw new Error("镜头素材已变化，旧审核已失效；请刷新后重新审核");
+    }
+    const reviewedAt = input.status === "pending" ? undefined : this.db.now();
+    const notes = String(input.notes ?? "").trim().slice(0, 500) || undefined;
+    const reviewEvents = [
+      ...(current.reviewEvents ?? []),
+      {
+        status: input.status,
+        fingerprint,
+        reviewedAt: this.db.now(),
+        ...(notes ? { notes } : {}),
+      } satisfies VideogenSceneReviewEvent,
+    ].slice(-50);
+    const sceneStatus = (job.sceneStatus ?? []).map((status) =>
+      status.index === sceneIndex
+        ? {
+            ...status,
+            reviewStatus: input.status,
+            reviewNotes: notes,
+            reviewedAt,
+            reviewFingerprint: input.status === "pending" ? undefined : fingerprint,
+            reviewEvents,
+          }
+        : status,
+    );
+    await this.update(jobId, { sceneStatus });
+    return (await this.get(jobId))!;
+  }
+
+  /** Start 480p composition only after every current scene take is approved. */
+  async composeReviewedScenes(jobId: string): Promise<VideogenJobDTO> {
+    const job = await this.get(jobId);
+    if (!job) throw new Error(`videogen job not found: ${jobId}`);
+    if (job.state !== "awaiting_scene_review") throw new Error("当前任务不在逐镜审核阶段");
+    if (!areCurrentVideogenScenesApproved(job.sceneStatus, job.plan.scenes.length)) {
+      throw new Error("所有当前镜头都必须审核通过后才能合成");
+    }
+    const checkpoint = readClipCheckpoint(
+      path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`, "clips.json"),
+    );
+    for (let index = 0; index < job.plan.scenes.length; index += 1) {
+      const scene = job.plan.scenes[index];
+      const clip = checkpoint[String(scene.index ?? index)];
+      const status = job.sceneStatus?.find((item) => item.index === index);
+      if (!clip || !(await this.usableCheckpointClip(clip)) || clipFingerprint(clip) !== status?.clipFingerprint) {
+        const sceneStatus = (job.sceneStatus ?? []).map((item) =>
+          item.index === index
+            ? {
+                ...item,
+                reviewStatus: "pending" as const,
+                reviewNotes: undefined,
+                reviewedAt: undefined,
+                reviewFingerprint: undefined,
+              }
+            : item,
+        );
+        await this.update(jobId, { sceneStatus });
+        throw new Error(`第 ${index + 1} 个镜头素材已变化或丢失，需重新生成并审核`);
+      }
+    }
+    await this.update(jobId, {
+      state: "queued",
+      stage: "逐镜审核通过，等待合成",
+      progress: 0.5,
+      error: "",
+    });
+    void this.execute(jobId).catch((error) => {
+      void this.update(jobId, {
+        state: "failed",
+        stage: "失败",
+        error: String((error as Error)?.message ?? error),
+      });
+    });
     return (await this.get(jobId))!;
   }
 
@@ -359,36 +699,63 @@ export class VideogenService {
     if (this.active.has(jobId)) throw new Error("任务正在执行中，请稍后再重生成单镜头");
     if (patch && Object.keys(patch).length > 0) await this.updateScene(jobId, sceneIndex, { ...patch, locked: false });
     // Invalidate cached clip for that scene so execute() regenerates it.
-    const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
-    const checkpointPath = path.join(outDir, "clips.json");
-    if (fs.existsSync(checkpointPath)) {
-      try {
-        const checkpoint = readClipCheckpoint(checkpointPath);
-        const scene = (await this.get(jobId))?.plan.scenes[sceneIndex];
-        const key = String(scene?.index ?? sceneIndex);
-        delete checkpoint[key];
-        writeClipCheckpoint(checkpointPath, checkpoint);
-      } catch { /* ignore */ }
+    const currentPlan = (await this.get(jobId))?.plan;
+    const scene = currentPlan?.scenes[sceneIndex];
+    const checkpointKey = String(scene?.index ?? sceneIndex);
+    const currentJob = await this.get(jobId);
+    const archivedTake = this.archiveSceneTake(
+      jobId,
+      sceneIndex,
+      checkpointKey,
+      currentJob?.sceneStatus?.find((status) => status.index === sceneIndex),
+    );
+    if (archivedTake && currentJob?.sceneStatus) {
+      await this.update(jobId, {
+        sceneStatus: currentJob.sceneStatus.map((status) =>
+          status.index === sceneIndex
+            ? { ...status, archivedTakes: [...(status.archivedTakes ?? []), archivedTake].slice(-50) }
+            : status,
+        ),
+      });
     }
-    await this.update(jobId, { state: "queued", stage: `重新生成第 ${sceneIndex + 1} 个镜头`, progress: 0, error: "" });
+    this.invalidateSceneCheckpoint(jobId, checkpointKey);
+    await this.update(jobId, {
+      state: "queued",
+      stage: `重新生成第 ${sceneIndex + 1} 个镜头`,
+      progress: 0,
+      error: "",
+      videoPath: null,
+      reviewCutPath: null,
+      reviewStatus: "pending",
+      reviewNotes: null,
+      reviewedAt: null,
+      publishVideoPath: null,
+      publishRendition: null,
+      eval: null,
+    });
     void this.execute(jobId).catch((err) => {
       void this.update(jobId, { state: "failed", stage: "失败", error: String((err as Error)?.message ?? err) });
     });
     return (await this.get(jobId))!;
   }
 
-  async execute(jobId: string): Promise<VideogenJobDTO | undefined> {
+  async execute(jobId: string, options: { alreadyClaimed?: boolean } = {}): Promise<VideogenJobDTO | undefined> {
     const initial = await this.get(jobId);
     if (!initial) throw new Error(`videogen job not found: ${jobId}`);
     if (this.active.has(jobId) || initial.state === "done") return initial;
+    if (!options.alreadyClaimed) {
+      const claimed = await this.claim(jobId).catch(() => false);
+      if (!claimed) return this.get(jobId);
+    }
     this.active.add(jobId);
+    this.startHeartbeat(jobId);
     const attemptRow = await this.db.get<{ attempts?: number }>(
       "SELECT attempts FROM videogen_jobs WHERE id = ?",
       [jobId],
     );
     const attempt = Number(attemptRow?.attempts ?? 0) + 1;
     await this.db.run("UPDATE videogen_jobs SET attempts = ? WHERE id = ?", [attempt, jobId]);
-    let sceneStatus: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }> = [];
+    let sceneStatus: VideogenSceneStatus[] = [];
     try {
       const adapter = this.registry.resolve(initial.adapterId);
       const preview = initial.plan.options.qualityMode === "preview";
@@ -405,7 +772,21 @@ export class VideogenService {
       if (adapter.id === "local-compose" && !hasComfy && !hasImageApi) {
         fallbackWarnings.push("未检测到 ComfyUI/图像模型，已自动使用本地幻灯片模式生成成片（可配置 IMAGE_BASE_URL 或 ComfyUI 解锁 AI 电影画面）。");
       }
-      sceneStatus = (initial.plan.scenes || []).map((scene, i) => ({ index: i, state: (scene.locked ? "locked" : "pending") as "pending" | "running" | "done" | "failed" | "locked" }));
+      const previousSceneStatus = new Map((initial.sceneStatus ?? []).map((item) => [item.index, item]));
+      sceneStatus = (initial.plan.scenes || []).map((scene, index) => {
+        const previous = previousSceneStatus.get(index);
+        return {
+          index,
+          state: (scene.locked ? "locked" : "pending") as VideogenSceneStatus["state"],
+          reviewStatus: previous?.reviewStatus ?? "pending",
+          reviewNotes: previous?.reviewNotes,
+          reviewedAt: previous?.reviewedAt,
+          clipFingerprint: previous?.clipFingerprint,
+          reviewFingerprint: previous?.reviewFingerprint,
+          previewUrl: previous?.previewUrl,
+          previewKind: previous?.previewKind,
+        };
+      });
       await this.update(jobId, {
         state: "running",
         progress: 0.01,
@@ -416,6 +797,7 @@ export class VideogenService {
         reviewStatus: "pending",
         reviewNotes: null,
         reviewedAt: null,
+        videoPath: null,
         reviewCutPath: null,
         publishVideoPath: null,
         publishRendition: null,
@@ -442,7 +824,14 @@ export class VideogenService {
         if (cached?.mediaPath && await this.usableCheckpointClip(cached)) {
           clips.push(cached);
           chainedFirstFrame = await this.lastFrame(cached, outDir, index);
-          sceneStatus[index] = { index, state: scene.locked ? "locked" : "done", message: "reused" };
+          sceneStatus[index] = runtimeSceneStatus(
+            index,
+            scene,
+            cached,
+            previousSceneStatus.get(index),
+            this.scenePreview(jobId, cached),
+          );
+          sceneStatus[index].message = "reused";
           await this.update(jobId, { stage: `复用第 ${index + 1}/${count} 个镜头`, progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
           continue;
         }
@@ -468,10 +857,42 @@ export class VideogenService {
         chainedFirstFrame = await this.lastFrame(clip, outDir, index);
         checkpoint[key] = clip;
         writeClipCheckpoint(checkpointPath, checkpoint);
-        sceneStatus[index] = { index, state: "done" };
+        sceneStatus[index] = runtimeSceneStatus(
+          index,
+          scene,
+          clip,
+          previousSceneStatus.get(index),
+          this.scenePreview(jobId, clip),
+          true,
+        );
         await this.update(jobId, { progress: ((index + 1) / count) * 0.5, sceneStatus: [...sceneStatus] });
       }
       this.assertNotCancelled(jobId);
+      initial.plan.options.resolution = REVIEW_RESOLUTION;
+      initial.plan.estimatedDurationSec = initial.plan.scenes.reduce(
+        (sum, scene) => sum + (Number(scene.durationSec) || 0),
+        0,
+      );
+      await this.db.run(
+        "UPDATE videogen_jobs SET plan = ?, updated_at = ? WHERE id = ?",
+        [JSON.stringify(initial.plan), this.db.now(), jobId],
+      );
+      if (!areCurrentVideogenScenesApproved(sceneStatus, count)) {
+        const approved = sceneStatus.filter(
+          (status) =>
+            status.reviewStatus === "approved" &&
+            Boolean(status.clipFingerprint) &&
+            status.reviewFingerprint === status.clipFingerprint,
+        ).length;
+        await this.update(jobId, {
+          state: "awaiting_scene_review",
+          stage: `逐镜审核 · ${approved}/${count} 镜通过`,
+          progress: 0.5,
+          sceneStatus: [...sceneStatus],
+          error: "",
+        });
+        return await this.get(jobId);
+      }
       await this.update(jobId, { stage: "合成电影成片", progress: 0.5 });
       const audioTracks = await this.resolveBgmTracks(initial.plan.options, outDir);
       const composeClips = clips.map((clip, index) => ({
@@ -672,6 +1093,7 @@ export class VideogenService {
       }
       return await this.get(jobId);
     } finally {
+      this.stopHeartbeat(jobId);
       this.active.delete(jobId);
     }
   }
@@ -682,6 +1104,33 @@ export class VideogenService {
    * the still used for frame interpolation was a JPEG mislabeled as .png), and
    * such a file poisons the final concat with "matches no streams".
    */
+  private scenePreview(
+    jobId: string,
+    clip: VideogenClip,
+  ): { url: string; kind: "video" | "image" } | undefined {
+    if (!clip.mediaPath) return undefined;
+    try {
+      const outDir = path.join(this.storage.uploadDir(), `videogen-${jobId.slice(0, 8)}`);
+      const realOutDir = fs.realpathSync(outDir);
+      const realMediaPath = fs.realpathSync(clip.mediaPath);
+      const withinJob = path.relative(realOutDir, realMediaPath);
+      if (!withinJob || withinJob.startsWith("..") || path.isAbsolute(withinJob)) return undefined;
+      if (!fs.statSync(realMediaPath).isFile()) return undefined;
+      const ext = path.extname(realMediaPath).toLowerCase();
+      const videoExts = new Set([".mp4", ".mov", ".webm", ".m4v"]);
+      const imageExts = new Set([".png", ".jpg", ".jpeg", ".webp", ".gif"]);
+      if (clip.kind === "video" && !videoExts.has(ext)) return undefined;
+      if (clip.kind === "image" && !imageExts.has(ext)) return undefined;
+      const dataDir = fs.realpathSync(path.dirname(this.storage.uploadDir()));
+      const relative = path.relative(dataDir, realMediaPath);
+      if (!relative || relative.startsWith("..") || path.isAbsolute(relative)) return undefined;
+      const urlPath = relative.split(path.sep).map((part) => encodeURIComponent(part)).join("/");
+      return { url: `/api/files/${urlPath}`, kind: clip.kind };
+    } catch {
+      return undefined;
+    }
+  }
+
   private async usableCheckpointClip(clip: VideogenClip): Promise<boolean> {
     const mediaPath = clip.mediaPath;
     if (!mediaPath || !fs.existsSync(mediaPath)) return false;

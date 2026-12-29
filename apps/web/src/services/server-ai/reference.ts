@@ -30,6 +30,7 @@ export interface ReferenceCameraMove {
 
 export interface ReferenceAnalysis {
   id: string;
+  projectId?: string;
   title: string;
   summary: string;
   hook: string;
@@ -52,6 +53,7 @@ export interface ReferenceAnalysis {
 }
 
 export interface AnalyzeReferenceRequest {
+  projectId?: string;
   title?: string;
   text?: string;
   videoPath?: string;
@@ -59,6 +61,7 @@ export interface AnalyzeReferenceRequest {
 }
 
 export interface RemixRequest {
+  projectId?: string;
   analysisId: string;
   topic: string;
   title?: string;
@@ -66,10 +69,14 @@ export interface RemixRequest {
   aspectRatio?: "16:9" | "9:16" | "1:1" | "4:5";
 }
 
-export async function listReferenceAnalyses(query?: string): Promise<ReferenceAnalysis[]> {
+export async function listReferenceAnalyses(query?: string, projectId?: string): Promise<ReferenceAnalysis[]> {
   const q = query?.trim();
+  const search = new URLSearchParams();
+  if (q) search.set("q", q);
+  if (projectId) search.set("projectId", projectId);
+  const suffix = search.size ? `?${search.toString()}` : "";
   const payload = await apiRequest<{ ok: boolean; items: ReferenceAnalysis[] }>(
-    `/reference/analyses${q ? `?q=${encodeURIComponent(q)}` : ""}`,
+    `/reference/analyses${suffix}`,
   );
   return Array.isArray(payload?.items) ? payload.items : [];
 }
@@ -81,8 +88,9 @@ export async function analyzeReference(input: AnalyzeReferenceRequest): Promise<
   });
 }
 
-export async function deleteReferenceAnalysis(id: string): Promise<void> {
-  await apiRequest<{ ok: boolean }>(`/reference/analyses/${encodeURIComponent(id)}`, { method: "DELETE" });
+export async function deleteReferenceAnalysis(id: string, projectId?: string): Promise<void> {
+  const suffix = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  await apiRequest<{ ok: boolean }>(`/reference/analyses/${encodeURIComponent(id)}${suffix}`, { method: "DELETE" });
 }
 
 export async function remixReferencePlan(input: RemixRequest): Promise<RemixPlanWithFidelity> {

@@ -11,7 +11,7 @@ import {
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { LlmError, OpencodeClient, type OpencodeAccountConfig } from "./opencode.client";
-import { isFreeModel, orderFreeModels } from "./opencode-free-models";
+import { isFreeModel, isOpenCodeBaseUrl, orderFreeModels } from "./opencode-free-models";
 import { StorageService } from "../storage/storage.service";
 
 interface ModelOption {
@@ -130,10 +130,10 @@ export class ModelsController {
   /** Best vision-capable free model across the resolved accounts. */
   private visionModel(): string | null {
     const accounts = [this.client.config, this.client.fallback].filter(
-      (config): config is OpencodeAccountConfig => Boolean(config),
+      (config): config is OpencodeAccountConfig => Boolean(config && isOpenCodeBaseUrl(config.baseUrl)),
     );
     for (const account of accounts) {
-      const match = (account.freeModels ?? []).find((id) => VISION_MODEL_PATTERN.test(id));
+      const match = (account.freeModels ?? []).find((id) => isFreeModel(id) && VISION_MODEL_PATTERN.test(id));
       if (match) return match;
     }
     return null;
@@ -144,12 +144,14 @@ export class ModelsController {
     if (this.cache && this.cache.expiresAt > Date.now()) return this.cache.models;
 
     const accounts = [this.client.config, this.client.fallback].filter(
-      (config): config is OpencodeAccountConfig => Boolean(config),
+      (config): config is OpencodeAccountConfig => Boolean(config && isOpenCodeBaseUrl(config.baseUrl)),
     );
     const lists = await Promise.all(accounts.map((account) => this.fetchModels(account)));
     const merged = new Map<string, ModelOption>();
     for (const models of lists) {
-      for (const model of models) merged.set(model.id, model);
+      for (const model of models) {
+        if (isFreeModel(model.id)) merged.set(model.id, model);
+      }
     }
     const all = [...merged.values()].sort((left, right) => {
       const freeDifference = Number(isFreeModel(right.id)) - Number(isFreeModel(left.id));
@@ -184,13 +186,13 @@ export class ModelsController {
     // Fetch models from both accounts fresh each time.
     const primaryAdvertised = await this.fetchModels(primary);
     const primaryFreeModels = orderFreeModels(primaryAdvertised.map((m) => m.id));
-    const knownPrimary = primary.freeModels ?? [];
+    const knownPrimary = isOpenCodeBaseUrl(primary.baseUrl) ? primary.freeModels ?? [] : [];
     let allFreeModels = orderFreeModels([...knownPrimary, ...primaryFreeModels]);
     let fallbackFreeModels: string[] = [];
     if (fallback) {
       const fallbackAdvertised = await this.fetchModels(fallback);
       fallbackFreeModels = orderFreeModels(fallbackAdvertised.map((m) => m.id));
-      const knownFallback = fallback.freeModels ?? [];
+      const knownFallback = isOpenCodeBaseUrl(fallback.baseUrl) ? fallback.freeModels ?? [] : [];
       allFreeModels = orderFreeModels([...allFreeModels, ...knownFallback, ...fallbackFreeModels]);
     }
     // Prefer the route that actually served the last request; it already
@@ -198,18 +200,27 @@ export class ModelsController {
     const activeModel = this.client.activeModel;
     const freeModel = allFreeModels.includes(activeModel)
       ? activeModel
-      : primaryFreeModels[0] ?? primary.freeModel ?? fallbackFreeModels[0] ?? allFreeModels[0] ?? null;
+      : primaryFreeModels[0] ??
+        (isFreeModel(primary.freeModel ?? "") ? primary.freeModel : undefined) ??
+        fallbackFreeModels[0] ??
+        allFreeModels[0] ??
+        null;
+    if (!freeModel || !isFreeModel(freeModel)) {
+      throw new ServiceUnavailableException("当前没有可用的 OpenCode 免费模型；请检查账号或免费模型池。");
+    }
     const freeModels = allFreeModels;
     return {
       baseUrl: active.baseUrl,
-      model: freeModel ?? active.model,
+      model: freeModel,
       freeModel,
       freeModels,
       keyConfigured: this.client.keyConfigured,
       fallback: fallback
+        && isOpenCodeBaseUrl(fallback.baseUrl)
+        && fallbackFreeModels.length > 0
         ? {
             baseUrl: fallback.baseUrl,
-            model: fallback.model,
+            model: fallbackFreeModels[0],
             keyConfigured: Boolean(fallback.apiKey),
           }
         : null,
@@ -354,13 +365,14 @@ export class ModelsController {
   }
 
   private async fetchModels(account: OpencodeAccountConfig): Promise<ModelOption[]> {
+    if (!isOpenCodeBaseUrl(account.baseUrl)) return [];
     try {
       const response = await fetch(`${account.baseUrl.replace(/\/$/, "")}/models`, {
         headers: { Authorization: `Bearer ${account.apiKey}` },
         signal: AbortSignal.timeout(8_000),
       });
       if (!response.ok) return [];
-      return modelOptions((await response.json()) as unknown);
+      return modelOptions((await response.json()) as unknown).filter((model) => isFreeModel(model.id));
     } catch {
       return [];
     }

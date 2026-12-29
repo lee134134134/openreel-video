@@ -820,6 +820,7 @@ export class ActionExecutor {
           audioTrackIndex?: number;
           sourceClip?: Clip;
           clipId?: string;
+          metadata?: Clip["metadata"];
         };
         const track = timeline.tracks.find(
           (t: MutableTrack) => t.id === params.trackId,
@@ -872,6 +873,9 @@ export class ActionExecutor {
                   : {}),
                 ...(params.audioTrackIndex !== undefined
                   ? { audioTrackIndex: params.audioTrackIndex }
+                  : {}),
+                ...(params.metadata !== undefined
+                  ? { metadata: params.metadata }
                   : {}),
               };
           params.clipId = newClip.id;

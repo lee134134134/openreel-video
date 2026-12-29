@@ -108,6 +108,12 @@ export interface TtsJobSegments {
 export interface ReviewedSegmentJob {
   id: string;
   status: "queued" | "running" | "done" | "failed" | "cancelled";
+  reviewStatus?: "pending" | "accepted" | "rejected";
+  reviewedAt?: number;
+  reviewNote?: string;
+  segmentId?: string;
+  sourceRevision?: string;
+  takeId?: string;
   url?: string;
   uploadId?: string;
   durationSec?: number;
@@ -118,6 +124,9 @@ export async function createReviewedSegmentJob(input: {
   text: string;
   projectId: string;
   voiceId: string;
+  segmentId?: string;
+  sourceRevision?: string;
+  takeId?: string;
   emotion?: string;
   bgmMood?: string;
   forceRegenerate?: boolean;
@@ -132,11 +141,49 @@ export async function getReviewedSegmentJob(id: string): Promise<ReviewedSegment
   return apiRequest<ReviewedSegmentJob>(`/tts/jobs/${encodeURIComponent(id)}`);
 }
 
+export async function reviewReviewedSegmentJob(input: {
+  id: string;
+  projectId: string;
+  reviewStatus: "pending" | "accepted" | "rejected";
+  reviewNote?: string;
+}): Promise<ReviewedSegmentJob> {
+  const { id, ...body } = input;
+  return apiRequest<ReviewedSegmentJob>(`/tts/jobs/${encodeURIComponent(id)}/review`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 export async function mergeReviewedSegments(input: {
   projectId: string;
   jobIds: string[];
 }): Promise<{ url: string; uploadId: string; durationSec: number; filename: string }> {
   return apiRequest("/tts/script/segments/merge", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** Map reviewed, done segment jobs to downloadable audio in script order. */
+export interface ReviewedSegmentTimelineEntry {
+  jobId: string;
+  url: string;
+  uploadId: string;
+  durationSec: number;
+  filename: string;
+}
+
+export async function mapReviewedSegmentsToTimeline(input: {
+  projectId: string;
+  jobIds: string[];
+}): Promise<{
+  segments: ReviewedSegmentTimelineEntry[];
+  skipped?: Array<{ jobId: string; reason: string }>;
+}> {
+  return apiRequest<{
+    segments: ReviewedSegmentTimelineEntry[];
+    skipped?: Array<{ jobId: string; reason: string }>;
+  }>("/tts/script/segments/timeline", {
     method: "POST",
     body: JSON.stringify(input),
   });

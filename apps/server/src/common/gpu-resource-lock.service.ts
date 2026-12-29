@@ -244,8 +244,8 @@ export class GpuResourceLockService {
         this.writeOwner(renewed);
         lease.expiresAt = renewed.expiresAt;
       } catch {
-        if (timer) clearInterval(timer);
-        timer = undefined;
+        // A transient filesystem error must not silently disable renewal for
+        // the remainder of a long-running GPU task. Retry on the next beat.
       }
     }, heartbeatMs);
     timer.unref?.();
@@ -310,7 +310,7 @@ export class GpuResourceLockService {
   }
 
   /** Atomic publish: temp file inside the lock dir, then rename over owner.json. */
-  private writeOwner(record: GpuOwnerRecord): void {
+  protected writeOwner(record: GpuOwnerRecord): void {
     const tmp = path.join(this.lockDir, `.owner.${randomUUID()}.tmp`);
     fs.writeFileSync(tmp, JSON.stringify(record, null, 2), "utf8");
     try {

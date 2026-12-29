@@ -284,6 +284,8 @@ const MP3_BITRATE = "192k";
  * at the same path must not replay segments of the old timbre).
  * v5: explicit language and engine policy is part of the cache identity. */
 const CACHE_FORMAT_VERSION = "mp3-48k-mono-192k-trim-v5";
+/** Bump when segment-text acceptance rules change (old cached bad audio must not be reused). */
+const VERIFY_GATE_VERSION = "local-garble-v1";
 
 function envClamped(name: string, fallback: number, min: number, max: number): number {
   const raw = Number(process.env[name]);
@@ -365,7 +367,11 @@ function cacheIdentity(payload?: Record<string, unknown>): string {
   const revision = process.env.INDEXTTS2_VOICE_REVISION ?? "";
   const lang = typeof payload?.lang === "string" ? payload.lang : "legacy";
   const engine = typeof payload?.engine === "string" ? payload.engine : "legacy";
-  return `${CACHE_FORMAT_VERSION}|lang=${lang}|engine=${engine}|trim=${silenceTrimFilter() ?? "off"}|ref=${ref}|rev=${revision}`;
+  // Service-side segment size changes the synthesized audio just like a voice
+  // swap; keep it in the identity so cached segments from another config are
+  // never replayed. `max_text_tokens_per_segment` defaults to 120 in the model.
+  const segmentTokens = String(process.env.INDEXTTS2_SEGMENT_TOKENS ?? "").trim() || "120";
+  return `${CACHE_FORMAT_VERSION}|lang=${lang}|engine=${engine}|trim=${silenceTrimFilter() ?? "off"}|seg=${segmentTokens}|gate=${VERIFY_GATE_VERSION}|ref=${ref}|rev=${revision}`;
 }
 
 /**
@@ -940,7 +946,7 @@ async function synthesizeAdaptive(
   } catch (err) {
     if (err instanceof TtsAbortedError || signal?.aborted) throw new TtsAbortedError();
     const msg = String((err as Error)?.message ?? err);
-    const verifyMismatch = /text-mismatch|missing-number|transcript-too-short|transcript-too-long|speaker-mismatch|speaker-drift/.test(msg);
+    const verifyMismatch = /text-mismatch|local-garble|missing-number|transcript-too-short|transcript-too-long|speaker-mismatch|speaker-drift/.test(msg);
     const retryable = err instanceof TtsServiceRestartError || verifyMismatch;
     if (!retryable || chunk.length <= 40) throw err;
     const next = Math.max(40, Math.floor(chunk.length / 2));
@@ -1085,7 +1091,14 @@ async function synthesizeChunk(
           console.warn(`[tts] segment ${tag} expected: ${speakChunk.slice(0, 120)}`);
           console.warn(`[tts] segment ${tag} transcript: ${(verify.transcript || "").slice(0, 120)}`);
           fs.rmSync(mp3Path, { force: true });
-          const splittable = /text-mismatch|missing-number|transcript-too-short|transcript-too-long/.test(lastIssues);
+          const splittable = /text-mismatch|local-garble|missing-number|transcript-too-short|transcript-too-long/.test(lastIssues);
+          const localGarble = verify.issues.some((issue) => issue.startsWith("local-garble:"));
+          // Long-chunk tail collapse is deterministic: re-requesting the same
+          // text rarely fixes a localized garbled burst and burns a full CPU
+          // synthesis per retry. Let the adaptive layer split it by punctuation.
+          if (localGarble && chunk.length > 40) {
+            throw new TtsTextVerifyError(`text-verify failed (${lastIssues})`);
+          }
           // P1-4: 连续 2 次同位/同类错读→按标点再拆小重合成（比盲重试更快收敛）
           if (splittable && sameMismatchCount >= 2 && chunk.length > 40) {
             throw new TtsTextVerifyError(`text-verify failed twice at same segment (same-mismatch=${sameMismatchCount}, ${lastIssues})`);

@@ -211,6 +211,40 @@ describe("AutoSaveManager", () => {
     const source = project("Media project");
     const snapshot: Project = {
       ...source,
+      aiStudio: {
+        version: 1,
+        tts: {
+          version: 1,
+          segments: [{
+            segmentId: "segment-1",
+            sourceRevision: "revision-1",
+            currentTakeId: "take-1",
+            acceptedTakeId: "take-1",
+            updatedAt: 123,
+          }],
+          takes: [{
+            segmentId: "segment-1",
+            sourceRevision: "revision-1",
+            takeId: "take-1",
+            jobId: "job-1",
+            reviewStatus: "accepted",
+            uploadId: "upload-1",
+          }],
+          assets: [{
+            assetId: "tts:take-1",
+            segmentId: "segment-1",
+            sourceRevision: "revision-1",
+            takeId: "take-1",
+            jobId: "job-1",
+            uploadId: "upload-1",
+            mediaId: "media-1",
+            sha256: "a".repeat(64),
+            byteSize: 5,
+            mimeType: "audio/mpeg",
+            updatedAt: 123,
+          }],
+        },
+      },
       mediaLibrary: {
         items: [
           {
@@ -246,8 +280,10 @@ describe("AutoSaveManager", () => {
 
     const serialized = JSON.parse(serializeProjectForAutoSave(snapshot)) as {
       mediaLibrary: { items: Array<Record<string, unknown>> };
+      aiStudio?: Project["aiStudio"];
     };
 
+    expect(serialized.aiStudio).toEqual(snapshot.aiStudio);
     expect(serialized.mediaLibrary.items[0]).toMatchObject({
       blob: null,
       fileHandle: null,

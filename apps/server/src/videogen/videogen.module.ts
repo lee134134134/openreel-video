@@ -352,6 +352,36 @@ export class VideogenController {
     return await this.videogen.regenerateScene(id, Number(index), body ?? {});
   }
 
+  @Post("jobs/:id/scenes/:index/review")
+  async reviewScene(
+    @Param("id") id: string,
+    @Param("index") index: string,
+    @Body() body: { status?: "pending" | "approved" | "rejected"; notes?: string },
+  ): Promise<unknown> {
+    if (!(await this.videogen.get(id))) throw new NotFoundException(`videogen job ${id} not found`);
+    if (!body || !["pending", "approved", "rejected"].includes(String(body.status))) {
+      throw new BadRequestException("逐镜审核状态必须为 pending、approved 或 rejected");
+    }
+    try {
+      return await this.videogen.reviewScene(id, Number(index), {
+        status: body.status as "pending" | "approved" | "rejected",
+        notes: body.notes,
+      });
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "逐镜审核失败");
+    }
+  }
+
+  @Post("jobs/:id/compose-reviewed")
+  async composeReviewedScenes(@Param("id") id: string): Promise<unknown> {
+    if (!(await this.videogen.get(id))) throw new NotFoundException(`videogen job ${id} not found`);
+    try {
+      return await this.videogen.composeReviewedScenes(id);
+    } catch (error) {
+      throw new BadRequestException(error instanceof Error ? error.message : "逐镜审核后合成失败");
+    }
+  }
+
   @Post("jobs/:id/run")
   async run(@Param("id") id: string): Promise<unknown> {
     if (!(await this.videogen.get(id))) throw new NotFoundException(`videogen job ${id} not found`);

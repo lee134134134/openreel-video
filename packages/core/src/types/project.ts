@@ -23,6 +23,58 @@ export interface ProjectSettings {
   readonly channels: number;
 }
 
+export type ProjectTtsReviewStatus = "pending" | "accepted" | "rejected";
+
+/** Durable identity/review reference for an immutable audio generation take. */
+export interface ProjectTtsTakeReference {
+  readonly segmentId: string;
+  readonly sourceRevision: string;
+  readonly takeId: string;
+  readonly jobId: string;
+  readonly reviewStatus: ProjectTtsReviewStatus;
+  readonly reviewedAt?: number;
+  readonly uploadId?: string;
+  readonly url?: string;
+  readonly durationSec?: number;
+}
+
+/** Project-owned manifest for a TTS take; local media is independently stored by mediaId. */
+export interface ProjectTtsAssetManifestEntry {
+  readonly assetId: string;
+  readonly segmentId: string;
+  readonly sourceRevision: string;
+  readonly takeId: string;
+  readonly jobId: string;
+  readonly uploadId?: string;
+  readonly mediaId?: string;
+  readonly sha256?: string;
+  readonly byteSize?: number;
+  readonly mimeType?: string;
+  readonly durationSec?: number;
+  readonly updatedAt: number;
+}
+
+/** Current and accepted take pointers are separate so a fresh take cannot replace accepted audio implicitly. */
+export interface ProjectTtsSegmentRevision {
+  readonly segmentId: string;
+  readonly sourceRevision: string;
+  readonly currentTakeId?: string;
+  readonly acceptedTakeId?: string;
+  readonly updatedAt: number;
+}
+
+export interface ProjectTtsState {
+  readonly version: 1;
+  readonly segments: readonly ProjectTtsSegmentRevision[];
+  readonly takes: readonly ProjectTtsTakeReference[];
+  readonly assets: readonly ProjectTtsAssetManifestEntry[];
+}
+
+export interface ProjectAiStudioState {
+  readonly version: 1;
+  readonly tts?: ProjectTtsState;
+}
+
 export interface Project {
   readonly id: string;
   readonly name: string;
@@ -44,6 +96,8 @@ export interface Project {
   readonly motionInstances?: MotionCompositionInstance[];
   readonly generatedShaders?: readonly MotionShaderDef[];
   readonly creation?: CreationProjectState;
+  /** Durable AI Studio task/take references and asset manifests. */
+  readonly aiStudio?: ProjectAiStudioState;
   /** Feature capabilities required to edit this project without data loss. */
   readonly capabilities?: readonly string[];
   /** Oldest project reader version that can safely open this project. */

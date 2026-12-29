@@ -7,6 +7,8 @@ const h = vi.hoisted(() => ({
   subscribeVideogenEvents: vi.fn(() => () => {}),
   getVideogenJob: vi.fn(),
   runVideogenJob: vi.fn(),
+  reviewVideogenScene: vi.fn(),
+  composeReviewedVideogenScenes: vi.fn(),
   projectId: "project-web",
 }));
 
@@ -16,6 +18,8 @@ vi.mock("../services/server-ai/agents", () => ({
   subscribeVideogenEvents: h.subscribeVideogenEvents,
   getVideogenJob: h.getVideogenJob,
   runVideogenJob: h.runVideogenJob,
+  reviewVideogenScene: h.reviewVideogenScene,
+  composeReviewedVideogenScenes: h.composeReviewedVideogenScenes,
 }));
 
 vi.mock("./project-store", () => ({
@@ -122,6 +126,11 @@ describe("videogen-jobs-store", () => {
     expect(isJobVisibleSince(oldRunning, cutoff)).toBe(true);
     expect(isJobVisibleSince(recentlyCancelled, cutoff)).toBe(true);
     expect(isJobVisibleSince(staleCancelled, cutoff)).toBe(false);
+    expect(isJobVisibleSince({
+      ...sampleJob("awaiting-review"),
+      state: "awaiting_scene_review",
+      createdAt: new Date(1_000).toISOString(),
+    }, cutoff)).toBe(true);
   });
 
   it("loadJobs passes project id to listVideogenJobs", async () => {
@@ -130,6 +139,35 @@ describe("videogen-jobs-store", () => {
     await store().loadJobs("p1");
 
     expect(h.listVideogenJobs).toHaveBeenCalledWith("p1");
+  });
+
+  it("loads one focused job by id and merges it without clearing existing jobs", async () => {
+    const existing = sampleJob("existing");
+    const focused = {
+      ...sampleJob("focused"),
+      state: "running" as const,
+      projectId: "project-web",
+    };
+    h.getVideogenJob.mockResolvedValueOnce(focused);
+    h.subscribeVideogenEvents.mockReturnValueOnce(() => {});
+    useVideogenJobsStore.setState({ jobs: { existing: existing as never } });
+
+    await store().loadJob("focused", "project-web");
+
+    expect(h.getVideogenJob).toHaveBeenCalledWith("focused");
+    expect(store().jobs.existing).toEqual(existing);
+    expect(store().jobs.focused).toEqual(focused);
+    expect(h.subscribeVideogenEvents).toHaveBeenCalledWith("focused", expect.any(Function), expect.any(Function));
+  });
+
+  it("rejects a focused job from another project without adding it to the store", async () => {
+    h.getVideogenJob.mockResolvedValueOnce({
+      ...sampleJob("foreign"),
+      projectId: "project-other",
+    });
+
+    await expect(store().loadJob("foreign", "project-web")).rejects.toThrow("不属于当前项目");
+    expect(store().jobs.foreign).toBeUndefined();
   });
 
   it("startJob binds new jobs to the current web project and persists planIds", async () => {
@@ -148,6 +186,27 @@ describe("videogen-jobs-store", () => {
     expect(h.createVideogenJob).toHaveBeenCalledWith(plan, undefined, "project-web");
     expect(store().planIds.j2).toBe("artifact-1");
     expect(store().projectPlanIds["project-web"].j2).toBe("artifact-1");
+  });
+
+  it("persists scene-review API responses without subscribing to a waiting review job", async () => {
+    const awaiting = {
+      ...sampleJob("review-job"),
+      state: "awaiting_scene_review" as const,
+      sceneStatus: [{
+        index: 0,
+        state: "done" as const,
+        reviewStatus: "approved" as const,
+        clipFingerprint: "fingerprint",
+        reviewFingerprint: "fingerprint",
+      }],
+    };
+    h.reviewVideogenScene.mockResolvedValueOnce(awaiting);
+    useVideogenJobsStore.setState({ jobs: { "review-job": sampleJob("review-job") } });
+
+    await store().reviewScene("review-job", 0, "approved", "looks good");
+
+    expect(h.reviewVideogenScene).toHaveBeenCalledWith("review-job", 0, "approved", "looks good");
+    expect(store().jobs["review-job"]).toEqual(awaiting);
   });
 
   it("caps projectPlanIds at 50 projects", async () => {

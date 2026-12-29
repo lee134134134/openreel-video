@@ -18,7 +18,7 @@ const MODES: ReadonlyArray<{ value: DigitalHumanMode; label: string }> = [
  *  - 数字人成片：人脸照 + 文案 → 口播视频（原「数字人口播」）
  *  - 真人出镜：摄像头录制真人分身
  */
-export function DigitalHumanStudioPanel(): JSX.Element {
+export function DigitalHumanStudioPanel({ newSessionNonce = 0 }: { newSessionNonce?: number }): JSX.Element {
   const [mode, setMode] = useState<DigitalHumanMode>("ppt");
 
   return (
@@ -34,17 +34,17 @@ export function DigitalHumanStudioPanel(): JSX.Element {
       </div>
       {mode === "ppt" && (
         <div className="min-h-0 flex-1 overflow-hidden">
-          <PptStudioPanel />
+          <PptStudioPanel key={`ppt-${newSessionNonce}`} />
         </div>
       )}
       {mode === "live" && (
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          <LiveStudioPanel />
+          <LiveStudioPanel key={`live-${newSessionNonce}`} />
         </div>
       )}
       {mode === "avatar" && (
         <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          <AvatarPresenterPanel />
+          <AvatarPresenterPanel key={`avatar-${newSessionNonce}`} />
         </div>
       )}
     </div>

@@ -18,6 +18,7 @@ import type { VideogenScenePlan } from "@openreel/plugin-sdk";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
 import { apiRequest, resolveServerUrl } from "../../../services/server-ai/api";
 import { RenderJobChip } from "./RenderJobChip";
+import { useProjectStore } from "../../../stores/project-store";
 
 const inputClass =
   "w-full rounded-md border border-border bg-bg-1 px-2 py-1.5 text-[11px] text-fg outline-none placeholder:text-fg-muted focus:border-accent/60";
@@ -71,6 +72,7 @@ function validateReferenceVideoPathInput(value: string): { ok: true; normalized:
  * 声音/留存/复刻公式入库 → 检索爆款库 → 以新主题复刻出可渲染的分镜计划并直接排队。
  */
 export function ReferenceLibraryPanel(): JSX.Element {
+  const projectId = useProjectStore((state) => state.hasOpenProject ? state.project.id : undefined);
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<ReferenceAnalysis[]>([]);
   const [loading, setLoading] = useState(false);
@@ -117,13 +119,13 @@ export function ReferenceLibraryPanel(): JSX.Element {
   const reload = useCallback(async (q?: string) => {
     setLoading(true);
     try {
-      setItems(await listReferenceAnalyses(q));
+      setItems(await listReferenceAnalyses(q, projectId));
     } catch (error) {
       toast.error("爆款复刻库加载失败", error instanceof Error ? error.message : "无法连接服务器");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [projectId]);
 
   useEffect(() => {
     void reload();
@@ -294,6 +296,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
     setAnalyzing(true);
     try {
       const analysis = await analyzeReference({
+        projectId,
         title: title.trim() || undefined,
         text: text.trim() || undefined,
         videoPath: normalizedVideoPath || undefined,
@@ -322,7 +325,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
     if (typeof window !== "undefined" && !window.confirm(`确认删除「${label}」？删除后无法恢复。`)) return;
     setDeletingId(id);
     try {
-      await deleteReferenceAnalysis(id);
+      await deleteReferenceAnalysis(id, projectId);
       setItems((prev) => prev.filter((item) => item.id !== id));
       if (selected?.id === id) setSelected(null);
       toast.success("已删除", "爆款复刻记录已删除。");
@@ -342,7 +345,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
     const ticket = { aborted: false }; remixAbortRef.current = ticket;
     setRemixing(true);
     try {
-      const next = await remixReferencePlan({ analysisId: selected.id, topic: topic.trim() });
+      const next = await remixReferencePlan({ projectId, analysisId: selected.id, topic: topic.trim() });
       if (ticket.aborted) return;
       setPlanOwnerId(selected.id);
       setPlan((current) => {
@@ -372,7 +375,7 @@ export function ReferenceLibraryPanel(): JSX.Element {
     try {
       const job = plan
         ? await startJob(plan)
-        : (await remixReferenceJob({ analysisId: selected.id, topic: topic.trim() })).job;
+        : (await remixReferenceJob({ projectId, analysisId: selected.id, topic: topic.trim() })).job;
       setRemixJobId(job.id);
       toast.success("已创建成片任务", `任务 ${job.id.slice(0, 8)} 已排队，可在任务中心查看进度/取消/重试（以实际支持为准）。`);
     } catch (error) {

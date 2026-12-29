@@ -45,6 +45,7 @@ function setupJob(): { service: VideoPostprocessService; job: VideogenJobDTO; da
     videoUrl: "/api/files/jobs/abc.mp4",
     reviewCutUrl: "/api/files/jobs/abc.mp4",
     reviewStatus: "approved",
+    eval: { passed: true },
     durationSec: 180,
     plan: {
       options: { title: "长视频", aspectRatio: "16:9", fps: 24, resolution: 480 },
@@ -128,6 +129,9 @@ describe("VideoPostprocessService", () => {
     const { service, job } = setupJob();
     await expect(service.upscaleTo720({ ...job, reviewStatus: "pending" })).rejects.toThrow(/审核通过后/);
     await expect(service.upscaleTo720({ ...job, reviewStatus: "rejected" })).rejects.toThrow(/已驳回/);
+    await expect(service.upscaleTo720({ ...job, eval: undefined })).rejects.toThrow(/eval 通过后/);
+    await expect(service.upscaleTo720({ ...job, eval: { ...job.eval!, passed: false } })).rejects.toThrow(/eval 通过后/);
+    await expect(service.upscaleTo720({ ...job, state: "running" })).rejects.toThrow(/仅已完成/);
     await expect(
       service.upscaleTo720({ ...job, plan: { ...job.plan, options: { ...job.plan.options, resolution: 720 } } }),
     ).rejects.toThrow(/仅支持从 480p/);

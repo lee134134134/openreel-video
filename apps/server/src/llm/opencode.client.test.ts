@@ -3,12 +3,16 @@ import type { LlmChatRequest, LlmStreamChunk } from "@openreel/plugin-sdk";
 import { LlmError, OpencodeClient } from "./opencode.client";
 
 const request: LlmChatRequest = {
-  model: "test-model",
+  model: "test-model-free",
   messages: [{ role: "user", content: "hello" }],
 };
 
 function client(): OpencodeClient {
-  return new OpencodeClient({ baseUrl: "https://gateway.test/v1", apiKey: "secret", model: "test-model" });
+  return new OpencodeClient({
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    apiKey: "secret",
+    model: "test-model-free",
+  });
 }
 
 function jsonResponse(payload: unknown, status = 200, headers?: Record<string, string>): Response {
@@ -202,19 +206,19 @@ describe("OpencodeClient complete", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const pooled = new OpencodeClient({
-      baseUrl: "https://gateway.test/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "secret",
       model: "model-a-free",
       freeModels: ["model-a-free"],
       fallback: {
-        baseUrl: "https://gateway.test/v1",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "secret-2",
-        model: "model-b-free",
+      model: "model-b-free",
         freeModels: ["model-b-free"],
       },
     });
 
-    await expect(pooled.complete(request)).resolves.toMatchObject({ content: "口播稿正文" });
+    await expect(pooled.complete({ ...request, model: "model-a-free" })).resolves.toMatchObject({ content: "口播稿正文" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const secondBody = JSON.parse(String((fetchMock.mock.calls[1]?.[1] as RequestInit).body));
     expect(secondBody.model).toBe("model-b-free");
@@ -225,19 +229,19 @@ describe("OpencodeClient complete", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     const pooled = new OpencodeClient({
-      baseUrl: "https://gateway.test/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "secret",
       model: "model-a-free",
       freeModels: ["model-a-free"],
       fallback: {
-        baseUrl: "https://gateway.test/v1",
+        baseUrl: "https://opencode.ai/inference/go/openai/v1",
         apiKey: "secret-2",
-        model: "model-b-free",
+      model: "model-b-free",
         freeModels: ["model-b-free"],
       },
     });
 
-    await expect(pooled.complete(request)).rejects.toMatchObject({ status: 502 });
+    await expect(pooled.complete({ ...request, model: "model-a-free" })).rejects.toMatchObject({ status: 502 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -269,7 +273,7 @@ describe("OpencodeClient request body", () => {
     expect(body).not.toHaveProperty("maxTokens");
   });
 
-  it("maps tool replies and assistant tool calls onto the OpenAI wire format", async () => {
+  it("flattens tool history for the OpenCode gateway", async () => {
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(completion("ok")));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -289,12 +293,8 @@ describe("OpencodeClient request body", () => {
     const init = (fetchMock.mock.calls[0]?.[1] ?? {}) as RequestInit;
     const body = JSON.parse(String(init.body));
     const [, assistant, tool] = body.messages;
-    expect(assistant.tool_calls).toEqual([
-      { id: "call_1", type: "function", function: { name: "add_caption", arguments: "{}" } },
-    ]);
-    expect(assistant).not.toHaveProperty("toolCalls");
-    expect(tool).toMatchObject({ role: "tool", tool_call_id: "call_1", name: "add_caption" });
-    expect(tool).not.toHaveProperty("toolCallId");
+    expect(assistant).toEqual({ role: "assistant", content: "[tool_call add_caption id=call_1] {}" });
+    expect(tool).toEqual({ role: "user", content: "[tool_result add_caption id=call_1] {\"ok\":true}" });
   });
 
   it("nests image parts as OpenAI's image_url object", async () => {
@@ -328,7 +328,7 @@ describe("OpencodeClient request body", () => {
     const gateway = new OpencodeClient({
       baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "secret",
-      model: "test-model",
+      model: "test-model-free",
     });
 
     await gateway.complete({
@@ -364,7 +364,7 @@ describe("OpencodeClient request body", () => {
     const gateway = new OpencodeClient({
       baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "secret",
-      model: "test-model",
+      model: "test-model-free",
     });
 
     await gateway.chatRaw({
@@ -398,24 +398,30 @@ describe("OpencodeClient account failover", () => {
 
   function failoverClient(): OpencodeClient {
     return new OpencodeClient({
-      baseUrl: "https://gateway.test/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "go-key",
-      model: "go-model",
-      fallback: { baseUrl: "https://free.test/v1", apiKey: "person-key", model: "free-model" },
+      model: "go-model-free",
+      fallback: {
+        baseUrl: "https://opencode.ai/inference/openai/v1",
+        apiKey: "person-key",
+        model: "person-model-free",
+      },
     });
   }
 
+  const failoverRequest: LlmChatRequest = { ...request, model: "go-model-free" };
+
   function pooledClient(): OpencodeClient {
     return new OpencodeClient({
-      baseUrl: "https://gateway.test/v1",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
       apiKey: "go-key",
-      model: "go-a",
-      freeModels: ["go-a", "go-b"],
+      model: "go-a-free",
+      freeModels: ["go-a-free", "go-b-free"],
       fallback: {
-        baseUrl: "https://free.test/v1",
+        baseUrl: "https://opencode.ai/inference/openai/v1",
         apiKey: "person-key",
-        model: "p-a",
-        freeModels: ["p-a", "p-b"],
+        model: "p-a-free",
+        freeModels: ["p-a-free", "p-b-free"],
       },
     });
   }
@@ -445,11 +451,15 @@ describe("OpencodeClient account failover", () => {
 
     await expect(failoverClient().complete(plainRequest)).resolves.toMatchObject({ content: "from free account" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(lastCall(fetchMock)).toEqual({ url: "https://free.test/v1/chat/completions", auth: "Bearer person-key", model: "free-model" });
+    expect(lastCall(fetchMock)).toEqual({
+      url: "https://opencode.ai/inference/openai/v1/chat/completions",
+      auth: "Bearer person-key",
+      model: "person-model-free",
+    });
   });
 
   it("remaps the primary's default model onto the fallback account", async () => {
-    const withGoModel: LlmChatRequest = { ...request, model: "go-model" };
+    const withGoModel: LlmChatRequest = { ...request, model: "go-model-free" };
     const fetchMock = vi
       .fn<typeof fetch>()
       .mockResolvedValueOnce(new Response("quota exhausted", { status: 429 }))
@@ -458,20 +468,42 @@ describe("OpencodeClient account failover", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(failoverClient().complete(withGoModel)).resolves.toMatchObject({ content: "ok" });
-    expect(lastCall(fetchMock).model).toBe("free-model");
+    expect(lastCall(fetchMock).model).toBe("person-model-free");
   });
 
-  it("uses the fallback account's model even when the caller picked another primary model", async () => {
+  it("rejects an unadvertised model instead of silently routing it", async () => {
     const otherPrimaryModel: LlmChatRequest = { ...request, model: "some-other-primary-model" };
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValueOnce(new Response("quota exhausted", { status: 429 }))
-      .mockResolvedValueOnce(new Response("quota exhausted", { status: 429 }))
-      .mockResolvedValue(jsonResponse(completion("ok")));
+    const fetchMock = vi.fn<typeof fetch>();
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(failoverClient().complete(otherPrimaryModel)).resolves.toMatchObject({ content: "ok" });
-    expect(lastCall(fetchMock).model).toBe("free-model");
+    await expect(failoverClient().complete(otherPrimaryModel)).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("does not create routes for paid ids or non-OpenCode providers", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+    const noRoute = new OpencodeClient({
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      apiKey: "go-key",
+      model: "paid-model",
+      fallback: {
+        baseUrl: "https://provider.example/v1",
+        apiKey: "provider-key",
+        model: "provider-model-free",
+      },
+    });
+
+    await expect(noRoute.complete({ ...request, model: "" })).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects an unknown free id instead of silently routing a different model", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(client().complete({ ...request, model: "unknown-model-free" })).rejects.toMatchObject({ status: 400 });
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("sticks to the fallback account for subsequent requests within the recovery window", async () => {
@@ -485,8 +517,8 @@ describe("OpencodeClient account failover", () => {
     vi.stubGlobal("fetch", fetchMock);
     const opencode = failoverClient();
 
-    await opencode.complete(request);
-    await expect(opencode.complete(request)).resolves.toMatchObject({ content: "second" });
+    await opencode.complete(failoverRequest);
+    await expect(opencode.complete(failoverRequest)).resolves.toMatchObject({ content: "second" });
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(lastCall(fetchMock).auth).toBe("Bearer person-key");
   });
@@ -498,9 +530,9 @@ describe("OpencodeClient account failover", () => {
       .mockResolvedValue(new Response(byteStream(sse({ choices: [{ delta: { content: "free" } }] })), { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    const chunks = await collect(failoverClient().stream(request));
+    const chunks = await collect(failoverClient().stream(failoverRequest));
     expect(chunks).toEqual([{ type: "content", delta: "free" }, { type: "finish", finishReason: "stop" }]);
-    expect(lastCall(fetchMock).url).toBe("https://free.test/v1/chat/completions");
+    expect(lastCall(fetchMock).url).toBe("https://opencode.ai/inference/openai/v1/chat/completions");
   });
 
   it("throws the quota error when every account is exhausted", async () => {
@@ -509,7 +541,7 @@ describe("OpencodeClient account failover", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(failoverClient().complete(request)).rejects.toMatchObject({ status: 429 });
+    await expect(failoverClient().complete(failoverRequest)).rejects.toMatchObject({ status: 429 });
     expect(fetchMock).toHaveBeenCalledTimes(4); // 2 attempts x 2 accounts
   });
 
@@ -520,7 +552,7 @@ describe("OpencodeClient account failover", () => {
       .mockResolvedValueOnce(new Response("boom again", { status: 500 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(failoverClient().complete(request)).rejects.toMatchObject({ status: 500 });
+    await expect(failoverClient().complete(failoverRequest)).rejects.toMatchObject({ status: 500 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -543,12 +575,12 @@ describe("OpencodeClient account failover", () => {
       .mockImplementation(() => Promise.resolve(jsonResponse(completion("from personal"))));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(failoverClient().complete(request)).resolves.toMatchObject({ content: "from personal" });
+    await expect(failoverClient().complete(failoverRequest)).resolves.toMatchObject({ content: "from personal" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(lastCall(fetchMock)).toMatchObject({
-      url: "https://free.test/v1/chat/completions",
+      url: "https://opencode.ai/inference/openai/v1/chat/completions",
       auth: "Bearer person-key",
-      model: "free-model",
+      model: "person-model-free",
     });
   });
 
@@ -559,10 +591,10 @@ describe("OpencodeClient account failover", () => {
       .mockImplementation(() => Promise.resolve(jsonResponse(completion("from personal"))));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(failoverClient().complete(request)).resolves.toMatchObject({ content: "from personal" });
+    await expect(failoverClient().complete(failoverRequest)).resolves.toMatchObject({ content: "from personal" });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(lastCall(fetchMock)).toMatchObject({
-      url: "https://free.test/v1/chat/completions",
+      url: "https://opencode.ai/inference/openai/v1/chat/completions",
       auth: "Bearer person-key",
     });
   });
@@ -576,8 +608,8 @@ describe("OpencodeClient account failover", () => {
     vi.stubGlobal("fetch", fetchMock);
     const opencode = failoverClient();
 
-    await opencode.complete(request);
-    await opencode.complete(request);
+    await opencode.complete(failoverRequest);
+    await opencode.complete(failoverRequest);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(lastCall(fetchMock).auth).toBe("Bearer person-key");
   });
@@ -590,12 +622,12 @@ describe("OpencodeClient account failover", () => {
       .mockImplementation(() => Promise.resolve(jsonResponse(completion("from go-b"))));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(pooledClient().complete(request)).resolves.toMatchObject({ content: "from go-b" });
+    await expect(pooledClient().complete({ ...request, model: "go-a-free" })).resolves.toMatchObject({ content: "from go-b" });
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(lastCall(fetchMock)).toMatchObject({
-      url: "https://gateway.test/v1/chat/completions",
+      url: "https://opencode.ai/inference/go/openai/v1/chat/completions",
       auth: "Bearer go-key",
-      model: "go-b",
+      model: "go-b-free",
     });
   });
 
@@ -609,11 +641,11 @@ describe("OpencodeClient account failover", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     // A 403 cools the whole Go account, so go-b is skipped.
-    await expect(pooledClient().complete(request)).resolves.toMatchObject({ content: "from p-b" });
+    await expect(pooledClient().complete({ ...request, model: "go-a-free" })).resolves.toMatchObject({ content: "from p-b" });
     expect(lastCall(fetchMock)).toMatchObject({
-      url: "https://free.test/v1/chat/completions",
+      url: "https://opencode.ai/inference/openai/v1/chat/completions",
       auth: "Bearer person-key",
-      model: "p-b",
+      model: "p-b-free",
     });
   });
 });

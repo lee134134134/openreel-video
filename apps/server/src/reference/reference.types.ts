@@ -36,6 +36,7 @@ export interface ReferenceTranscriptSegment {
 
 export interface ReferenceAnalysisPayload {
   title: string;
+  projectId?: string;
   summary: string;
   hook: string;
   pacing: ReferencePacing;
@@ -63,6 +64,7 @@ export interface ReferenceAnalysis extends ReferenceAnalysisPayload {
 }
 
 export interface AnalyzeReferenceInput {
+  projectId?: string;
   title?: string;
   /** 文案、字幕或转写文本。 */
   text?: string;
@@ -74,6 +76,7 @@ export interface AnalyzeReferenceInput {
 }
 
 export interface RemixInput {
+  projectId?: string;
   analysisId: string;
   topic: string;
   title?: string;

@@ -16,6 +16,8 @@ export interface GenerationJob<TInput = unknown, TState = unknown, TOutput = unk
   error?: string;
   projectId?: string;
   parentId?: string;
+  leaseOwner?: string;
+  leaseExpiresAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -101,6 +103,50 @@ export class GenerationJobsService {
     return rows.map((row) => this.toJob<TInput, TState, TOutput>(row));
   }
 
+  async listClaimable<TInput = unknown, TState = unknown, TOutput = unknown>(
+    kind?: string,
+  ): Promise<Array<GenerationJob<TInput, TState, TOutput>>> {
+    const now = this.db.now();
+    const rows = kind
+      ? await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs WHERE kind = ? AND (status = 'queued' OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) ORDER BY created_at ASC",
+          [kind, now],
+        )
+      : await this.db.query<Record<string, unknown>>(
+          "SELECT * FROM generation_jobs WHERE status = 'queued' OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)) ORDER BY created_at ASC",
+          [now],
+        );
+    return rows.map((row) => this.toJob<TInput, TState, TOutput>(row));
+  }
+
+  async claim(id: string, owner: string, leaseMs: number): Promise<GenerationJob | undefined> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + Math.max(1, leaseMs)).toISOString();
+    const result = await this.db.run(
+      "UPDATE generation_jobs SET status = 'running', lease_owner = ?, lease_expires_at = ?, updated_at = ? WHERE id = ? AND (status = 'queued' OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at <= ?)))",
+      [owner, expiresAt, now, id, now],
+    );
+    return result.changes > 0 ? this.get(id) : undefined;
+  }
+
+  async renewLease(id: string, owner: string, leaseMs: number): Promise<boolean> {
+    const now = this.db.now();
+    const expiresAt = new Date(Date.parse(now) + Math.max(1, leaseMs)).toISOString();
+    const result = await this.db.run(
+      "UPDATE generation_jobs SET lease_expires_at = ?, updated_at = ? WHERE id = ? AND lease_owner = ? AND status = 'running'",
+      [expiresAt, now, id, owner],
+    );
+    return result.changes > 0;
+  }
+
+  async releaseClaim(id: string, owner: string, stage = "服务关闭后等待恢复"): Promise<boolean> {
+    const result = await this.db.run(
+      "UPDATE generation_jobs SET status = 'queued', stage = ?, lease_owner = NULL, lease_expires_at = NULL, updated_at = ? WHERE id = ? AND lease_owner = ? AND status = 'running'",
+      [stage, this.db.now(), id, owner],
+    );
+    return result.changes > 0;
+  }
+
   async update<TState = unknown, TOutput = unknown>(
     id: string,
     patch: GenerationJobPatch<TState, TOutput>,
@@ -112,9 +158,10 @@ export class GenerationJobsService {
       ...patch,
       updatedAt: this.db.now(),
     };
+    const terminal = ["done", "failed", "cancelled"].includes(next.status);
     await this.db.run(
       `UPDATE generation_jobs SET
-         status = ?, stage = ?, progress = ?, state = ?, output = ?, error = ?, updated_at = ?
+         status = ?, stage = ?, progress = ?, state = ?, output = ?, error = ?, lease_owner = ?, lease_expires_at = ?, updated_at = ?
        WHERE id = ?`,
       [
         next.status,
@@ -123,11 +170,47 @@ export class GenerationJobsService {
         next.state === undefined ? null : JSON.stringify(next.state),
         next.output === undefined ? null : JSON.stringify(next.output),
         next.error ?? null,
+        terminal ? null : current.leaseOwner ?? null,
+        terminal ? null : current.leaseExpiresAt ?? null,
         next.updatedAt,
         id,
       ],
     );
     return this.get(id);
+  }
+
+  async updateClaimed<TState = unknown, TOutput = unknown>(
+    id: string,
+    owner: string,
+    patch: GenerationJobPatch<TState, TOutput>,
+  ): Promise<GenerationJob | undefined> {
+    const current = await this.get(id);
+    if (!current || current.leaseOwner !== owner || current.status !== "running") return undefined;
+    const next = {
+      ...current,
+      ...patch,
+      updatedAt: this.db.now(),
+    };
+    const terminal = ["done", "failed", "cancelled"].includes(next.status);
+    const result = await this.db.run(
+      `UPDATE generation_jobs SET
+         status = ?, stage = ?, progress = ?, state = ?, output = ?, error = ?, lease_owner = ?, lease_expires_at = ?, updated_at = ?
+       WHERE id = ? AND lease_owner = ? AND status = 'running'`,
+      [
+        next.status,
+        next.stage ?? null,
+        next.progress,
+        next.state === undefined ? null : JSON.stringify(next.state),
+        next.output === undefined ? null : JSON.stringify(next.output),
+        next.error ?? null,
+        terminal ? null : owner,
+        terminal ? null : current.leaseExpiresAt ?? null,
+        next.updatedAt,
+        id,
+        owner,
+      ],
+    );
+    return result.changes > 0 ? this.get(id) : undefined;
   }
 
   private toJob<TInput, TState, TOutput>(row: Record<string, unknown>): GenerationJob<TInput, TState, TOutput> {
@@ -151,6 +234,8 @@ export class GenerationJobsService {
       error: row.error ? String(row.error) : undefined,
       projectId: row.project_id ? String(row.project_id) : undefined,
       parentId: row.parent_id ? String(row.parent_id) : undefined,
+      leaseOwner: row.lease_owner ? String(row.lease_owner) : undefined,
+      leaseExpiresAt: row.lease_expires_at ? String(row.lease_expires_at) : undefined,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at),
     };

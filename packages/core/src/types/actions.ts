@@ -8,6 +8,7 @@ import type {
   Marker,
   Effect,
   Clip,
+  ClipMetadata,
   Track,
   Keyframe,
   ChromaKeySettings,
@@ -165,6 +166,7 @@ export type ClipAction =
         /** Pre-assigned ID keeps grouped placement deterministic on redo. */
         clipId?: string;
         duration?: number;
+        metadata?: ClipMetadata;
       };
     }
   | { type: "clip/remove"; params: { clipId: string } }

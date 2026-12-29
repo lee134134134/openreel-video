@@ -375,7 +375,49 @@ export interface VideoEvalReport {
   createdAt: string;
 }
 
-export type VideogenJobState = "draft" | "queued" | "running" | "done" | "failed" | "cancelled";
+export type VideogenJobState =
+  | "draft"
+  | "queued"
+  | "running"
+  | "awaiting_scene_review"
+  | "done"
+  | "failed"
+  | "cancelled";
+
+/** Per-scene generation state is separate from the human approval gate. */
+export interface VideogenSceneReviewEvent {
+  status: VideogenReviewStatus;
+  fingerprint: string;
+  reviewedAt: string;
+  notes?: string;
+}
+
+export interface VideogenSceneTakeArchive {
+  fingerprint: string;
+  archivedAt: string;
+  previewUrl?: string;
+  previewKind?: "video" | "image";
+}
+
+export interface VideogenSceneStatus {
+  /** Position in the current plan; scene.index is the checkpoint key. */
+  index: number;
+  state: "pending" | "running" | "done" | "failed" | "locked";
+  message?: string;
+  reviewStatus?: VideogenReviewStatus;
+  reviewNotes?: string;
+  reviewedAt?: string;
+  reviewEvents?: VideogenSceneReviewEvent[];
+  /** Previous immutable takes copied aside before a scene is regenerated. */
+  archivedTakes?: VideogenSceneTakeArchive[];
+  /** Fingerprint of the currently generated clip. */
+  clipFingerprint?: string;
+  /** Fingerprint this human review approved/rejected. */
+  reviewFingerprint?: string;
+  /** Safe /api/files URL, emitted only for media inside this job's output dir. */
+  previewUrl?: string;
+  previewKind?: "video" | "image";
+}
 
 export interface VideogenJobDTO {
   id: string;
@@ -403,8 +445,8 @@ export interface VideogenJobDTO {
   warnings?: string[];
   /** Automatic post-generation quality self-check (video eval). */
   eval?: VideoEvalReport;
-  /** Per-scene runtime status for controllability/regeneration. */
-  sceneStatus?: Array<{ index: number; state: "pending" | "running" | "done" | "failed" | "locked"; message?: string }>;
+  /** Per-scene runtime + independent human approval status. */
+  sceneStatus?: VideogenSceneStatus[];
   createdAt: string;
   updatedAt: string;
 }

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useProjectStore } from "../../../stores/project-store";
 import {
   Mic,
   Loader2,
@@ -7,6 +8,7 @@ import {
   FileText,
   Upload,
   Pencil,
+  Plus,
   Share2,
 } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button } from "@openreel/ui";
@@ -51,10 +53,11 @@ import { MediaReviewPanel } from "../ai-studio/MediaReviewPanel";
 import { copyTextToClipboard, formatReviewTimecode } from "../ai-studio/media-review-format";
 import type { ElevenLabsVoice } from "./tts-types";
 import { ReviewedTtsSegments } from "./ReviewedTtsSegments";
+import type { TtsTaskTarget } from "../../../services/server-ai/tasks";
 
-/** Fixed spoken-script target: standard/natural speaking pace, ~5,000
+/** Fixed spoken-script target: standard/natural speaking pace, ~4,000
  * characters (about 20 minutes of Chinese speech). There is only one mode. */
-const ORAL_TARGET_CHARS = 5_000;
+const ORAL_TARGET_CHARS = 4_000;
 
 /** Elapsed durations are shown in minutes (e.g. 12 分 30 秒) instead of raw `s`. */
 function formatMinutes(seconds: number): string {
@@ -95,7 +98,15 @@ const BGM_MOODS: ReadonlyArray<{ value: "calm" | "uplifting" | "cinematic"; labe
  * 数字人视频统一在「数字人视频」页签（PPT 数字人 / 数字人成片 / 真人出镜），
  * 这里只负责产出口播稿和 MP3/发布音频，避免同一能力多处入口。
  */
-export const TextToSpeechPanel: React.FC = () => {
+export const TextToSpeechPanel: React.FC<{
+  newSessionNonce?: number;
+  focusedJobId?: string;
+  focusedTarget?: TtsTaskTarget;
+}> = ({
+  newSessionNonce = 0,
+  focusedJobId,
+  focusedTarget,
+}) => {
   const { favoriteVoices } = useSettingsStore();
   const openModal = useUIStore((state) => state.openModal);
   const uploadId = useTtsAudioStore((state) => state.uploadId);
@@ -103,13 +114,21 @@ export const TextToSpeechPanel: React.FC = () => {
   const [audioDurationSec, setAudioDurationSec] = useState(0);
   // Durable workspace key: the editor project id changes on every refresh
   // unless a project was saved and reopened, which orphaned every draft.
-  const projectId = ttsWorkspaceId();
+const hasOpenProject = useProjectStore((state) => state.hasOpenProject);
+const activeProjectId = useProjectStore((state) => state.project.id);
+const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
   const localTts = useIndexTts2Api();
   const ttsJobs = useTtsJobs();
   const hasLocalTts = localTts.available;
   // A server-owned job survives refresh/unmount; this is what the panel shows
   // after a reload instead of only an in-memory "生成中" spinner.
   const activeTtsJob = ttsJobs.activeJobs[0];
+  const visibleTtsJobs = useMemo(() => {
+    const visible = [...ttsJobs.activeJobs, ...ttsJobs.recentJobs];
+    if (!focusedJobId || visible.some((job) => job.id === focusedJobId)) return visible;
+    const focused = ttsJobs.jobs.find((job) => job.id === focusedJobId);
+    return focused ? [focused, ...visible] : visible;
+  }, [focusedJobId, ttsJobs.activeJobs, ttsJobs.jobs, ttsJobs.recentJobs]);
 
   const [text, setText] = useState("");
   const [selectedVoice, setSelectedVoice] = useState("");
@@ -143,6 +162,10 @@ export const TextToSpeechPanel: React.FC = () => {
   const oralizeInFlightRef = useRef(false);
   const oralizeJobIdRef = useRef<string | null>(null);
   const oralizePollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (focusedJobId) setOralMode("audio");
+  }, [focusedJobId]);
 
   // Resume a running oralize job after refresh/remount.
   useEffect(() => {
@@ -359,6 +382,50 @@ export const TextToSpeechPanel: React.FC = () => {
     setScriptOpen(true);
     loadVersions();
   };
+
+  /**
+   * 新建空白口播稿：先保存当前口播稿（历史版本可恢复），再清空草稿并打开
+   * 空白编辑弹窗，方便只粘贴有问题的几段文字重新生成与审核。
+   */
+  const startNewScript = async (): Promise<void> => {
+    if (isOralizing) return;
+    if (text.trim() && !window.confirm("新建空白口播稿会清空当前页面；原口播稿会保留在历史版本中，可在「查看 / 编辑」里恢复。继续？")) {
+      return;
+    }
+    try {
+      if (text.trim()) {
+        await saveScriptDraft({ projectId, script: text, docName, docSource });
+      }
+      await saveScriptDraft({ projectId, script: "", docName: null, docSource: null });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "新建口播稿失败");
+      return;
+    }
+    editedRef.current = true;
+    setText("");
+    setDocName(null);
+    setDocSource("");
+    setError(null);
+    setOralizeNote("已新建空白口播稿：粘贴有问题的段落并保存，原口播稿可在「历史版本」中恢复。");
+    setTextIntegrity([]);
+    setGenerationWarnings([]);
+    setLastCues([]);
+    setRecoverableOralizeJobId(null);
+    setDigitalMsg(null);
+    useTtsAudioStore.getState().clearAudio();
+    setScriptDraft("");
+    setScriptOpen(true);
+    loadVersions();
+  };
+
+  // 统一页签栏的「新增」按钮通过递增 nonce 触发与面板内「新增」相同的全新会话流程。
+  const lastNewSessionNonceRef = useRef(newSessionNonce);
+  useEffect(() => {
+    if (newSessionNonce === lastNewSessionNonceRef.current) return;
+    lastNewSessionNonceRef.current = newSessionNonce;
+    void startNewScript();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newSessionNonce]);
 
   const handleRestoreVersion = async (version: ScriptDraftVersion): Promise<void> => {
     try {
@@ -627,6 +694,15 @@ export const TextToSpeechPanel: React.FC = () => {
             </Text>
           </div>
         </div>
+        <Button
+          label="新增"
+          icon={<Plus size={12} aria-hidden />}
+          variant="secondary"
+          size="sm"
+          onClick={() => void startNewScript()}
+          isDisabled={isOralizing || creatingDigital}
+          className="shrink-0 text-[9px]"
+        />
       </Card>
 
       {!hasLocalTts && (
@@ -712,7 +788,8 @@ export const TextToSpeechPanel: React.FC = () => {
       {/* Server-owned jobs first: after a refresh this is where the running
           generation and its progress reappear. */}
       <TtsJobsCard
-        jobs={[...ttsJobs.activeJobs, ...ttsJobs.recentJobs]}
+        jobs={visibleTtsJobs}
+        focusedJobId={focusedJobId}
         onLoad={ttsJobs.loadResult}
         onRetry={ttsJobs.retry}
         onRetryFromSegment={ttsJobs.retryFromSegment}
@@ -955,9 +1032,11 @@ export const TextToSpeechPanel: React.FC = () => {
       ) : (
         <ReviewedTtsSegments
           script={text}
+          projectId={projectId}
           voiceId={selectedVoice}
           emotion={emotion}
           bgmMood={oralMode === "audio-bgm" ? bgmMood : undefined}
+          focusedTarget={focusedTarget}
         />
       )}
 

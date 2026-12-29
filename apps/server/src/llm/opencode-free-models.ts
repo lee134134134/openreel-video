@@ -15,6 +15,15 @@ import { storedOpencodeKey } from "./opencode-auth";
 export const OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1";
 export const OPENCODE_PERSONAL_URL = "https://opencode.ai/inference/openai/v1";
 
+/** Free inference is restricted to the official OpenCode gateway host. */
+export function isOpenCodeBaseUrl(value: string): boolean {
+  try {
+    return new URL(value).hostname.toLowerCase() === "opencode.ai";
+  } catch {
+    return false;
+  }
+}
+
 /** Preferred free models, most capable first. Unknown free ids still work.
  *  Policy: subq (max variant first) → iceman as the automatic fallback. */
 const FREE_MODEL_PREFERENCE = [
@@ -75,12 +84,10 @@ export function isExcludedModel(id: string): boolean {
 
 interface ProbedAccount extends OpencodeAccountConfig {
   freeModels: string[];
-  /** Every model id the account advertises (paid + free). */
-  models: string[];
 }
 
 export function isFreeModel(id: string): boolean {
-  return /(^|-)free($|-)/.test(id);
+  return /(?:^|-)free$/i.test(id.trim());
 }
 
 /** All free ids, de-duplicated and ordered: OPENCODE_PREFERRED_MODELS first
@@ -107,13 +114,6 @@ export function pickFreeModel(ids: readonly string[], preferred?: string): strin
   return free[0];
 }
 
-/** Honour an explicitly configured model when the account advertises it —
- * including paid models such as `hy4`. Otherwise fall back to a free model. */
-export function pickModel(ids: readonly string[], preferred?: string): string | undefined {
-  if (preferred && ids.includes(preferred)) return preferred;
-  return pickFreeModel(ids, preferred);
-}
-
 function unique(values: Array<string | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
 }
@@ -123,6 +123,7 @@ async function probeAccount(
   keys: readonly string[],
   preferredModel?: string,
 ): Promise<ProbedAccount | null> {
+  if (!isOpenCodeBaseUrl(baseUrl)) return null;
   const url = baseUrl.replace(/\/$/, "");
   for (const apiKey of keys) {
     try {
@@ -135,13 +136,10 @@ async function probeAccount(
       const ids = (Array.isArray(payload) ? payload : payload.data ?? [])
         .map((model) => model.id)
         .filter((id): id is string => typeof id === "string" && id.trim().length > 0);
-      // Always prefer a free model, even when a paid one was configured:
-      // OpenCode Go exposes free siblings (hy4 → hy4-flash-free) and the
-      // product must spend zero quota whenever one is available.
       const freeModels = orderFreeModels(ids);
-      const model = pickFreeModel(ids, preferredModel) ?? pickModel(ids, preferredModel);
+      const model = pickFreeModel(freeModels, preferredModel);
       if (model) {
-        return { baseUrl: url, apiKey, model, freeModel: freeModels[0], freeModels, models: ids };
+        return { baseUrl: url, apiKey, model, freeModel: freeModels[0], freeModels };
       }
     } catch {
       // Try the next key / account; startup must never fail because of a probe.
@@ -168,13 +166,9 @@ function toAccount(
   preferredModel?: string,
 ): OpencodeAccountConfig {
   if (!probe) {
-    // Discovery failed (offline / gateway error): keep one configured model so
-    // a transient probe failure does not disable the LLM entirely.
-    const model = preferredModel && isFreeModel(preferredModel)
-      ? preferredModel
-      : fallbackKey
-        ? preferredModel || ""
-        : "";
+    // Keep only an explicitly configured free id when discovery is unavailable.
+    // A paid/default id must never become an implicit fallback route.
+    const model = preferredModel && isFreeModel(preferredModel) ? preferredModel : "";
     return { baseUrl: fallbackUrl, apiKey: fallbackKey, model, freeModels: undefined };
   }
   const freeModel = pickFreeModel(probe.freeModels) ?? (isFreeModel(probe.model) ? probe.model : undefined);
@@ -190,10 +184,13 @@ function toAccount(
 /** Resolve both accounts and every free model they advertise. */
 export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Promise<ResolvedOpencodeAccounts> {
   const storedKey = storedOpencodeKey();
-  const goUrl = config.baseUrl.includes("/inference/go/") ? config.baseUrl : OPENCODE_GO_URL;
+  const goUrl =
+    isOpenCodeBaseUrl(config.baseUrl) && new URL(config.baseUrl).pathname.includes("/inference/go/")
+      ? config.baseUrl
+      : OPENCODE_GO_URL;
   const personalUrl = OPENCODE_PERSONAL_URL;
   const fallbackUrl = String(config.fallback?.baseUrl ?? "").replace(/\/$/, "");
-  const isOpenCodeFallback = /opencode\.ai/i.test(fallbackUrl);
+  const isOpenCodeFallback = isOpenCodeBaseUrl(fallbackUrl);
 
   // The OpenCode Go key usually lives in the env; the personal key may come
   // from the CLI auth store or the fallback env slot. Try in that order,
@@ -210,7 +207,7 @@ export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Pro
   const personalAccount = toAccount(
     personal,
     personalUrl,
-    storedKey || config.fallback?.apiKey || "",
+    storedKey || (isOpenCodeFallback ? config.fallback?.apiKey : undefined) || "",
     config.fallback?.model,
   );
 
@@ -236,32 +233,13 @@ export async function resolveOpencodeAccounts(config: OpencodeClientConfig): Pro
     ...(fallback?.freeModels ?? []),
   ]);
 
-  // A configured non-OpenCode fallback (NVIDIA NIM, vLLM, etc.) is kept as an
-  // extra account. It is tried only after both OpenCode accounts are cooled,
-  // so free OpenCode models remain first choice but a dead Go subscription no
-  // longer stops the whole pipeline.
-  const fallbacks: OpencodeAccountConfig[] = [];
-  if (!isOpenCodeFallback && config.fallback?.apiKey && fallbackUrl) {
-    const probe = await probeAccount(fallbackUrl, [String(config.fallback.apiKey)], config.fallback.model);
-    const model = String(config.fallback.model ?? "").trim();
-    if (model) {
-      fallbacks.push({
-        baseUrl: probe?.baseUrl || fallbackUrl,
-        apiKey: String(config.fallback.apiKey),
-        model: probe?.model || model,
-        freeModels: probe?.freeModels,
-      });
-    }
-  }
-
   console.log(
     `[opencode] accounts: primary=${primary.model}` +
       (primary.freeModels ? ` (${primary.freeModels.length} free)` : "") +
       ` · ${primary.baseUrl.includes("/go/") ? "go" : "personal"}` +
       (fallback ? ` · fallback=${fallback.model} (${fallback.freeModels?.length ?? 0} free)` : " · fallback=none") +
-      (fallbacks.length ? ` · extra=${fallbacks.map((account) => `${account.model}@${account.baseUrl}`).join(",")}` : "") +
       ` · pool=${freeModels.length}`,
   );
 
-  return { primary, fallback, fallbacks, freeModels };
+  return { primary, fallback, fallbacks: [], freeModels };
 }

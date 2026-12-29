@@ -7,8 +7,35 @@ import { DatabaseService } from "../database/database.module";
 type TaskDomain = "videogen" | "render" | "publish" | "tts";
 type UnifiedTaskStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 
+interface TtsSegmentTaskTarget {
+  type: "tts-segment";
+  segmentId: string;
+  sourceRevision?: string;
+  takeId?: string;
+}
+
+interface PublishRecordTaskTarget {
+  type: "publish-record";
+  recordId: string;
+}
+
+interface VideogenSceneTaskTarget {
+  type: "videogen-scene";
+  jobId: string;
+  sceneIndex: number;
+}
+
+interface RenderJobTaskTarget {
+  type: "render-job";
+  jobId: string;
+}
+
+type TaskTarget = TtsSegmentTaskTarget | PublishRecordTaskTarget | VideogenSceneTaskTarget | RenderJobTaskTarget;
+
 interface UnifiedTask {
   id: string;
+  /** Stable derived cross-workflow locator (deterministic from domain + id). Not a DB primary key. */
+  creativeTaskId: string;
   domain: TaskDomain;
   kind: string;
   /** Backward-compatible alias for older consumers. */
@@ -19,6 +46,8 @@ interface UnifiedTask {
   stage?: string;
   title: string;
   projectId?: string;
+  /** Domain-level locator for supported workflows (TTS segment, publish record). */
+  target?: TaskTarget;
   detailUrl: string;
   createdAt: string;
   updatedAt: string;
@@ -92,8 +121,10 @@ export class TasksController {
     const videogen: UnifiedTask[] = videogenJobs.map((j) => {
       const sourceStatus = String(j.state ?? "queued");
       const normalized = normalizeStatus("videogen", sourceStatus);
+      const sceneTarget = videogenSceneTarget(j);
       return {
         id: j.id,
+        creativeTaskId: creativeTaskId("videogen", j.id),
         domain: "videogen",
         kind: "videogen",
         state: normalized,
@@ -103,6 +134,7 @@ export class TasksController {
         stage: j.stage,
         title: j.plan?.options?.title ?? j.id,
         projectId: (j as any).projectId ?? undefined,
+        target: sceneTarget,
         detailUrl: `/api/videogen/jobs/${encodeURIComponent(j.id)}`,
         createdAt: String(j.createdAt),
         updatedAt: String(j.updatedAt),
@@ -116,8 +148,10 @@ export class TasksController {
     const render: UnifiedTask[] = renderJobs.map((j: any) => {
       const sourceStatus = String(j.state ?? "queued");
       const normalized = normalizeStatus("render", sourceStatus);
+      const id = String(j.id);
       return {
-        id: String(j.id),
+        id,
+        creativeTaskId: creativeTaskId("render", id),
         domain: "render",
         kind: String(j.kind ?? "render"),
         state: normalized,
@@ -127,7 +161,8 @@ export class TasksController {
         stage: j.stage ?? undefined,
         title: String(j.kind ?? j.id),
         projectId: j.projectId ? String(j.projectId) : undefined,
-        detailUrl: `/api/render/jobs/${encodeURIComponent(String(j.id))}`,
+        target: { type: "render-job", jobId: id },
+        detailUrl: `/api/render/jobs/${encodeURIComponent(id)}`,
         createdAt: String(j.createdAt),
         updatedAt: String(j.updatedAt),
         startedAt: j.startedAt ?? null,
@@ -143,6 +178,7 @@ export class TasksController {
       const progress = normalizeProgress(normalized, undefined);
       return {
         id: r.id,
+        creativeTaskId: creativeTaskId("publish", r.id),
         domain: "publish",
         kind: "publish",
         state: normalized,
@@ -152,7 +188,8 @@ export class TasksController {
         progress,
         stage: sourceStatus,
         title: r.title,
-        projectId: undefined,
+        projectId: projectIdFromPublishAudit(r.audit),
+        target: { type: "publish-record", recordId: r.id },
         detailUrl: `/api/publish/records/${encodeURIComponent(r.id)}`,
         createdAt: String(r.createdAt),
         updatedAt: String(r.updatedAt),
@@ -195,6 +232,7 @@ export class TasksController {
           const updatedAt = new Date(Number(job.finishedAt ?? job.startedAt ?? job.createdAt ?? Date.now())).toISOString();
           items.push({
             id,
+            creativeTaskId: creativeTaskId("tts", id),
             domain: "tts",
             kind: "tts",
             state: normalized,
@@ -204,6 +242,7 @@ export class TasksController {
             stage: job.chunkTotal ? `${job.chunkDone ?? 0}/${job.chunkTotal}` : sourceStatus,
             title: `TTS ${id.slice(0, 8)}`,
             projectId: job.projectId ? String(job.projectId) : undefined,
+            target: ttsTaskTarget(job.input),
             detailUrl: `/api/tts/jobs/${encodeURIComponent(id)}`,
             createdAt,
             updatedAt,
@@ -224,4 +263,49 @@ export class TasksController {
       return [];
     }
   }
+}
+
+function creativeTaskId(domain: TaskDomain, id: string): string {
+  return `creative:${domain}:${id}`;
+}
+
+function videogenSceneTarget(job: any): VideogenSceneTaskTarget | undefined {
+  const id = String(job?.id ?? "").trim();
+  if (!id) return undefined;
+  const scenes = Array.isArray(job?.plan?.scenes) ? job.plan.scenes : [];
+  const statuses = Array.isArray(job?.sceneStatus) ? job.sceneStatus : [];
+  const firstActionable = statuses.find((s: any) => s && s.reviewStatus !== "approved");
+  const rawIndex = typeof firstActionable?.index === "number" ? firstActionable.index : 0;
+  const sceneIndex = Number.isInteger(rawIndex) && rawIndex >= 0 && rawIndex < Math.max(scenes.length, 1) ? rawIndex : 0;
+  if (scenes.length === 0 && statuses.length === 0) return { type: "videogen-scene", jobId: id, sceneIndex: 0 };
+  return { type: "videogen-scene", jobId: id, sceneIndex };
+}
+
+function ttsTaskTarget(input: unknown): TtsSegmentTaskTarget | undefined {
+  if (!input || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const record = input as Record<string, unknown>;
+  const segmentId = safeTaskIdentity(record.segmentId);
+  if (!segmentId) return undefined;
+  const sourceRevision = safeTaskIdentity(record.sourceRevision);
+  const takeId = safeTaskIdentity(record.takeId);
+  return {
+    type: "tts-segment",
+    segmentId,
+    ...(sourceRevision ? { sourceRevision } : {}),
+    ...(takeId ? { takeId } : {}),
+  };
+}
+
+function safeTaskIdentity(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const identity = value.trim();
+  return /^[A-Za-z0-9._:-]{1,128}$/.test(identity) ? identity : undefined;
+}
+
+function projectIdFromPublishAudit(audit: unknown): string | undefined {
+  if (!audit || typeof audit !== "object" || Array.isArray(audit)) return undefined;
+  const request = (audit as Record<string, unknown>).request;
+  if (!request || typeof request !== "object" || Array.isArray(request)) return undefined;
+  const projectId = (request as Record<string, unknown>).projectId;
+  return typeof projectId === "string" && projectId.trim() ? projectId.trim() : undefined;
 }

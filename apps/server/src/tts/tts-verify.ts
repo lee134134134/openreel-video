@@ -15,6 +15,30 @@ export interface TextVerifyResult {
   backend?: string;
   skipped?: boolean;
   missingTokens?: string[];
+  /** Longest contiguous non-matching run after alignment (chars). */
+  longestMismatchRun?: number;
+  /** Approximate audio time range of the worst mismatch, when ASR segments exist. */
+  mismatchAudioRange?: { startSec: number; endSec: number };
+}
+
+export interface TextMismatchSpan {
+  /** Length of the contiguous non-matching span measured in chars. */
+  length: number;
+  expectedText: string;
+  transcriptText: string;
+  /** Character offsets in the normalized expected/transcript strings. */
+  expectedStart: number;
+  expectedEnd: number;
+  transcriptStart: number;
+  transcriptEnd: number;
+}
+
+export interface TextAlignmentAnalysis {
+  /** Longest contiguous non-matching span; absent when everything matched. */
+  longestMismatch?: TextMismatchSpan;
+  /** Normalized lengths used for alignment diagnostics. */
+  expectedChars: number;
+  transcriptChars: number;
 }
 
 export interface AsrSegment {
@@ -113,6 +137,141 @@ export function textSimilarity(expected: string, actual: string): number {
   }
   const maxLength = Math.max(expectedChars.length, transcriptChars.length);
   return maxLength === 0 ? 1 : 1 - previous[width] / maxLength;
+}
+
+/**
+ * Align normalized expected/transcript text and find the longest contiguous
+ * non-matching run. A global similarity score averages a localized burst of
+ * model gibberish away on long chunks; a contiguous mismatched span catches it
+ * even when overall similarity stays above the threshold (e.g. 220 chars with
+ * a 20-char garbled sentence still scores ~0.87).
+ */
+export function analyzeTextAlignment(expected: string, actual: string): TextAlignmentAnalysis {
+  const expectedChars = Array.from(normalizePronunciationEquivalence(expected));
+  const transcriptChars = Array.from(normalizePronunciationEquivalence(actual));
+  const empty: TextAlignmentAnalysis = {
+    expectedChars: expectedChars.length,
+    transcriptChars: transcriptChars.length,
+  };
+  if (!expectedChars.length || !transcriptChars.length) return empty;
+  // Guard against O(n*m) blowups on very long texts; normal chunks are <= 300 chars.
+  if (expectedChars.length * transcriptChars.length > 4_000_000) return empty;
+
+  const n = expectedChars.length;
+  const m = transcriptChars.length;
+  const dp: Uint16Array[] = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+  for (let i = 0; i <= n; i += 1) dp[i][0] = i;
+  for (let j = 0; j <= m; j += 1) dp[0][j] = j;
+  for (let i = 1; i <= n; i += 1) {
+    for (let j = 1; j <= m; j += 1) {
+      const substitution = expectedChars[i - 1] === transcriptChars[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + substitution,
+      );
+    }
+  }
+
+  interface AlignOp {
+    match: boolean;
+    expectedIndex?: number;
+    transcriptIndex?: number;
+    expectedChar?: string;
+    transcriptChar?: string;
+  }
+  const ops: AlignOp[] = [];
+  let i = n;
+  let j = m;
+  while (i > 0 || j > 0) {
+    if (
+      i > 0 &&
+      j > 0 &&
+      expectedChars[i - 1] === transcriptChars[j - 1] &&
+      dp[i][j] === dp[i - 1][j - 1]
+    ) {
+      ops.push({
+        match: true,
+        expectedIndex: i - 1,
+        transcriptIndex: j - 1,
+        expectedChar: expectedChars[i - 1],
+        transcriptChar: transcriptChars[j - 1],
+      });
+      i -= 1;
+      j -= 1;
+      continue;
+    }
+    if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + 1) {
+      ops.push({
+        match: false,
+        expectedIndex: i - 1,
+        transcriptIndex: j - 1,
+        expectedChar: expectedChars[i - 1],
+        transcriptChar: transcriptChars[j - 1],
+      });
+      i -= 1;
+      j -= 1;
+      continue;
+    }
+    if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+      ops.push({ match: false, expectedIndex: i - 1, expectedChar: expectedChars[i - 1] });
+      i -= 1;
+      continue;
+    }
+    ops.push({ match: false, transcriptIndex: j - 1, transcriptChar: transcriptChars[j - 1] });
+    j -= 1;
+  }
+  ops.reverse();
+
+  let best: TextMismatchSpan | undefined;
+  let expectedText = "";
+  let transcriptText = "";
+  let expectedStart = 0;
+  let transcriptStart = 0;
+  let expectedEnd = 0;
+  let transcriptEnd = 0;
+  const flush = (): void => {
+    if (!expectedText && !transcriptText) return;
+    const span: TextMismatchSpan = {
+      length: Math.max(expectedText.length, transcriptText.length),
+      expectedText,
+      transcriptText,
+      expectedStart,
+      expectedEnd,
+      transcriptStart,
+      transcriptEnd,
+    };
+    if (!best || span.length > best.length) best = span;
+    expectedText = "";
+    transcriptText = "";
+  };
+
+  for (const op of ops) {
+    if (op.match) {
+      flush();
+      continue;
+    }
+    if (!expectedText && !transcriptText) {
+      expectedStart = op.expectedIndex ?? 0;
+      transcriptStart = op.transcriptIndex ?? 0;
+      expectedEnd = expectedStart;
+      transcriptEnd = transcriptStart;
+    }
+    if (op.expectedChar !== undefined) {
+      expectedText += op.expectedChar;
+      expectedEnd = (op.expectedIndex ?? expectedEnd) + 1;
+    }
+    if (op.transcriptChar !== undefined) {
+      transcriptText += op.transcriptChar;
+      transcriptEnd = (op.transcriptIndex ?? transcriptEnd) + 1;
+    }
+  }
+  flush();
+  return {
+    ...(best ? { longestMismatch: best } : {}),
+    expectedChars: n,
+    transcriptChars: m,
+  };
 }
 
 function findRepoRoot(start: string): string | null {
@@ -288,6 +447,11 @@ export function verifyMinSimilarity(): number {
   return envNumber("INDEXTTS2_VERIFY_MIN_SIMILARITY", 0.82, 0.1, 1);
 }
 
+/** Reject localized garbled bursts even when the global similarity passes. */
+export function maxMismatchRun(): number {
+  return envNumber("INDEXTTS2_VERIFY_MAX_MISMATCH_RUN", 8, 2, 200);
+}
+
 export function speakerVerifyEnabled(): boolean {
   return envFlag("INDEXTTS2_VERIFY_SPEAKER", true);
 }
@@ -308,7 +472,7 @@ export async function verifySegmentText(audioPath: string, expectedText: string)
   if (!expected) {
     return { ok: true, similarity: 1, transcript: "", expected, issues: [], skipped: true };
   }
-  const transcribed = await transcribeWithPython(audioPath);
+  const transcribed = await transcribeWithPython(audioPath, { timestamps: true });
   if (!transcribed) {
     return {
       ok: false,
@@ -341,6 +505,22 @@ export async function verifySegmentText(audioPath: string, expectedText: string)
   if (expN >= 12 && lengthRatio > 1.8) {
     issues.push(`transcript-too-long: 转写长度比 ${lengthRatio.toFixed(2)}（${actN}/${expN}），疑似幻觉/重复`);
   }
+
+  // Localized gibberish check: global similarity averages out a garbled
+  // sentence on long chunks, but a long contiguous mismatch span is decisive.
+  const alignment = analyzeTextAlignment(expected, transcript);
+  const garbleSpan = alignment.longestMismatch;
+  const mismatchLimit = maxMismatchRun();
+  let mismatchAudioRange: { startSec: number; endSec: number } | undefined;
+  if (garbleSpan && garbleSpan.length >= mismatchLimit) {
+    mismatchAudioRange = locateMismatchAudioRange(transcribed.segments, garbleSpan);
+    const timeNote = mismatchAudioRange
+      ? `，约 ${mismatchAudioRange.startSec.toFixed(1)}–${mismatchAudioRange.endSec.toFixed(1)}s`
+      : "";
+    issues.push(
+      `local-garble: 连续不匹配 ${garbleSpan.length} 字 ≥ ${mismatchLimit}${timeNote}，疑似局部乱码（期望「${garbleSpan.expectedText.slice(0, 32)}」→ 转写「${garbleSpan.transcriptText.slice(0, 32)}」）`,
+    );
+  }
   return {
     ok: issues.length === 0,
     similarity,
@@ -350,7 +530,31 @@ export async function verifySegmentText(audioPath: string, expectedText: string)
     backend: transcribed.backend,
     skipped: false,
     ...(missingTokens.length ? { missingTokens } : {}),
+    ...(garbleSpan ? { longestMismatchRun: garbleSpan.length } : {}),
+    ...(mismatchAudioRange ? { mismatchAudioRange } : {}),
   };
+}
+
+/** Map a normalized-transcript mismatch span back onto ASR segment times (best-effort). */
+function locateMismatchAudioRange(
+  segments: AsrSegment[] | undefined,
+  span: TextMismatchSpan,
+): { startSec: number; endSec: number } | undefined {
+  if (!segments?.length) return undefined;
+  let cursor = 0;
+  let startSec: number | undefined;
+  let endSec: number | undefined;
+  for (const segment of segments) {
+    const length = Array.from(normalizePronunciationEquivalence(segment.text)).length;
+    const segStart = cursor;
+    const segEnd = cursor + length;
+    cursor = segEnd;
+    if (segEnd <= span.transcriptStart || segStart >= span.transcriptEnd) continue;
+    if (startSec === undefined) startSec = segment.startSec;
+    endSec = segment.endSec;
+  }
+  if (startSec === undefined || endSec === undefined) return undefined;
+  return { startSec, endSec };
 }
 
 /**

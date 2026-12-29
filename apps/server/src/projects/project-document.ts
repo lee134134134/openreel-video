@@ -452,6 +452,82 @@ function checkArray(record: Record<string, unknown>, key: string, path: string, 
   return value;
 }
 
+function validateProjectTtsState(
+  project: Record<string, unknown>,
+  root: string,
+  report: Reporter,
+): void {
+  const aiStudio = checkObject(project, "aiStudio", root, report, false);
+  if (!aiStudio) return;
+  if (aiStudio.version !== 1) {
+    add(report, `${root}.aiStudio.version`, "invalid-value", "aiStudio version must be 1");
+  }
+  const tts = checkObject(aiStudio, "tts", `${root}.aiStudio`, report, false);
+  if (!tts) return;
+  if (tts.version !== 1) {
+    add(report, `${root}.aiStudio.tts.version`, "invalid-value", "TTS state version must be 1");
+  }
+  const segments = checkArray(tts, "segments", `${root}.aiStudio.tts`, report);
+  segments?.forEach((value, index) => {
+    const itemPath = `${root}.aiStudio.tts.segments[${index}]`;
+    if (!isRecord(value)) {
+      add(report, itemPath, "invalid-type", "TTS segment revision must be an object");
+      return;
+    }
+    requireString(value, "segmentId", itemPath, report);
+    requireString(value, "sourceRevision", itemPath, report);
+    checkNumberField(value, "updatedAt", itemPath, report, { required: true, min: 0 });
+    for (const key of ["currentTakeId", "acceptedTakeId"]) {
+      if (value[key] !== undefined && (typeof value[key] !== "string" || !value[key])) {
+        add(report, `${itemPath}.${key}`, "invalid-type", `${key} must be a non-empty string`);
+      }
+    }
+  });
+  const takes = checkArray(tts, "takes", `${root}.aiStudio.tts`, report);
+  takes?.forEach((value, index) => {
+    const itemPath = `${root}.aiStudio.tts.takes[${index}]`;
+    if (!isRecord(value)) {
+      add(report, itemPath, "invalid-type", "TTS take must be an object");
+      return;
+    }
+    for (const key of ["segmentId", "sourceRevision", "takeId", "jobId"]) {
+      requireString(value, key, itemPath, report);
+    }
+    if (!["pending", "accepted", "rejected"].includes(String(value.reviewStatus))) {
+      add(report, `${itemPath}.reviewStatus`, "invalid-value", "unsupported TTS review status");
+    }
+    for (const key of ["uploadId", "url"]) {
+      if (value[key] !== undefined && typeof value[key] !== "string") {
+        add(report, `${itemPath}.${key}`, "invalid-type", `${key} must be a string`);
+      }
+    }
+    checkNumberField(value, "reviewedAt", itemPath, report, { min: 0 });
+    checkNumberField(value, "durationSec", itemPath, report, { min: 0 });
+  });
+  const assets = checkArray(tts, "assets", `${root}.aiStudio.tts`, report);
+  assets?.forEach((value, index) => {
+    const itemPath = `${root}.aiStudio.tts.assets[${index}]`;
+    if (!isRecord(value)) {
+      add(report, itemPath, "invalid-type", "TTS asset manifest entry must be an object");
+      return;
+    }
+    for (const key of ["assetId", "segmentId", "sourceRevision", "takeId", "jobId"]) {
+      requireString(value, key, itemPath, report);
+    }
+    for (const key of ["uploadId", "mediaId", "mimeType"]) {
+      if (value[key] !== undefined && (typeof value[key] !== "string" || !value[key])) {
+        add(report, `${itemPath}.${key}`, "invalid-type", `${key} must be a non-empty string`);
+      }
+    }
+    if (value.sha256 !== undefined && (typeof value.sha256 !== "string" || !/^[a-f0-9]{64}$/i.test(value.sha256))) {
+      add(report, `${itemPath}.sha256`, "invalid-value", "sha256 must be a 64-character hexadecimal digest");
+    }
+    checkNumberField(value, "byteSize", itemPath, report, { min: 0 });
+    checkNumberField(value, "durationSec", itemPath, report, { min: 0 });
+    checkNumberField(value, "updatedAt", itemPath, report, { required: true, min: 0 });
+  });
+}
+
 function checkTransform(clip: Record<string, unknown>, path: string, report: Reporter): void {
   const transform = checkObject(clip, "transform", path, report);
   if (!transform) return;
@@ -525,6 +601,7 @@ export function validateProjectDocument(value: unknown, options: ProjectDocument
   const project = document.project;
   const root = "$.project";
   const seen = new Map<string, string>();
+  validateProjectTtsState(project, root, report);
 
   requireString(project, "id", root, report);
   requireString(project, "name", root, report);

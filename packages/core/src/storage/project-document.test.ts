@@ -80,6 +80,84 @@ describe("project-document strict reader", () => {
     expect(() => assertProjectDocument(wrapped)).not.toThrow();
   });
 
+  it("accepts and preserves a valid project-owned TTS take ledger", () => {
+    const project = validProject() as any;
+    project.aiStudio = {
+      version: 1,
+      tts: {
+        version: 1,
+        segments: [{
+          segmentId: "segment-1",
+          sourceRevision: "revision-1",
+          currentTakeId: "take-1",
+          acceptedTakeId: "take-1",
+          updatedAt: 123,
+        }],
+        takes: [{
+          segmentId: "segment-1",
+          sourceRevision: "revision-1",
+          takeId: "take-1",
+          jobId: "job-1",
+          reviewStatus: "accepted",
+          reviewedAt: 122,
+          uploadId: "upload-1",
+          url: "/api/files/uploads/upload-1.mp3",
+          durationSec: 2,
+        }],
+        assets: [{
+          assetId: "tts:take-1",
+          segmentId: "segment-1",
+          sourceRevision: "revision-1",
+          takeId: "take-1",
+          jobId: "job-1",
+          uploadId: "upload-1",
+          mediaId: "m1",
+          sha256: "a".repeat(64),
+          byteSize: 4096,
+          mimeType: "audio/mpeg",
+          durationSec: 2,
+          updatedAt: 123,
+        }],
+      },
+    };
+
+    const result = validateProjectDocument({ version: PROJECT_DOCUMENT_VERSION, project });
+    expect(result.valid, result.errors.join("\n")).toBe(true);
+    expect(result.document?.project.aiStudio).toEqual(project.aiStudio);
+  });
+
+  it("reports invalid TTS review and asset manifest fields with JSON paths", () => {
+    const project = validProject() as any;
+    project.aiStudio = {
+      version: 1,
+      tts: {
+        version: 1,
+        segments: [],
+        takes: [{
+          segmentId: "segment-1",
+          sourceRevision: "revision-1",
+          takeId: "take-1",
+          jobId: "job-1",
+          reviewStatus: "approved",
+        }],
+        assets: [{
+          assetId: "tts:take-1",
+          segmentId: "segment-1",
+          sourceRevision: "revision-1",
+          takeId: "take-1",
+          jobId: "job-1",
+          sha256: "not-a-sha256",
+          updatedAt: 123,
+        }],
+      },
+    };
+
+    const result = validateProjectDocument(project);
+    expect(result.valid).toBe(false);
+    expect(result.issues.map((issue) => issue.path)).toContain("$.project.aiStudio.tts.takes[0].reviewStatus");
+    expect(result.issues.map((issue) => issue.path)).toContain("$.project.aiStudio.tts.assets[0].sha256");
+  });
+
   it("reports JSON-syntax failures with line/column diagnostics", () => {
     const bad = '{\n  "version": "1.2.0",\n  "project": { "id": }\n}';
     const result = parseProjectDocument(bad);

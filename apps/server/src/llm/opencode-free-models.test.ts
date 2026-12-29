@@ -3,6 +3,7 @@ import {
   isFreeModel,
   OPENCODE_GO_URL,
   OPENCODE_PERSONAL_URL,
+  isOpenCodeBaseUrl,
   orderFreeModels,
   pickFreeModel,
   resolveOpencodeAccounts,
@@ -18,7 +19,10 @@ afterEach(() => {
 describe("opencode free model discovery", () => {
   it("detects and prefers free model ids", () => {
     expect(isFreeModel("deepseek-v4.1-flash-free")).toBe(true);
+    expect(isFreeModel("model-free-variant")).toBe(false);
     expect(isFreeModel("gemini-4-neon")).toBe(false);
+    expect(isOpenCodeBaseUrl(OPENCODE_GO_URL)).toBe(true);
+    expect(isOpenCodeBaseUrl("https://opencode.ai.attacker.example/v1")).toBe(false);
     expect(pickFreeModel(["gemini-4-neon", "hy4-flash-free", "beam-free"])).toBe("hy4-flash-free");
     expect(pickFreeModel(["beam-free", "hy4-flash-free"], "beam-free")).toBe("beam-free");
   });
@@ -193,5 +197,49 @@ describe("opencode free model discovery", () => {
       "hy4-flash-free",
       "deepseek-v4.1-flash-free",
     ]);
+  });
+
+  it("does not retain a paid configured model when discovery fails or advertises no free ids", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+      data: [{ id: "paid-model" }, { id: "model-free-variant" }],
+    }), { status: 200 })));
+
+    const resolved = await resolveOpencodeAccounts({
+      baseUrl: OPENCODE_GO_URL,
+      apiKey: "test-key",
+      model: "paid-model",
+      fallback: {
+        baseUrl: OPENCODE_PERSONAL_URL,
+        apiKey: "personal-key",
+        model: "paid-fallback",
+      },
+    });
+
+    expect(resolved.primary.model).toBe("");
+    expect(resolved.fallback?.model).toBe("");
+    expect(resolved.freeModels).toEqual([]);
+    expect(resolved.fallbacks).toEqual([]);
+  });
+
+  it("ignores configured non-OpenCode fallback providers and never probes them", async () => {
+    const fetchMock = vi.fn(async (_input: string | URL) => new Response(JSON.stringify({
+      data: [{ id: "subq-savant-1.4-free" }, { id: "paid-model" }],
+    }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const resolved = await resolveOpencodeAccounts({
+      baseUrl: OPENCODE_GO_URL,
+      apiKey: "test-key",
+      model: "paid-model",
+      fallback: {
+        baseUrl: "https://provider.example/v1",
+        apiKey: "provider-key",
+        model: "provider-model-free",
+      },
+    });
+
+    expect(resolved.freeModels).toEqual(["subq-savant-1.4-free"]);
+    expect(resolved.fallbacks).toEqual([]);
+    expect(fetchMock.mock.calls.every(([input]) => String(input).includes("opencode.ai"))).toBe(true);
   });
 });

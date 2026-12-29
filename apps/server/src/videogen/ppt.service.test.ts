@@ -25,7 +25,9 @@ afterEach(() => {
 
 function fakeClient(content: string, withCredentials = false): OpencodeClient {
   return {
-    ...(withCredentials ? { config: { apiKey: "test-key" } } : {}),
+    ...(withCredentials
+      ? { config: { apiKey: "test-key", baseUrl: "https://opencode.ai/inference/openai/v1" } }
+      : {}),
     complete: async (): Promise<LlmChatResult> => ({
       content,
       toolCalls: [],

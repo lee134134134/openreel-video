@@ -1,12 +1,51 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "default_agent": "video-director",
+  "provider": {
+    "nvidia": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "NVIDIA",
+      "options": {
+        "baseURL": "https://integrate.api.nvidia.com/v1",
+        "apiKey": "{env:NVIDIA_API_KEY}"
+      },
+      "models": {
+        "nvidia/nemotron-3.5-super-vl-120b-a12b": {
+          "name": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+          "temperature": 1,
+          "top_p": 0.95,
+          "limit": {
+            "context": 131072,
+            "output": 16384
+          },
+          "options": {
+            "parallel_tool_calls": true,
+            "seed": 42,
+            "extra_body": {
+              "chat_template_kwargs": {
+                "enable_thinking": true
+              }
+            }
+          }
+        }
+      }
+    }
+  },
   "mcp": {
     "comfyui": {
       "type": "local",
       "command": [
         "node",
         "packages/comfyui-mcp/bin/comfyui-mcp.mjs"
+      ],
+      "enabled": true
+    },
+    "chrome-devtools": {
+      "type": "local",
+      "command": [
+        "npx",
+        "-y",
+        "chrome-devtools-mcp@latest"
       ],
       "enabled": true
     }

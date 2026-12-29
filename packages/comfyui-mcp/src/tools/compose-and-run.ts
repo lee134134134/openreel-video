@@ -6,7 +6,7 @@ import { fillTemplate, loadTemplate, loadTemplateDefaults } from "../comfy/templ
 import { outputFiles } from "../comfy/client.ts";
 import { parseWorkflow, type WorkflowLike } from "../comfy/validate.ts";
 import { isRecord } from "../mcp/protocol.ts";
-import { bool, num, str } from "../util/json.ts";
+import { num, str } from "../util/json.ts";
 import { loadTemplateAvailability, safeOutputName, templateDirs, templateValues, type ToolDeps } from "./common.ts";
 
 function isLocalFile(value: string): boolean {
@@ -85,7 +85,6 @@ export function composeAndRunTool(deps: ToolDeps): McpTool {
         outputDir: { type: "string", description: "输出目录（默认 COMFYUI_OUTPUT_DIR）" },
         outputName: { type: "string", description: "输出文件名前缀（默认 comfy）" },
         timeoutMs: { type: "number", description: "渲染超时（默认 COMFYUI_REQUEST_TIMEOUT_MS）" },
-        acquireGpuLock: { type: "boolean", description: "执行前获取全局 GPU 互斥锁（默认 true）" },
         lockWaitMs: { type: "number", description: "等待 GPU 锁的最长时间（默认 GPU_LOCK_WAIT_MS）" },
       },
     },
@@ -122,21 +121,18 @@ export function composeAndRunTool(deps: ToolDeps): McpTool {
       }
 
       const waitMs = num(args.lockWaitMs) ?? config.gpuLockWaitMs;
-      const useLock = bool(args.acquireGpuLock, true);
-      const lock = useLock
-        ? await acquireGpuLock({
-            rootDir: config.gpuLockDir,
-            owner: config.gpuLockOwner,
-            kind: "comfyui",
-            waitMs,
-            leaseMs: config.gpuLockLeaseMs,
-            priority: 3,
-          })
-        : undefined;
+      const lock = await acquireGpuLock({
+        rootDir: config.gpuLockDir,
+        owner: config.gpuLockOwner,
+        kind: "comfyui",
+        waitMs,
+        leaseMs: config.gpuLockLeaseMs,
+        priority: 3,
+      });
 
       const started = Date.now();
       try {
-        log(`提交 ComfyUI 工作流（${Object.keys(workflow).length} 节点，锁 ${lock ? "已获取" : "未使用"}）`);
+        log(`提交 ComfyUI 工作流（${Object.keys(workflow).length} 节点，锁已获取）`);
         const promptId = await client.queuePrompt(workflow);
         log(`ComfyUI prompt_id=${promptId}，等待渲染…`);
         const { outputs } = await client.waitForPrompt(promptId, {
@@ -155,11 +151,11 @@ export function composeAndRunTool(deps: ToolDeps): McpTool {
           primary: result.primary,
           files: result.files,
           elapsedMs: Date.now() - started,
-          lock: lock ? { owner: lock.owner, kind: lock.kind, acquiredAt: lock.acquiredAt } : undefined,
+          lock: { owner: lock.owner, kind: lock.kind, acquiredAt: lock.acquiredAt },
           template: templateName,
         };
       } finally {
-        lock?.release();
+        lock.release();
       }
     },
   };

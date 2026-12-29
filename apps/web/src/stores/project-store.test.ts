@@ -17,12 +17,16 @@ import {
 } from "@openreel/core/motion/shaders";
 import { createEmptyProject } from "./project/project-helpers";
 import { extractAudioTracks } from "../services/separate-audio";
-import { saveMediaBlob, deleteMediaBlob } from "../services/media-storage";
+import { saveMediaBlob, deleteMediaBlob, loadProjectMedia } from "../services/media-storage";
+import { autoSaveManager } from "../services/auto-save";
+import { useNotificationStore } from "./notification-store";
+import { recordProjectTtsLocalAsset, recordProjectTtsTake } from "../services/tts-project-ledger";
 
 vi.mock("../services/separate-audio", () => ({ extractAudioTracks: vi.fn() }));
 vi.mock("../services/media-storage", () => ({
   saveMediaBlob: vi.fn(async () => {}),
   deleteMediaBlob: vi.fn(async () => {}),
+  loadProjectMedia: vi.fn(async () => []),
 }));
 
 const {
@@ -134,6 +138,7 @@ vi.mock("../services/auto-save", () => ({
     triggerSave: vi.fn(),
     getRecentSaves: vi.fn().mockResolvedValue([]),
     loadSave: vi.fn(),
+    recover: vi.fn(),
     deleteSave: vi.fn(),
   },
   initializeAutoSave: vi.fn().mockResolvedValue(undefined),
@@ -170,7 +175,69 @@ describe("ProjectStore", () => {
   beforeEach(() => {
     mockEffectsBridgeState.clipEffects.clear();
     mockTransitionBridgeState.trackTransitions.clear();
+    useNotificationStore.getState().clearAll();
+    vi.mocked(autoSaveManager.recover).mockReset();
+    vi.mocked(loadProjectMedia).mockReset().mockResolvedValue([]);
     useProjectStore.getState().createNewProject();
+  });
+
+  it("warns when recovered TTS asset manifest does not match restored project media", async () => {
+    const original = createEmptyProject();
+    const take = {
+      segmentId: "segment-restore",
+      sourceRevision: "revision-restore",
+      takeId: "take-restore",
+      jobId: "job-restore",
+      reviewStatus: "accepted" as const,
+      uploadId: "upload-restore",
+    };
+    let tts = recordProjectTtsTake(undefined, take);
+    tts = recordProjectTtsLocalAsset(tts, {
+      take,
+      mediaId: "media-restore",
+      sha256: "a".repeat(64),
+      byteSize: 10,
+      mimeType: "audio/mpeg",
+    });
+    const recovered = {
+      ...original,
+      id: "project-recovery",
+      aiStudio: { version: 1 as const, tts },
+      mediaLibrary: {
+        items: [{
+          id: "media-restore",
+          name: "voiceover.mp3",
+          type: "audio" as const,
+          fileHandle: null,
+          blob: null,
+          metadata: {
+            duration: 2,
+            width: 0,
+            height: 0,
+            frameRate: 0,
+            codec: "",
+            sampleRate: 44100,
+            channels: 1,
+            fileSize: 10,
+          },
+          thumbnailUrl: null,
+          waveformData: null,
+        }],
+      },
+    };
+    vi.mocked(autoSaveManager.recover).mockResolvedValue(recovered);
+    vi.mocked(loadProjectMedia).mockResolvedValue([]);
+
+    await expect(useProjectStore.getState().recoverFromAutoSave("save-recovery")).resolves.toBe(true);
+
+    expect(useProjectStore.getState().project.mediaLibrary.items[0]?.isPlaceholder).toBe(true);
+    expect(useNotificationStore.getState().notifications).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        type: "warning",
+        title: "部分 TTS 音频需要重新关联",
+        message: expect.stringContaining("voiceover.mp3"),
+      }),
+    ]));
   });
 
   describe("project creation", () => {
@@ -275,6 +342,40 @@ describe("ProjectStore", () => {
         params: { trackType: "video" },
       });
       expect(result.success).toBe(true);
+    });
+
+    it("writes project TTS state only when the requested project is the active open project", () => {
+      const activeId = useProjectStore.getState().project.id;
+      const tts = { version: 1 as const, segments: [], takes: [], assets: [] };
+      const beforeModifiedAt = useProjectStore.getState().project.modifiedAt;
+
+      expect(
+        useProjectStore.getState().updateProjectTtsState(activeId, () => tts),
+      ).toBe(true);
+      expect(useProjectStore.getState().project.aiStudio?.tts).toEqual(tts);
+      expect(useProjectStore.getState().project.modifiedAt).toBeGreaterThanOrEqual(beforeModifiedAt);
+
+      const projectBeforeWrongId = useProjectStore.getState().project;
+      expect(
+        useProjectStore.getState().updateProjectTtsState("another-project", () => ({
+          version: 1,
+          segments: [],
+          takes: [],
+          assets: [],
+        })),
+      ).toBe(false);
+      expect(useProjectStore.getState().project).toBe(projectBeforeWrongId);
+
+      useProjectStore.setState({ hasOpenProject: false });
+      expect(
+        useProjectStore.getState().updateProjectTtsState(activeId, () => ({
+          version: 1,
+          segments: [],
+          takes: [],
+          assets: [],
+        })),
+      ).toBe(false);
+      expect(useProjectStore.getState().project).toBe(projectBeforeWrongId);
     });
   });
 

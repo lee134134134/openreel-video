@@ -25,7 +25,11 @@ class FakeDb {
     throw new Error(`unexpected SQL: ${sql}`);
   }
 
-  async get(): Promise<undefined> {
+  async get(sql: string, params: unknown[] = []): Promise<unknown> {
+    if (sql.startsWith("SELECT record FROM tts_jobs WHERE id = ?")) {
+      const row = this.rows.get(String(params[0]));
+      return row ? { record: row.record } : undefined;
+    }
     return undefined;
   }
 
@@ -81,7 +85,7 @@ describe("TtsController job recovery", () => {
 
   it("keeps the source text when the free models return empty content", async () => {
     const llm = {
-      config: { apiKey: "test-key" },
+      config: { apiKey: "test-key", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn().mockResolvedValue({ content: "" }),
     };
     const controller = new TtsController(
@@ -106,7 +110,7 @@ describe("TtsController job recovery", () => {
 
   it("reaches a 25k target in the initial parallel wave without serial expansion", async () => {
     const llm = {
-      config: { apiKey: "test-key" },
+      config: { apiKey: "test-key", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn(async (req: { messages: Array<{ role: string; content: string }> }) => {
         const user = req.messages.find((message) => message.role === "user")?.content ?? "";
         const target = Number(/约 (\d+) 字/.exec(user)?.[1] ?? 800);
@@ -212,9 +216,179 @@ describe("TtsController job recovery", () => {
     expect(db.rows.get("too-many-consecutive-interruptions")?.status).toBe("failed");
   });
 
+  it("persists and returns bounded segment, revision, and take identities with TTS jobs", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+
+    const created = await controller.createJob({
+      text: "这是一段待生成的口播。",
+      projectId: "workspace-1",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-3",
+    });
+    const persisted = JSON.parse(db.rows.get(created.id)!.record);
+    const restoredView = controller.job(created.id) as Record<string, unknown>;
+
+    expect(persisted.input).toMatchObject({
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-3",
+    });
+    expect(restoredView).toMatchObject({
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-3",
+    });
+  });
+
+  it("persists per-take review status and rejects updates from a different project", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+    const created = await controller.createJob({
+      text: "这是一段待审核的口播。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-accepted",
+    });
+    const jobs = (controller as unknown as { jobs: Map<string, { status: string }> }).jobs;
+    jobs.get(created.id)!.status = "done";
+
+    await expect(controller.reviewJob(created.id, {
+      projectId: "another-project",
+      reviewStatus: "accepted",
+    })).rejects.toThrow("不属于当前项目");
+
+    const reviewed = await controller.reviewJob(created.id, {
+      projectId: "project-owner",
+      reviewStatus: "accepted",
+      reviewNote: "  试听通过  ",
+    }) as Record<string, unknown>;
+    expect(reviewed).toMatchObject({
+      id: created.id,
+      reviewStatus: "accepted",
+      reviewNote: "试听通过",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-accepted",
+    });
+    expect(reviewed.reviewedAt).toEqual(expect.any(Number));
+    expect(JSON.parse(db.rows.get(created.id)!.record)).toMatchObject({
+      reviewStatus: "accepted",
+      reviewNote: "试听通过",
+    });
+
+    const restored = makeController(db);
+    restored.onModuleInit();
+    await flush();
+    expect(restored.job(created.id)).toMatchObject({
+      reviewStatus: "accepted",
+      reviewNote: "试听通过",
+      takeId: "take-accepted",
+    });
+  });
+
+  it("keeps review status isolated between separate takes of the same segment", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+    const first = await controller.createJob({
+      text: "同一段口播。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-one",
+    });
+    const second = await controller.createJob({
+      text: "同一段口播。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-two",
+    });
+    const jobs = (controller as unknown as { jobs: Map<string, { status: string }> }).jobs;
+    jobs.get(first.id)!.status = "done";
+    jobs.get(second.id)!.status = "done";
+
+    await controller.reviewJob(first.id, { projectId: "project-owner", reviewStatus: "rejected" });
+
+    expect(controller.job(first.id)).toMatchObject({ reviewStatus: "rejected", takeId: "take-one" });
+    expect(controller.job(second.id)).toMatchObject({ reviewStatus: "pending", takeId: "take-two" });
+  });
+
+  it("does not allow review of an unfinished job or an unknown review status", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+    const created = await controller.createJob({
+      text: "尚未完成的口播。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-pending",
+    });
+
+    await expect(controller.reviewJob(created.id, {
+      projectId: "project-owner",
+      reviewStatus: "accepted",
+    })).rejects.toThrow("只有已完成的分段任务可以审核");
+
+    (controller as unknown as { jobs: Map<string, { status: string }> }).jobs.get(created.id)!.status = "done";
+    await expect(controller.reviewJob(created.id, {
+      projectId: "project-owner",
+      reviewStatus: "unknown" as "pending",
+    })).rejects.toThrow("审核状态无效");
+  });
+
+  it("loads a persisted job from DB when reviewing a job missing from memory", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+    const created = await controller.createJob({
+      text: "需要从数据库恢复后再审核。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-db",
+    });
+    (controller as unknown as { jobs: Map<string, { status: string }> }).jobs.get(created.id)!.status = "done";
+    // Simulate in-memory loss (e.g. another process owns the memory map / pruned) while DB still has record.
+    const persisted = JSON.parse(db.rows.get(created.id)!.record);
+    persisted.status = "done";
+    db.rows.set(created.id, { ...db.rows.get(created.id)!, record: JSON.stringify(persisted) });
+    (controller as unknown as { jobs: Map<string, unknown> }).jobs.delete(created.id);
+
+    const reviewed = await controller.reviewJob(created.id, {
+      projectId: "project-owner",
+      reviewStatus: "rejected",
+      reviewNote: "发音不自然",
+    }) as Record<string, unknown>;
+
+    expect(reviewed).toMatchObject({
+      id: created.id,
+      reviewStatus: "rejected",
+      reviewNote: "发音不自然",
+      takeId: "take-db",
+    });
+  });
+
+  it("persists forceRegenerate on reviewed-segment jobs so a new take bypasses chunk cache", async () => {
+    const db = new FakeDb();
+    const controller = makeController(db);
+    const created = await controller.createJob({
+      text: "需要重新生成的新 take。",
+      projectId: "project-owner",
+      segmentId: "segment-1",
+      sourceRevision: "revision-2",
+      takeId: "take-fresh",
+      forceRegenerate: true,
+    });
+
+    expect(JSON.parse(db.rows.get(created.id)!.record).input.forceRegenerate).toBe(true);
+    expect((controller.job(created.id) as Record<string, unknown>).id).toBe(created.id);
+  });
+
   it("continues oral-script generation from the saved section checkpoint", async () => {
     const llm = {
-      config: { apiKey: "test-key" },
+      config: { apiKey: "test-key", baseUrl: "https://opencode.ai/inference/openai/v1" },
       complete: vi.fn(),
     };
     const controller = new TtsController(

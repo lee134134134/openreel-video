@@ -132,7 +132,7 @@ describe("video quality self-check", () => {
       };
       const calls: any[] = [];
       const llm = {
-        config: { apiKey: "test" },
+        config: { apiKey: "test", baseUrl: "https://opencode.ai/inference/openai/v1" },
         complete: async (req: any) => {
           calls.push(req);
           return {

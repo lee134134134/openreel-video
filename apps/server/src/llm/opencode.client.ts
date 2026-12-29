@@ -1,6 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import type { LlmChatMessage, LlmChatRequest, LlmChatResult, LlmStreamChunk, LlmToolDefinition } from "@openreel/plugin-sdk";
-import { isFreeModel } from "./opencode-free-models";
+import { isFreeModel, isOpenCodeBaseUrl } from "./opencode-free-models";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
@@ -44,7 +44,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Tool history is therefore folded into plain assistant/user text for those
  * accounts; every other OpenAI-compatible provider keeps the real wire shape. */
 function isOpencodeGateway(account: OpencodeAccountConfig): boolean {
-  return /opencode\.ai/i.test(account.baseUrl);
+  return isOpenCodeBaseUrl(account.baseUrl);
 }
 
 function contentText(content: unknown): string {
@@ -186,14 +186,16 @@ function modelCooldownMs(): number {
 /** True when at least one OpenCode account (resolved or env) is configured. */
 export function hasOpencodeCredentials(
   client?: {
-    config?: { apiKey?: string };
-    fallback?: { apiKey?: string };
-    fallbacks?: Array<{ apiKey?: string }>;
+    config?: { apiKey?: string; baseUrl?: string };
+    fallback?: { apiKey?: string; baseUrl?: string };
+    fallbacks?: Array<{ apiKey?: string; baseUrl?: string }>;
   },
 ): boolean {
-  if (client?.config?.apiKey || client?.fallback?.apiKey) return true;
-  if (client?.fallbacks?.some((account) => Boolean(account.apiKey))) return true;
-  return Boolean(process.env.OPENCODE_API_KEY || process.env.OPENCODE_FALLBACK_API_KEY);
+  const accounts = [client?.config, client?.fallback, ...(client?.fallbacks ?? [])];
+  if (accounts.some((account) => Boolean(account?.apiKey && account.baseUrl && isOpenCodeBaseUrl(account.baseUrl)))) {
+    return true;
+  }
+  return Boolean(process.env.OPENCODE_API_KEY);
 }
 
 interface ModelRoute {
@@ -252,7 +254,7 @@ export class OpencodeClient {
 
   /** At least one resolved account has a key (env or OpenCode CLI auth store). */
   get keyConfigured(): boolean {
-    return this.accounts.some((account) => Boolean(account.apiKey));
+    return this.accounts.some((account) => Boolean(account.apiKey && isOpenCodeBaseUrl(account.baseUrl)));
   }
 
   /** Model currently preferred for the next request (after failover). */
@@ -517,33 +519,28 @@ export class OpencodeClient {
     }
   }
 
-  /** Build one route per advertised free model. Accounts resolved before
-   * discovery still contribute their single configured model so a transient
-   * `/models` failure does not disable the LLM. A configured paid fallback
-   * model (e.g. NVIDIA NIM) is also included when the account exposes no free
-   * models, so an explicit fallback never becomes invisible. */
+  /** Build routes only for explicitly advertised/configured OpenCode free ids. */
   private buildRoutes(): ModelRoute[] {
     const routes: ModelRoute[] = [];
     this.accounts.forEach((account, accountIndex) => {
+      if (!isOpenCodeBaseUrl(account.baseUrl)) return;
       if (account.freeModels === undefined) {
-        if (account.model) routes.push({ accountIndex, model: account.model });
+        if (account.model && isFreeModel(account.model)) {
+          routes.push({ accountIndex, model: account.model });
+        }
         return;
       }
       for (const model of account.freeModels) {
-        if (!model) continue;
+        if (!model || !isFreeModel(model)) continue;
         if (routes.some((route) => route.accountIndex === accountIndex && route.model === model)) continue;
         routes.push({ accountIndex, model });
-      }
-      if (account.freeModels.length === 0 && account.model) {
-        if (!routes.some((route) => route.accountIndex === accountIndex && route.model === account.model)) {
-          routes.push({ accountIndex, model: account.model });
-        }
       }
     });
     if (!routes.length) {
       const model = this.config.freeModel || (isFreeModel(this.config.model) ? this.config.model : "");
-      if (model) routes.push({ accountIndex: 0, model });
-      else if (this.config.model) routes.push({ accountIndex: 0, model: this.config.model });
+      if (isOpenCodeBaseUrl(this.config.baseUrl) && model && isFreeModel(model)) {
+        routes.push({ accountIndex: 0, model });
+      }
     }
     return routes;
   }
@@ -585,7 +582,14 @@ export class OpencodeClient {
       );
     }
 
+    const model = requested?.trim();
+    if (model && !isFreeModel(model)) {
+      throw new LlmError(400, "仅允许使用 OpenCode 免费模型（模型 ID 必须以 -free 结尾）。");
+    }
     const requestedIndex = this.routeIndexFor(requested);
+    if (model && requestedIndex === undefined) {
+      throw new LlmError(400, "请求的模型不在当前可用的 OpenCode 免费模型池中。");
+    }
     if (requestedIndex !== undefined && this.routeCoolingUntil(this.routes[requestedIndex]) <= Date.now()) {
       this.activeRoute = requestedIndex;
       return requestedIndex;

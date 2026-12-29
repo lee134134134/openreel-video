@@ -7,8 +7,8 @@ export class ReferenceController {
   constructor(private readonly reference: ReferenceService) {}
 
   @Get("analyses")
-  async list(@Query("q") q?: string): Promise<unknown> {
-    return { ok: true, items: await this.reference.list(q) };
+  async list(@Query("q") q?: string, @Query("projectId") projectId?: string): Promise<unknown> {
+    return { ok: true, items: await this.reference.list(q, projectId) };
   }
 
   @Get("analyses/:id")
@@ -30,8 +30,8 @@ export class ReferenceController {
   }
 
   @Delete("analyses/:id")
-  async remove(@Param("id") id: string): Promise<unknown> {
-    if (!(await this.reference.remove(id))) {
+  async remove(@Param("id") id: string, @Query("projectId") projectId?: string): Promise<unknown> {
+    if (!(await this.reference.remove(id, projectId))) {
       throw new NotFoundException({
         code: "not_found",
         message: `爆款复刻记录不存在: ${id}`,

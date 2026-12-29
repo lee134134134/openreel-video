@@ -24,7 +24,7 @@ type ThreadItem =
 /** Single chronological stream: chat bubbles, storyboard plans, render
  * jobs and finished videos interleave in the order they happened, so a
  * generated video sits right where that turn of the conversation was. */
-function useThreadItems(): ThreadItem[] {
+function useThreadItems(focusedJobId?: string): ThreadItem[] {
   const messages = useServerChatStore((state) => state.messages);
   const plans = useServerChatStore((state) => state.plans);
   const jobs = useVideogenJobsStore((state) => state.jobs);
@@ -39,16 +39,22 @@ function useThreadItems(): ThreadItem[] {
       items.push({ kind: "plan", at: artifact.createdAt, order: index, artifact });
     });
     Object.values(jobs)
-      .filter((job) => isJobVisibleSince(job, jobsCreatedAfter[projectId] ?? 0))
+      .filter((job) => job.id === focusedJobId || isJobVisibleSince(job, jobsCreatedAfter[projectId] ?? 0))
       .forEach((job, index) => {
         items.push({ kind: "job", at: Date.parse(job.createdAt) || 0, order: index, job });
       });
     return items.sort((a, b) => a.at - b.at || a.order - b.order);
-  }, [messages, plans, jobs, jobsCreatedAfter, projectId]);
+  }, [messages, plans, jobs, jobsCreatedAfter, projectId, focusedJobId]);
 }
 
-export function ServerChatThread(): JSX.Element {
-  const items = useThreadItems();
+export function ServerChatThread({
+  focusedJobId,
+  focusedSceneIndex,
+}: {
+  focusedJobId?: string;
+  focusedSceneIndex?: number;
+}): JSX.Element {
+  const items = useThreadItems(focusedJobId);
   const thinking = useServerChatStore((state) => state.thinking);
   const error = useServerChatStore((state) => state.error);
   const clearError = useServerChatStore((state) => state.clearError);
@@ -60,8 +66,14 @@ export function ServerChatThread(): JSX.Element {
 
   useEffect(() => {
     const element = scrollRef.current;
-    if (element) element.scrollTop = element.scrollHeight;
-  }, [items, thinking, error]);
+    if (!element) return;
+    const focused = element.querySelector<HTMLElement>('[data-task-focused="true"]');
+    if (focused) {
+      focused.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      return;
+    }
+    element.scrollTop = element.scrollHeight;
+  }, [items, thinking, error, focusedJobId]);
 
   return (
     <div ref={scrollRef} role="log" aria-live="polite" aria-label="AI 工作室消息与创作结果" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
@@ -90,9 +102,19 @@ export function ServerChatThread(): JSX.Element {
           return <StoryboardPlanCard key={item.artifact.id} artifact={item.artifact} />;
         }
         const job = item.job;
-        return job.state === "done" && job.videoUrl
-          ? <RenderedVideoCard key={job.id} job={job} />
-          : <RenderJobChip key={job.id} job={job} />;
+        const focused = job.id === focusedJobId;
+        return (
+          <div
+            key={job.id}
+            id={`videogen-task-${encodeURIComponent(job.id)}`}
+            data-task-focused={focused ? "true" : undefined}
+            className={focused ? "rounded-lg ring-2 ring-accent ring-offset-2 ring-offset-bg-1" : undefined}
+          >
+            {job.state === "done" && job.videoUrl
+              ? <RenderedVideoCard job={job} />
+              : <RenderJobChip job={job} focusedSceneIndex={focused ? focusedSceneIndex : undefined} />}
+          </div>
+        );
       })}
       {thinking && <div className="flex items-center gap-2 text-[11px] text-fg-muted"><span className="h-3 w-3 animate-spin rounded-full border border-accent border-r-transparent" />{thinking}</div>}
       {error && (

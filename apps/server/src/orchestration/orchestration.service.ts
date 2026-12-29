@@ -5,6 +5,7 @@ import { StringOutputParser } from "@langchain/core/output_parsers";
 import type { LlmChatMessage } from "@openreel/plugin-sdk";
 import { diag, type DiagnosticEvent } from "../common/diagnostics";
 import { OpencodeClient } from "../llm/opencode.client";
+import { isFreeModel, isOpenCodeBaseUrl } from "../llm/opencode-free-models";
 import { SettingsService } from "../config/settings.module";
 
 export interface StoryboardScene {
@@ -84,6 +85,10 @@ function safeJsonParse<T>(text: string): T | null {
   }
 }
 
+export function isAllowedFreeOpenCodeRoute(baseUrl: string, model: string): boolean {
+  return isOpenCodeBaseUrl(baseUrl) && isFreeModel(model);
+}
+
 @Injectable()
 export class OrchestrationService {
   constructor(
@@ -97,6 +102,7 @@ export class OrchestrationService {
     if (!apiKey) return null;
     const baseURL = cfg.baseUrl || process.env.OPENCODE_BASE_URL || "https://opencode.ai/inference/go/openai/v1";
     const model = this.llm.activeModel || cfg.model || "deepseek-v4.1-flash-free";
+    if (!isAllowedFreeOpenCodeRoute(baseURL, model)) return null;
     return new ChatOpenAI({
       apiKey,
       model,
