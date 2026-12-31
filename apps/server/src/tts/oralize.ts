@@ -228,10 +228,34 @@ export function mergeOralScript(parts: readonly string[]): string {
 }
 
 /** Soft upper bound: cut the tail at a sentence boundary instead of letting
- * an expansion pass overshoot the requested length. */
-export function trimScriptTo(script: string, maxChars: number): string {
+ * an expansion pass overshoot the requested length.
+ *
+ * When `options.minChars` is provided, the script must still be a complete
+ * article: only cut at a paragraph boundary that keeps at least `minChars`
+ * spoken characters. If no such boundary exists (e.g. the overshoot lands in
+ * the middle of a list or a closing section), keep the full script instead of
+ * truncating mid-structure. */
+export function trimScriptTo(
+  script: string,
+  maxChars: number,
+  options?: { minChars?: number },
+): string {
   const text = String(script ?? "");
   if (maxChars <= 0 || text.length <= maxChars) return text;
+  if (options && options.minChars !== undefined) {
+    const minimum = Math.max(0, Number(options.minChars) || 0);
+    // A moderate overshoot is fine: keeping the complete article matters more
+    // than the character target. Only trim when the overshoot gets large.
+    if (text.length <= maxChars * 1.5) return text;
+    const paragraphCut = text.lastIndexOf("\n\n", maxChars);
+    if (paragraphCut > 0) {
+      const candidate = text.slice(0, paragraphCut).trim();
+      if (candidate.length > maxChars * 0.5 && spokenCharCount(candidate) >= minimum) {
+        return candidate;
+      }
+    }
+    return text;
+  }
   const head = text.slice(0, maxChars);
   const marks = ["。", "！", "？", "!", "?", "…"];
   const cut = Math.max(...marks.map((mark) => head.lastIndexOf(mark)));

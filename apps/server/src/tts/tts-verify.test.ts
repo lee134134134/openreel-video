@@ -19,6 +19,48 @@ describe("pronunciation equivalence and critical tokens", () => {
     expect(textSimilarity(expected, transcript)).toBe(1);
   });
 
+  it("folds ASR homophone drift of the pinned Python reading (segment-22 regression)", () => {
+    // 真实回归：段 22「…就选 Python。」被 CPU 档模型确定性错读，ASR 反复听成
+    // 「拍色/拍档/拍摄/拍桑/派增」，sim 0.714/0.750 < 0.82 三次重试全挂。
+    // Python 现走「派森」G2P 读法；verify 侧把近音写法折叠到同一 token。
+    const expected = "产品偏数据处理、模型推理或检索增强生成流程，就选 Python。";
+    for (const garble of ["拍色", "拍档", "拍摄", "拍桑", "拍赞", "拍散", "派增", "派森"]) {
+      const transcript = expected.replace("Python", garble);
+      const sim = textSimilarity(expected, transcript);
+      expect(sim, `garble=${garble}`).toBeGreaterThanOrEqual(0.82);
+      const alignment = analyzeTextAlignment(expected, transcript);
+      expect(alignment.longestMismatch?.length ?? 0, `garble=${garble}`).toBeLessThan(8);
+    }
+    // 原始失败样本：期望含「Python」，转写为「…就选拍色」→ 折叠后应通过。
+    const realExpected = "产品偏数据处理、模型推理或检索增强生成流程，就选 Python。";
+    const realTranscript = "產品偏數據處理、模型推理或減索增強生成流程，就選拍色";
+    expect(normalizePronunciationEquivalence(realTranscript)).toContain("派森");
+  });
+
+  it("strips G2P annotation markup and folds Axion misreads (segment-6 regression)", () => {
+    // 真实回归：段 6「一、Axion 1.0：流程变简单了，难的还是数据。」只有 26 字，
+    // CPU 档把 "Axion" 确定性读成 "Action"/"E-action"，ASR 听成 D-Action/Eaction/AXIE…，
+    // sim 0.762/0.762/0.810 < 0.82。短分段下 G2P 标注的拉丁字母+数字会污染归一化文本，
+    // 必须先剥离标注再折叠近音写法。
+    const expected = "一、<阿|a1><克|ke4><西|xi1><恩|en1> 1.0：流程变简单了，难的还是数据。";
+    // 剥离标注后归一化应得到干净的「阿克西恩」token，不残留 a1/ke4/xi1/en1 字母数字。
+    expect(normalizePronunciationEquivalence(expected)).toBe("一阿克西恩10流程变简单了难的还是数据");
+    // 6 个真实 ASR 转写变体全部应通过阈值且无长连续乱码。
+    for (const transcript of [
+      "D-Action 1.0流程便简单了 难得还是数据",
+      "1Action1.0流程变简单了难的还是数据",
+      "以Action 1.0流程变简单了难的还是数据",
+      "Eaction 1.0流程变简单了,难得还是数据。",
+      "AXIE 1.0流程变简单了难的还是数据",
+      "阿克西恩 1.0流程变简单了难的还是数据",
+    ]) {
+      const sim = textSimilarity(expected, transcript);
+      expect(sim, `transcript=${transcript}`).toBeGreaterThanOrEqual(0.82);
+      const alignment = analyzeTextAlignment(expected, transcript);
+      expect(alignment.longestMismatch?.length ?? 0, `transcript=${transcript}`).toBeLessThan(8);
+    }
+  });
+
   it("flags missing multi-digit numbers", () => {
     expect(checkCriticalTokens("2026年目标720p输出", "2026年目标720p输出")).toEqual([]);
     expect(checkCriticalTokens("2026年目标720p输出", "二零二五年目标高清输出")).toEqual(["2026", "720"]);

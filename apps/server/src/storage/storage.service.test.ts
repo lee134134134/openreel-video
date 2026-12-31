@@ -26,6 +26,37 @@ describe("StorageService path containment", () => {
     }
   });
 
+  it("remove refuses uploads still referenced by a TTS job", async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), "openreel-storage-"));
+    const file = path.join(root, "uploads", "take.mp3");
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, "audio");
+    const row = {
+      id: "up-1",
+      filename: "take.mp3",
+      path: file,
+      byte_size: 5,
+      kind: "tts",
+      created_at: "now",
+    };
+    let deleted = false;
+    const db = {
+      get: async () => row,
+      query: async () => [{ id: "job-1" }],
+      run: async () => {
+        deleted = true;
+      },
+    } as unknown as DatabaseService;
+    const svc = new StorageService(db, { settings: { dataDir: root } } as unknown as SettingsService);
+    try {
+      await expect(svc.remove("up-1")).rejects.toMatchObject({ status: 409 });
+      expect(deleted).toBe(false);
+      expect(await fs.stat(file).then(() => true)).toBe(true);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
   it("resolveDataFile returns null for missing in-dataDir file", async () => {
     const root = await fs.mkdtemp(path.join(os.tmpdir(), "openreel-storage-"));
     const svc = new StorageService(

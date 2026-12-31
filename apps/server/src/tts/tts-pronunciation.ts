@@ -8,6 +8,21 @@ const DEFAULT_PRONUNCIATION: Array<[string, string]> = [
   ["MCP", "M C P"],
   ["RAG", "R A G"],
   ["LLM", "大语言模型"],
+  // 段落首「一、Axion 1.0」组合在 CPU 档 indexTTS2 上确定性读错：
+  // 「一、」读成「1.1」（数字+顿号歧义），且 G2P 标注合成后读成「Akexin」（轻读 a→e），
+  // 25 字短段 verify sim 0.619/0.632 < 0.82 必然失败（实测）。
+  // 写成中文「阿克西恩」会被连读塌缩成「阿克先」（3 字，sim 0.727 仍失败）；
+  // 只有「阿克斯恩」（斯）能读出完整 4 字（实测 sim 0.783，配合数字写法 sim ≈ 0.95）。
+  // 必须在 "Axion" 之前替换，避免先被下面的 G2P 映射吃掉。
+  ["一、Axion 1.0", "第一部分，阿克斯恩 1.0"],
+  ["一、Axion", "第一部分，阿克斯恩"],
+  // CPU 档 indexTTS2 会把英文 "Python" 确定性错读（ASR 反复听成「拍色/拍档/拍摄…」，
+  // 导致 text-verify 0.714/0.750 < 0.82 三次重试全挂）；用 G2P 标注钉死读音「派森」。
+  ["Python", "<派|pai1><森|sen1>"],
+  // 同理 "Axion"（字节 Agent 基座模型名，读 /ˈæk.si.ɒn/）被 CPU 档确定性读成
+  // 「Action/E-action/以Action」（ASR 听成 D-Action/1Action/Eaction），sim 0.762/0.810 < 0.82；
+  // 用 G2P 标注钉死读音「阿克西恩」。
+  ["Axion", "<阿|a1><克|ke4><西|xi1><恩|en1>"],
   ["ASR", "A S R"],
   ["OCR", "O C R"],
   ["TTS", "T T S"],

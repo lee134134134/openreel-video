@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from "@nestjs/common";
+import { ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { DatabaseService } from "../database/database.module";
 import { SettingsService } from "../config/settings.module";
 import * as fs from "node:fs";
@@ -50,6 +50,22 @@ export class StorageService {
   /** Delete a registry row together with its physical file. */
   async remove(id: string): Promise<UploadRow> {
     const row = await this.get(id);
+    // Audio produced by a TTS job (single-speech or a reviewed script take) is
+    // referenced by the job record. Deleting it from the generic upload
+    // registry (e.g. the preview "删除" button) used to orphan that job and
+    // break "导出 MP3" with "配音音频文件已丢失"; keep the file instead.
+    const base = path.basename(row.path);
+    const jobs = await this.db.query<{ id?: string }>(
+      "SELECT id FROM tts_jobs WHERE record LIKE ? OR record LIKE ? LIMIT 3",
+      [`%"${id}"%`, `%${base}%`],
+    );
+    if (jobs.length > 0) {
+      throw new ConflictException({
+        statusCode: 409,
+        code: "upload_in_use",
+        message: "该音频仍被配音任务引用，文件已保留；如需删除请重新生成配音任务后再试。",
+      });
+    }
     try {
       fs.rmSync(row.path, { force: true });
     } catch {

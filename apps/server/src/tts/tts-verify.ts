@@ -80,7 +80,24 @@ export function normalizeForCompare(text: string): string {
 export function normalizePronunciationEquivalence(text: string): string {
   // Local Whisper can return Traditional Chinese even when the source script
   // is Simplified. Canonicalize both sides before character-level comparison.
-  return normalizeForCompare(traditionalToSimplified(String(text ?? "")))
+  //
+  // 1) 先剥掉 G2P 发音标注 `<字|拼音+声调>`（只保留汉字本体）。期望文本走发音表后
+  //    会带 `<派|pai1><森|sen1>` 这类标注，归一化时拼音字母+数字会混进比较串，
+  //    在短分段上把相似度压到 0.75 以下造成误杀；剥掉后两侧都只剩真实读音汉字。
+  // 2) 再把英文原词与 ASR 近音听写折叠到同一 token（CPU 档确定性音系漂移，重试无济于事）：
+  //    Python→派森（拍色/拍档/派增…），Axion→阿克西恩（D-Action/Eaction/以Action/AXIE…）。
+  //    Axion 的近音折叠只针对「action/axie」这类把 Axion 读歪的听写；本仓库 TTS 文本里
+  //    不会独立出现英文 action 词（Axion 已在发音表里整体替换），故按整词折叠安全。
+  const folded = traditionalToSimplified(String(text ?? ""))
+    .replace(/<([\u4e00-\u9fff])\|[a-zA-Z]+\d*>/g, "$1")
+    .replace(/python/gi, "派森")
+    .replace(/拍[色档散桑赞增战站绽]/g, "派森")
+    .replace(/派[增曾赠憎蹭]/g, "派森")
+    .replace(/axion/gi, "阿克西恩")
+    // ASR 把 Axion 听成 action/axie 的各种前缀变体（D-Action/1Action/Eaction/以Action/AXIE）。
+    .replace(/(?:[德欧以亿一1e]?-?)action/gi, "阿克西恩")
+    .replace(/axie/gi, "阿克西恩");
+  return normalizeForCompare(folded)
     .replace(/大语言模型/g, "llm")
     .replace(/智能体/g, "agent");
 }

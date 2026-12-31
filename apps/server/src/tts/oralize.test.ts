@@ -127,6 +127,23 @@ describe("trimScriptTo", () => {
     expect(trimmed.length).toBeLessThanOrEqual(60);
     expect(trimmed.endsWith("。")).toBe(true);
   });
+
+  it("keeps the full article when a cap would cut a list mid-structure", () => {
+    const script = [
+      "第一段开头，讲清楚背景和变化。".repeat(6),
+      "这里有四个问题。第一，方向由谁定义？第二，过程能否观察？第三，错误能否回滚？第四，后果由谁负责？",
+    ].join("\n\n");
+    const trimmed = trimScriptTo(script, 120, { minChars: 100 });
+    expect(trimmed).toBe(script);
+  });
+
+  it("trims at a paragraph boundary when it preserves the minimum length", () => {
+    const script = ["第一段内容足够长，可以独立成篇。".repeat(5), "第二段继续补充，但整篇过长需要裁掉。".repeat(5)].join("\n\n");
+    const trimmed = trimScriptTo(script, 100, { minChars: 60 });
+    expect(trimmed.endsWith("。")).toBe(true);
+    expect(trimmed.length).toBeLessThanOrEqual(100);
+    expect(trimmed).not.toContain("第二段");
+  });
 });
 
 describe("splitScriptSlices", () => {

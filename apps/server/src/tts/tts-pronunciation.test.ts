@@ -39,6 +39,26 @@ describe("applyPronunciationMap", () => {
     // Other words untouched.
     expect(applyPronunciationMap("肩膀的负担")).toContain("<肩|jian1><膀|bang3>");
   });
+
+  it("pins the Python reading with a G2P annotation (segment-22 regression)", () => {
+    // CPU 档 indexTTS2 对英文 "Python" 确定性错读（ASR 听成「拍色/拍档…」），
+    // 用 G2P 标注钉死「派森」；大小写不敏感、不误伤内嵌 token。
+    expect(applyPronunciationMap("产品偏数据处理，就选 Python。")).toContain("<派|pai1><森|sen1>");
+    expect(applyPronunciationMap("learn python basics")).toContain("<派|pai1><森|sen1>");
+    expect(applyPronunciationMap("pythons 复数")).toBe("pythons 复数");
+  });
+
+  it("pins the Axion reading with a G2P annotation (segment-6 regression)", () => {
+    // CPU 档 indexTTS2 把 "Axion"（/ˈæk.si.ɒn/，字节 Agent 基座模型）确定性读成
+    // "Action"/"E-action"（ASR 听成 D-Action/Eaction/AXIE…），text-verify 0.810 < 0.82；
+    // 用 G2P 标注钉死「阿克西恩」。大小写不敏感、不误伤内嵌 token。
+    // 段首「一、Axion 1.0」组合整体稳定化（「一、」读成 1.1、G2P 读成 Akexin 双重错读），
+    // 独立 Axion 仍走 G2P 标注。
+    expect(applyPronunciationMap("一、Axion 1.0：流程变简单了，难的还是数据。"))
+      .toBe("第一部分，阿克斯恩 1.0：流程变简单了，难的还是数据。");
+    expect(applyPronunciationMap("Axion foundation model")).toContain("<阿|a1><克|ke4><西|xi1><恩|en1>");
+    expect(applyPronunciationMap("axions 复数")).toBe("axions 复数");
+  });
 });
 
 describe("prepareSpokenNarration", () => {

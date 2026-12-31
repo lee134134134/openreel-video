@@ -98,6 +98,10 @@ interface TtsJobRecord {
   uploadId?: string;
   /** Owning project, so a completed job can be linked back to its script draft. */
   projectId?: string;
+  /** Reviewed-script segment identity, kept after `input` is cleared on done. */
+  segmentId?: string;
+  sourceRevision?: string;
+  takeId?: string;
   /** Per-take editorial review, stored in the same recoverable job record. */
   reviewStatus?: TtsReviewStatus;
   reviewedAt?: number;
@@ -1061,8 +1065,9 @@ export class TtsController implements OnModuleInit {
         break;
       }
     }
-    // "Around 25k": allow a 20% overshoot, then cut at a sentence boundary.
-    script = trimScriptTo(script, Math.round(minChars * 1.2));
+    // "Around 25k": allow a 20% overshoot, then trim only at a paragraph
+    // boundary that still leaves a complete article (never mid-list/section).
+    script = trimScriptTo(script, Math.round(minChars * 1.2), { minChars });
     onProgress?.(0.92, `生成口播稿（已生成 ${spokenCharCount(script)} 字）`);
 
     const chars = spokenCharCount(script);
@@ -1142,6 +1147,9 @@ export class TtsController implements OnModuleInit {
       chars: text.length,
       createdAt: Date.now(),
       projectId: String(body?.projectId ?? "").trim() || undefined,
+      segmentId: safeTtsIdentity(body.segmentId),
+      sourceRevision: safeTtsIdentity(body.sourceRevision),
+      takeId: safeTtsIdentity(body.takeId),
       warnings,
       input: {
         ...body,
@@ -1222,21 +1230,27 @@ export class TtsController implements OnModuleInit {
       throw new BadRequestException("projectId 和 1–200 个分段任务 id 为必填项");
     }
     const files: string[] = [];
-    for (const id of ids) {
+    const missingSegments: number[] = [];
+    for (let position = 0; position < ids.length; position += 1) {
+      const id = ids[position];
       const job = await this.getJobRecord(id);
-      if (!job || job.status !== "done" || !job.uploadId) {
+      if (!job || job.status !== "done" || (!job.uploadId && !job.audioPath && !job.url)) {
         throw new BadRequestException("所有分段必须先完成配音后才能合并");
       }
       if (job.projectId !== projectId) {
         throw new BadRequestException("分段任务不属于当前工作区");
       }
-      const upload = await this.storage.get(job.uploadId);
-      const resolved = path.resolve(upload.path);
-      const uploadRoot = path.resolve(this.storage.uploadDir() + path.sep);
-      if (!resolved.startsWith(uploadRoot) || !fs.existsSync(resolved)) {
-        throw new BadRequestException("分段音频文件不存在或路径无效");
+      const audio = await this.resolveJobAudioFile(job);
+      if (!audio) {
+        missingSegments.push(position + 1);
+        continue;
       }
-      files.push(resolved);
+      files.push(audio.path);
+    }
+    if (missingSegments.length > 0) {
+      throw new BadRequestException(
+        `第 ${missingSegments.join("、")} 段配音音频文件已丢失，请对该段点击「按这段文字重新生成语音」后再导出 MP3。`,
+      );
     }
 
     const dir = this.storage.uploadDir();
@@ -1307,7 +1321,7 @@ export class TtsController implements OnModuleInit {
     const skipped: Array<{ jobId: string; reason: string }> = [];
     for (const id of ids) {
       const job = await this.getJobRecord(id);
-      if (!job || job.status !== "done" || !job.uploadId) {
+      if (!job || job.status !== "done" || (!job.uploadId && !job.audioPath && !job.url)) {
         skipped.push({ jobId: id, reason: "分段配音任务不存在或尚未完成" });
         continue;
       }
@@ -1315,25 +1329,17 @@ export class TtsController implements OnModuleInit {
         skipped.push({ jobId: id, reason: "分段任务不属于当前工作区" });
         continue;
       }
-      let upload: { id: string; path: string };
-      try {
-        upload = await this.storage.get(job.uploadId);
-      } catch {
-        skipped.push({ jobId: id, reason: "分段音频文件不存在或已被清理" });
-        continue;
-      }
-      const resolved = path.resolve(upload.path);
-      const uploadRoot = path.resolve(this.storage.uploadDir() + path.sep);
-      if (!resolved.startsWith(uploadRoot) || !fs.existsSync(resolved)) {
-        skipped.push({ jobId: id, reason: "分段音频文件不存在或路径无效" });
+      const audio = await this.resolveJobAudioFile(job);
+      if (!audio) {
+        skipped.push({ jobId: id, reason: "分段音频文件不存在或已被清理，请重新生成该段" });
         continue;
       }
       segments.push({
         jobId: id,
-        url: `/api/files/uploads/${encodeURIComponent(path.basename(resolved))}`,
-        uploadId: upload.id,
+        url: `/api/files/uploads/${encodeURIComponent(path.basename(audio.path))}`,
+        uploadId: audio.id,
         durationSec: job.durationSec ?? 0,
-        filename: path.basename(resolved),
+        filename: path.basename(audio.path),
       });
     }
     return { segments, skipped };
@@ -1447,9 +1453,9 @@ export class TtsController implements OnModuleInit {
       warnings: job.warnings ?? (job.input ? collectIntegrityWarnings(job.input) : []),
       cues: job.cues ?? [],
       voiceId: job.voiceId,
-      segmentId: job.input?.segmentId,
-      sourceRevision: job.input?.sourceRevision,
-      takeId: job.input?.takeId,
+      segmentId: job.segmentId ?? job.input?.segmentId,
+      sourceRevision: job.sourceRevision ?? job.input?.sourceRevision,
+      takeId: job.takeId ?? job.input?.takeId,
       reviewStatus: job.reviewStatus ?? "pending",
       reviewedAt: job.reviewedAt,
       reviewNote: job.reviewNote,
@@ -1483,6 +1489,66 @@ export class TtsController implements OnModuleInit {
     } catch {
       return undefined;
     }
+  }
+
+  /**
+   * Resolve a completed job's audio file on disk.
+   * The uploads registry row can disappear (e.g. an interrupted draft cleanup)
+   * while the physical file, or the job's own `audioPath`/`url`, still exists.
+   * In that case re-register the file so merge/timeline keep working instead of
+   * failing with "upload ... not found". Returns null when no usable file is
+   * found under the uploads directory.
+   */
+  private async resolveJobAudioFile(job: TtsJobRecord): Promise<{ id: string; path: string } | null> {
+    const uploadRoot = path.resolve(this.storage.uploadDir() + path.sep);
+    const usable = (candidate: string | undefined): string | null => {
+      if (!candidate) return null;
+      const resolved = path.resolve(candidate);
+      if (!resolved.startsWith(uploadRoot) || !fs.existsSync(resolved)) return null;
+      try {
+        return fs.statSync(resolved).isFile() ? resolved : null;
+      } catch {
+        return null;
+      }
+    };
+    if (job.uploadId) {
+      try {
+        const upload = await this.storage.get(job.uploadId);
+        const resolved = usable(upload.path);
+        if (resolved) return { id: upload.id, path: resolved };
+      } catch {
+        // Missing registry row: fall through to path-based recovery.
+      }
+    }
+    const candidates: Array<string | undefined> = [];
+    if (job.audioPath) {
+      const fromDataDir = this.storage.resolveDataPath(job.audioPath);
+      candidates.push(fromDataDir ?? undefined);
+    }
+    if (job.url && job.url.startsWith("/api/files/")) {
+      const rel = decodeURIComponent(job.url.slice("/api/files/".length).split("?")[0]);
+      candidates.push(this.storage.resolveDataPath(rel) ?? undefined);
+    }
+    for (const candidate of candidates) {
+      const resolved = usable(candidate);
+      if (!resolved) continue;
+      try {
+        const row = await this.storage.register(
+          resolved,
+          path.basename(resolved),
+          "tts",
+          fs.statSync(resolved).size,
+        );
+        job.uploadId = row.id;
+        job.url = `/api/files/uploads/${encodeURIComponent(path.basename(resolved))}`;
+        await this.persistJobs();
+        return { id: row.id, path: resolved };
+      } catch {
+        // Registration is a convenience; the file is still usable for this request.
+        return { id: job.uploadId ?? "", path: resolved };
+      }
+    }
+    return null;
   }
 
   private enqueue(id: string): void {
@@ -1625,8 +1691,11 @@ export class TtsController implements OnModuleInit {
       job.cues = result.cues;
       job.error = undefined;
       // Link the finished audio back into the project's document -> script ->
-      // audio chain, so a refresh (or a closed tab) still finds it.
-      if (job.projectId) {
+      // audio chain, so a refresh (or a closed tab) still finds it. Reviewed
+      // segment takes are owned by the segment ledger and must never replace
+      // the script draft audio: doing so made the main TTS panel restore a
+      // segment take whose preview "删除" then deleted the take's file.
+      if (job.projectId && !job.segmentId && !job.input?.segmentId) {
         try {
           await this.attachDraftAudio(job.projectId, {
             uploadId: result.uploadId,
@@ -1777,14 +1846,35 @@ export class TtsController implements OnModuleInit {
         }
       }
 
-      // Register the generated file in the SQLite uploads table: the TTS
+      // Register the generated file in the Postgres uploads table: the TTS
       // output is a first-class stored asset, not just bytes on disk.
-      const upload = await this.storage.register(
-        finalPath,
-        path.basename(finalPath),
-        "tts",
-        fs.statSync(finalPath).size,
-      );
+      // The file is already written; if the registry insert fails we must
+      // remove the orphan file so a later cleanup pass never double-counts
+      // disk space for a TTS asset the app cannot address.
+      let upload: Awaited<ReturnType<StorageService["register"]>>;
+      try {
+        upload = await this.storage.register(
+          finalPath,
+          path.basename(finalPath),
+          "tts",
+          fs.statSync(finalPath).size,
+        );
+        // Register success does not guarantee durability: the row may have
+        // been written by a dying process (the 12-30 orphan-job batch was
+        // produced during a server-restart window). Verify the physical file
+        // is still reachable before we let the job flip to done.
+        if (!fs.existsSync(finalPath)) {
+          throw new Error(`TTS 音频已生成但文件不可读: ${finalPath}`);
+        }
+      } catch (err) {
+        try {
+          fs.rmSync(finalPath, { force: true });
+        } catch {
+          // Best-effort cleanup; the registry row (if any) is kept so the
+          // orphan is still discoverable for an admin sweep.
+        }
+        throw err;
+      }
 
       const name = path.basename(finalPath);
       return {
