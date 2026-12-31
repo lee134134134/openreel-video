@@ -53,6 +53,14 @@ vi.mock("../../../stores/project-store", () => ({
     selector({ project: { id: h.projectId } }),
 }));
 
+vi.mock("../../../stores/videogen-favorites-store", () => {
+  const state = { favoriteVideogenJobIds: [] as string[] };
+  return {
+    useVideogenFavoritesStore: (selector: (value: typeof state) => unknown) => selector(state),
+    getState: () => state,
+  };
+});
+
 vi.mock("./StoryboardPlanCard", () => ({ StoryboardPlanCard: () => null }));
 vi.mock("./RenderJobChip", () => ({
   RenderJobChip: ({ job }: { job: { id: string } }) => <div data-testid={`job-${job.id}`}>job</div>,

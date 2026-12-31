@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
-import { AlertCircle, RotateCcw } from "@/icons/lucide-compat";
+import { AlertCircle, Download, ExternalLink, RotateCcw, Star } from "@/icons/lucide-compat";
+import { useVideogenFavoritesStore } from "../../../stores/videogen-favorites-store";
 import { ToolcraftButton as Button } from "@openreel/ui";
 import { SUBTITLE_STYLE_PRESETS } from "@openreel/core";
 import type { VideoEvalReport, VideogenClipRendition, VideogenJobDTO, VideogenReviewStatus, VideogenUpscaleRendition } from "@openreel/plugin-sdk";
@@ -68,6 +69,9 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [videoTimeSec, setVideoTimeSec] = useState(0);
   const [videoDurationSec, setVideoDurationSec] = useState(0);
+  const [isFavorite, setIsFavorite] = useState(() =>
+    useVideogenFavoritesStore.getState().isFavorite(job.id),
+  );
   const [reviewCounts, setReviewCounts] = useState({ total: 0, open: 0, fixed: 0, verified: 0 });
   const fps = Number(job.eval?.metrics?.fps || job.plan?.options?.fps || 24) || 24;
   const resolveSceneContext = useCallback((timeSec: number) => {
@@ -105,6 +109,26 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
   const openModal = useUIStore((state) => state.openModal);
   const hasOpenProject = useProjectStore((state) => state.hasOpenProject);
   const setQuote = useServerChatStore((state) => state.setQuote);
+  const toggleFavorite = useVideogenFavoritesStore((state) => state.toggleFavorite);
+  const handleMouseEnter = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || failed) return;
+    void video.play().catch(() => undefined);
+  }, [failed]);
+  const handleMouseLeave = useCallback(() => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.pause();
+    video.currentTime = 0;
+  }, []);
+  const handleVideoClick = useCallback(() => {
+    const videoUrl = job.videoUrl ? resolveServerUrl(job.videoUrl) : null;
+    if (videoUrl) window.open(videoUrl, "_blank", "noopener,noreferrer");
+  }, [job.videoUrl]);
+  const handleStarClick = useCallback(() => {
+    toggleFavorite(job.id);
+    setIsFavorite((value) => !value);
+  }, [job.id, toggleFavorite]);
   if (!job.videoUrl) return null;
   const url = resolveServerUrl(job.videoUrl);
   const title = job.plan?.options?.title || `RunReel Video ${job.id.slice(0, 8)}`;
@@ -121,17 +145,20 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
 
   return (
     <section className="overflow-hidden rounded-lg border border-status-success/25 bg-bg-2" aria-label={`电影成片：${title}`}>
-      <div className="relative">
+      <div className="group relative">
         <video
           key={reloadKey}
           ref={videoRef}
           src={url}
           poster={poster ?? undefined}
           crossOrigin="anonymous"
-          controls
           playsInline
+          muted
           preload="metadata"
-          className="aspect-video w-full bg-stage-bg object-contain"
+          className="aspect-video w-full cursor-pointer bg-stage-bg object-contain"
+          onMouseEnter={handleMouseEnter}
+          onMouseLeave={handleMouseLeave}
+          onClick={handleVideoClick}
           onLoadedMetadata={(event) => {
             if (Number.isFinite(event.currentTarget.duration)) {
               setVideoDurationSec(event.currentTarget.duration);
@@ -147,6 +174,38 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           onSeeked={(event) => setVideoTimeSec(event.currentTarget.currentTime || 0)}
           onError={() => setFailed(true)}
         />
+        <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+          <button
+            type="button"
+            aria-label="收藏"
+            aria-pressed={isFavorite}
+            title={isFavorite ? "取消收藏" : "收藏该成片"}
+            onClick={() => void handleStarClick()}
+            className={`pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg ${
+              isFavorite ? "text-amber-400 hover:text-amber-300" : ""
+            }`}
+          >
+            <Star size={13} fill={isFavorite ? "currentColor" : "none"} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="悬浮发布"
+            title="发布"
+            onClick={publishVideo}
+            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
+          >
+            <ExternalLink size={13} aria-hidden />
+          </button>
+          <button
+            type="button"
+            aria-label="悬浮下载"
+            title="下载"
+            onClick={() => void download()}
+            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
+          >
+            <Download size={13} aria-hidden />
+          </button>
+        </div>
         {failed ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-stage-bg px-4 text-center">
             <AlertCircle size={18} className="text-status-error" aria-hidden />

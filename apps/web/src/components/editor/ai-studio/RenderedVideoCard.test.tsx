@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VideogenJobDTO } from "@openreel/plugin-sdk";
 import { RenderedVideoCard } from "./RenderedVideoCard";
 import { useProjectStore } from "../../../stores/project-store";
+import { useVideogenFavoritesStore } from "../../../stores/videogen-favorites-store";
 
 const job: VideogenJobDTO = {
   id: "job-1",
@@ -63,6 +64,7 @@ describe("RenderedVideoCard", () => {
   beforeEach(() => {
     mockFetch();
     window.localStorage.clear();
+    useVideogenFavoritesStore.setState({ favoriteVideogenJobIds: [] });
   });
 
   afterEach(() => {
@@ -76,8 +78,43 @@ describe("RenderedVideoCard", () => {
     const video = container.querySelector("video");
     expect(video).not.toBeNull();
     expect(video?.getAttribute("src")).toBe(resolvedUrl);
-    expect(video?.hasAttribute("controls")).toBe(true);
+    expect(video?.hasAttribute("controls")).toBe(false);
     expect(screen.getByText("验证画面")).toBeTruthy();
+  });
+
+  it("plays muted video on hover and pauses back to the start on leave", () => {
+    const { container } = render(<RenderedVideoCard job={job} />);
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const play = vi.spyOn(video, "play").mockResolvedValue(undefined);
+    const pause = vi.spyOn(video, "pause").mockImplementation(() => undefined);
+
+    fireEvent.mouseEnter(video);
+    expect(play).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(video, "currentTime", { value: 2, writable: true, configurable: true });
+    fireEvent.mouseLeave(video);
+    expect(pause).toHaveBeenCalledTimes(1);
+    expect(video.currentTime).toBe(0);
+  });
+
+  it("shows an action overlay with star, publish and download on hover", () => {
+    const { container } = render(<RenderedVideoCard job={job} />);
+    const overlay = container.querySelector(".group");
+    expect(overlay).not.toBeNull();
+    expect(screen.getByLabelText("收藏")).toBeTruthy();
+    expect(screen.getByLabelText("悬浮发布")).toBeTruthy();
+    expect(screen.getByLabelText("悬浮下载")).toBeTruthy();
+  });
+
+  it("toggles a job favorite and persists it", () => {
+    render(<RenderedVideoCard job={job} />);
+    const star = screen.getByLabelText("收藏");
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(star);
+    expect(star.getAttribute("aria-pressed")).toBe("true");
+    expect(JSON.parse(localStorage.getItem("videogen-favorites") ?? "{}").state.favoriteVideogenJobIds).toContain("job-1");
+    fireEvent.click(star);
+    expect(star.getAttribute("aria-pressed")).toBe("false");
   });
 
   it("uses a captured frame as the poster so the stage is never blank", async () => {

@@ -204,7 +204,7 @@ export const TemplateGallery: React.FC<TemplateGalleryProps> = ({
           </Text>
         </div>
       ) : (
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+        <div className="columns-2 gap-4 md:columns-3 lg:columns-4">
           {filteredTemplates.map((template) => (
             <TemplateCard
               key={template.id}

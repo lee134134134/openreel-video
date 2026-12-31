@@ -85,7 +85,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
       onMouseLeave={() => setIsHovered(false)}
       padding={0}
       variant="muted"
-      className="group relative flex flex-col rounded-xl bg-background-tertiary border border-border overflow-hidden transition-all duration-200 hover:bg-background-elevated hover:border-border-hover hover:shadow-lg hover:-translate-y-0.5"
+      className="group relative mb-4 flex w-full flex-col break-inside-avoid rounded-xl bg-background-tertiary border border-border overflow-hidden transition-all duration-200 hover:bg-background-elevated hover:border-border-hover hover:shadow-lg hover:-translate-y-0.5"
     >
       <div
         className={`relative flex items-center justify-center overflow-hidden ${

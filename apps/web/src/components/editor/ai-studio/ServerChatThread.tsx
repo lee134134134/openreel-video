@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, type JSX } from "react";
-import { AlertCircle, Bot, RefreshCw, Sparkles, X } from "@/icons/lucide-compat";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { AlertCircle, Bot, RefreshCw, Sparkles, Star, X } from "@/icons/lucide-compat";
 import { ToolcraftButton as Button, ToolcraftIconButton as IconButton } from "@openreel/ui";
 import { useServerChatStore, type PlanArtifact, type ServerChatMessage } from "../../../stores/server-chat-store";
 import { useVideogenJobsStore } from "../../../stores/videogen-jobs-store";
+import { useVideogenFavoritesStore } from "../../../stores/videogen-favorites-store";
 import { StoryboardPlanCard } from "./StoryboardPlanCard";
 import { RenderJobChip } from "./RenderJobChip";
 import { RenderedVideoCard } from "./RenderedVideoCard";
@@ -55,6 +56,13 @@ export function ServerChatThread({
   focusedSceneIndex?: number;
 }): JSX.Element {
   const items = useThreadItems(focusedJobId);
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
+  const favoriteCount = useVideogenFavoritesStore((state) => state.favoriteVideogenJobIds.length);
+  const threadItems = useMemo(() => {
+    if (!onlyFavorites) return items;
+    const favoriteIds = useVideogenFavoritesStore.getState().favoriteVideogenJobIds;
+    return items.filter((item) => item.kind !== "job" || favoriteIds.includes(item.job.id));
+  }, [items, onlyFavorites, favoriteCount]);
   const thinking = useServerChatStore((state) => state.thinking);
   const error = useServerChatStore((state) => state.error);
   const clearError = useServerChatStore((state) => state.clearError);
@@ -77,6 +85,26 @@ export function ServerChatThread({
 
   return (
     <div ref={scrollRef} role="log" aria-live="polite" aria-label="AI 工作室消息与创作结果" className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+      {favoriteCount > 0 && (
+        <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-bg-2/60 px-2 py-1.5">
+          <div className="flex items-center gap-1 text-[11px] text-fg-muted">
+            <Star size={11} className="text-amber-400" fill="currentColor" aria-hidden />
+            <span>已收藏 {favoriteCount} 个成片</span>
+          </div>
+          <button
+            type="button"
+            aria-pressed={onlyFavorites}
+            onClick={() => setOnlyFavorites((value) => !value)}
+            className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+              onlyFavorites
+                ? "bg-accent text-accent-fg"
+                : "border border-border bg-bg-1 text-fg-muted hover:text-fg"
+            }`}
+          >
+            只看收藏
+          </button>
+        </div>
+      )}
       {empty && (
         <div className="flex min-h-full flex-col items-center justify-center px-3 text-center">
           <div className="grid h-11 w-11 place-items-center rounded-xl bg-accent-soft text-accent"><Sparkles size={20} aria-hidden /></div>
@@ -87,7 +115,15 @@ export function ServerChatThread({
           </div>
         </div>
       )}
-      {items.map((item) => {
+      {!empty && threadItems.length === 0 && (
+        <div className="flex flex-col items-center justify-center py-10 text-center">
+          <Star size={20} className="text-amber-400" fill="currentColor" aria-hidden />
+          <div className="mt-2 text-[12px] font-medium text-fg">没有已收藏的成片</div>
+          <p className="mt-1 text-[10px] text-fg-muted">在成片卡片右上角点击星标即可收藏。</p>
+          <Button label="查看全部" size="sm" variant="ghost" onClick={() => setOnlyFavorites(false)} className="mt-2 border border-border" />
+        </div>
+      )}
+      {threadItems.map((item) => {
         if (item.kind === "message") {
           const message = item.message;
           if (!message.content) return null;
