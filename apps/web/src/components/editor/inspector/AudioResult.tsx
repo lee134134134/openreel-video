@@ -13,7 +13,7 @@ interface AudioResultProps {
   onTogglePlayback: () => void;
   onSaveToMedia: () => void;
   onAddToTimeline: () => void;
-  onDownload: () => void;
+  onDownload: () => void | Promise<void>;
   onDelete: () => void;
 }
 

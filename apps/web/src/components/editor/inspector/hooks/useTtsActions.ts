@@ -53,7 +53,7 @@ interface UseTtsActionsReturn {
   handleAudioEnded: () => void;
   saveToMedia: () => Promise<void>;
   addToTimeline: () => Promise<void>;
-  downloadAudio: () => void;
+  downloadAudio: () => Promise<void>;
   /** Discard the draft audio, removing its server DB row/file when present. */
   deleteGeneratedAudio: () => Promise<void>;
   setGeneratedAudio: (blob: Blob | null, uploadId?: string | null) => void;
@@ -395,13 +395,36 @@ export function useTtsActions(options: UseTtsActionsOptions): UseTtsActionsRetur
     }
   }, [storeClearAudio, dropAudioLink]);
 
-  const downloadAudio = useCallback(() => {
+  const downloadAudio = useCallback(async (): Promise<void> => {
     if (!generatedAudio) return;
     storeMarkSaved();
 
     const voiceName = getSelectedVoiceName();
     const timestamp = Date.now();
-    const fileName = `${voiceName}_${timestamp}.${audioFileMeta(generatedAudio).ext}`;
+    const { ext, mime } = audioFileMeta(generatedAudio);
+    const fileName = `${voiceName}_${timestamp}.${ext}`;
+
+    // Prefer the system "Save As" dialog so the user can pick the folder.
+    // Falls back to a plain download when the picker is unavailable or declined.
+    type SavePicker = (opts: unknown) => Promise<FileSystemFileHandle>;
+    const picker = (window as unknown as { showSaveFilePicker?: SavePicker })
+      .showSaveFilePicker;
+    if (picker) {
+      try {
+        const handle = await picker({
+          suggestedName: fileName,
+          types: [{ description: "音频文件", accept: { [mime]: [`.${ext}`] } }],
+        });
+        const writable = await handle.createWritable();
+        await writable.write(generatedAudio);
+        await writable.close();
+        return;
+      } catch (err) {
+        // User cancelled the dialog: stop silently, no fallback download.
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        console.warn("[TTS] Save-file picker failed; falling back to download", err);
+      }
+    }
 
     const url = URL.createObjectURL(generatedAudio);
     const a = document.createElement("a");
