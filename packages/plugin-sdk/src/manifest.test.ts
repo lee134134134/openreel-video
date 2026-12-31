@@ -31,6 +31,18 @@ describe("validateManifest", () => {
     expect(manifest.permissions).toContain("net:api.example.com");
   });
 
+  it("accepts a declarative cost field and rejects unknown values", () => {
+    expect(validateManifest({ ...base, cost: "free" }).cost).toBe("free");
+    expect(validateManifest({ ...base, cost: "generation" }).cost).toBe("generation");
+    try {
+      validateManifest({ ...base, cost: "paid" });
+      throw new Error("expected PluginManifestError");
+    } catch (error) {
+      expect(error).toBeInstanceOf(PluginManifestError);
+      expect((error as PluginManifestError).message).toContain('cost must be "free" or "generation"');
+    }
+  });
+
   it("rejects unknown permissions and invalid action/skill paths", () => {
     const read = (value: unknown): string[] => {
       try {

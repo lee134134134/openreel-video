@@ -70,6 +70,12 @@ export interface PluginManifest {
   mcp?: string;
   /** v2: UI/grouping tags for plugin catalogs. */
   categories?: string[];
+  /**
+   * v2: cost declaration (OpenFilm borrow). "free" runs on local resources
+   * only; "generation" may call paid/cloud generation APIs. Declarative only —
+   * runtime spend gates stay a human confirmation concern.
+   */
+  cost?: "free" | "generation";
 }
 
 /** Thrown when a plugin manifest is invalid. */
@@ -147,6 +153,9 @@ function validateExtendedFields(m: Partial<PluginManifest>, issues: string[]): v
   }
   if (m.mcp !== undefined && !isRelativeSubpath(m.mcp)) {
     issues.push("mcp must be a relative path inside the plugin directory");
+  }
+  if (m.cost !== undefined && m.cost !== "free" && m.cost !== "generation") {
+    issues.push('cost must be "free" or "generation"');
   }
   if (m.actions !== undefined) {
     if (!Array.isArray(m.actions)) {

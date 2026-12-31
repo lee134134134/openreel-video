@@ -290,6 +290,32 @@
 | 每项特效的完整 CSS 变量语义 | 不逐项移植；仅按需实现与当前 `effects`/`adjustment` 对应的能力 |
 | 直接拷贝 OpenFilm 源码片段 | 如需复用需保留 MIT 版权声明；Agent Plugin spec（agent-plugins.org v1.0）对齐前先核对其规范许可证 |
 
+## 4.1 补充借鉴轮（2027-01-01 实施完成）
+
+P0-P2 主体落地后的第二轮差距分析（对照 `packages/core` / `apps/server` 全量 grep）确定 4 项剩余缺口，本轮全部完成：
+
+**P1-A CMX3600 EDL 导出器（新增，原清单未列）** — 与专业 NLE 互导的结构性缺口。
+- 新增 `packages/core/src/interop/edl.ts`（**零依赖**，结构性最小类型 `EdlProjectRef` 等，不 import core 类型，便于 server vendored 共享）+ `interop/index.ts` barrel + 注册进 `packages/core/src/index.ts`。
+- 语义：源 TC 基 01:00:00:00、记录 TC 基 00:00:00:00；匀速变速 `sourceOut = inPoint + recordSpan*speed`；`reversed/speedKeyframes/freezeFrames` 降级正向 + issue；crossfade/dipToBlack/dipToWhite → 头化 D dissolve（前一事件 recordOut 截到 `B.start - T`，D 事件占 `[B.start-T, B.start]`、源取 B 片段开头）；其余 21 种转场降级 C + issue；记录重叠截到下一片段 start；事件号 %03d→%04d；reel 名 ≤8 字符大写清洗回退 AX；24h 溢出钳制 23:59:59:FF。输出 `{edl, events, issues}`。
+- 导出测试 14 例全过（`src/interop/edl.test.ts`）；格式化函数（timecode/reel/event number）单测覆盖。
+- Server 端点：`GET /api/projects/:id/export.edl`（`projects.controller.ts`；`application/x-edl` + `Content-Disposition` attachment + `X-Edl-Events`/`X-Edl-Issues` 头；issues 走 encodeURIComponent JSON）。
+- 共享模式照 `project-document` 先例：server 持 vendored 字节一致副本 `apps/server/src/projects/edl.ts` + `edl.sync.test.ts` 强制一致（server 不直接依赖 core 包——core barrel 拖浏览器依赖；server 依赖图中 core 无 workspace symlink，仅 plugin-sdk 有）。
+- Controller 测试 3 例（正常导出/404/坏 JSON）；`tsc --noEmit` server 与 core 均通过。
+
+**P2-A 3D LUT 调色（新增）** — 专业调色入口。
+- `apps/server/src/render/args.ts`：`LutSettings{path,intensity?}` + `validateLutPath`（白名单 `.cube/.3dl/.dat`）+ `buildLutFilter`；`TranscodeArgsInput.lut`（-vf 链 scale 之后）与 `AssembleArgsInput.lut`（concat 之后、字幕烧录**之前**——先调色后字幕）。
+- intensity 混合语义经本地 ffmpeg 9.1 实验确定：`blend all_opacity` 是**第一路输入**权重（red/blue @0.25 → R=63/255），故 lut3d 结果必须放第一路：`split=2 → lut3d → blend(all_opacity=intensity)`；intensity≥1 直通 `lut3d`，≤0 `null`。
+- 测试 3 例（assemble 链位置断言 concat<lut<drawtext、transcode 全强度直通、扩展名拒绝）。
+
+**P4-A 插件清单 `cost` 字段（新增）** — OpenFilm `cost=free|generation` 借鉴。
+- `packages/plugin-sdk/src/manifest.ts`：`PluginManifest.cost?: "free" | "generation"` 声明性字段 + 校验（`cost must be "free" or "generation"`）；注释明确运行时 spend 闸门仍归人工确认，不实现自动扣费语义。
+- 测试 1 例（free/generation 接受、"paid" 拒绝）。
+
+**P3-B 词级时间戳 / P4-B 素材通用 provenance（设计说明，未实现）**
+- 词级字幕：`Subtitle.words: SubtitleWord[]`（text/startTime/endTime）数据模型已就绪、`CaptionAnimationStyle` 含 word-by-word/karaoke；缺的是词级时间戳生成器。server 无 whisper/forced-align 基础设施（只有场景边界对齐与 tts-verify 文本对齐）。建议路径：whisper ASR 词级时间戳（或 indexTTS2 分段时长按字符比例内插的轻量方案）→ 填充 `words` → ASS `\k` 卡拉OK / 逐字动画。待爆款复刻工作流确认真需求后立项。
+- 素材 provenance：`scripts/fetch-pixabay-bgm.mjs` 的 `materials/manifest.json` 登记模式（source/url/sha1 短哈希/原子写）可推广为通用 `materials/<type>/manifest.json`（来源/模型/seed/license），与渲染验收证据链打通。通用化脚本改动留待下次素材管线迭代。
+
+
 ## 5. 验收与执行约定
 
 - 每项完成后必须记录：改动文件、关键决策、验证命令与结果、未完成/风险项；未通过验证不得标记 `[x]`。

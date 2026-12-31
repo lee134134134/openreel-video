@@ -23,6 +23,7 @@ export { scheduleWasmPreload, type WasmPreloadOptions } from "./wasm";
 export * from "./multicam";
 export * from "./analysis";
 export * from "./perf";
+export * from "./interop";
 export {
   ExportEngine,
   getExportEngine,

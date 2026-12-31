@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildAssembleArgs, buildTranscodeArgs, escapeDrawtext, motionZoomPan } from "./args";
+import { buildAssembleArgs, buildLutFilter, buildTranscodeArgs, escapeDrawtext, motionZoomPan, validateLutPath } from "./args";
 import { buildSubtitleAss } from "./subtitles";
 
 describe("render argument builders", () => {
@@ -60,6 +60,39 @@ describe("render argument builders", () => {
     const graph = args[args.indexOf("-filter_complex") + 1];
     expect(graph).toContain("subtitles=filename='/tmp/render/subs.ass'");
     expect(graph).not.toContain("drawtext");
+  });
+
+  it("applies a LUT after concat and before subtitles", () => {
+    const args = buildAssembleArgs({
+      output: "joined.mp4", width: 640, height: 360, fps: 24,
+      segments: [{ path: "a.png", durationSec: 2, subtitle: "你好" }],
+      lut: { path: "/materials/bgm/grade.cube", intensity: 0.8 },
+    });
+    const graph = args[args.indexOf("-filter_complex") + 1];
+    // LUT chain sits between concat and the subtitle chain.
+    const lutIndex = graph.indexOf("lut3d=file='/materials/bgm/grade.cube'");
+    const concatIndex = graph.indexOf("concat=n=1:v=1:a=0");
+    const drawtextIndex = graph.indexOf("drawtext=");
+    expect(lutIndex).toBeGreaterThan(concatIndex);
+    expect(drawtextIndex).toBeGreaterThan(lutIndex);
+    // intensity<1 blends the graded stream (first input) over the original.
+    expect(graph).toContain("split=2");
+    expect(graph).toContain("blend=all_mode=normal:all_opacity=0.8000");
+    expect(graph).toContain("lut3d=file='/materials/bgm/grade.cube'");
+  });
+
+  it("applies a full-intensity LUT directly in transcode", () => {
+    const args = buildTranscodeArgs({
+      input: "in.mov", output: "out.mp4", scaleWidth: 1280, lut: { path: "grade.3dl" },
+    });
+    const vf = args[args.indexOf("-vf") + 1];
+    expect(vf).toBe("scale=1280:-2;[v]lut3d=file='grade.3dl'[vlutout]");
+  });
+
+  it("rejects unsupported LUT extensions", () => {
+    expect(() => validateLutPath("grade.png")).toThrow(/不支持的 LUT 格式/);
+    expect(() => validateLutPath("/tmp/lookup.dat")).not.toThrow();
+    expect(() => buildLutFilter("v", { path: "noext" }, "out")).toThrow(/无扩展名/);
   });
 
   it("skips subtitle burning entirely when no text filter is available", () => {

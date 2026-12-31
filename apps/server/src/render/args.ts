@@ -7,6 +7,51 @@ import { buildAudioEnhanceFilter, type AudioEnhanceSetting } from "./audio-enhan
 
 export type SubtitleRenderMode = "drawtext" | "ass" | "none";
 
+/** 3D LUT 设置（OpenFilm P2 借鉴：专业调色入口）。 */
+export interface LutSettings {
+  /** LUT 文件路径；支持 ffmpeg lut3d 的扩展名（.cube/.3dl/.dat）。 */
+  path: string;
+  /** LUT 强度 0..1；1=完全替换（默认），<1 与原图按强度混合。 */
+  intensity?: number;
+}
+
+/** ffmpeg lut3d 支持的扩展名白名单。 */
+const LUT_EXTENSIONS = [".cube", ".3dl", ".dat"];
+
+export function validateLutPath(lutPath: string): string {
+  const ext = path.extname(lutPath).toLowerCase();
+  if (!LUT_EXTENSIONS.includes(ext)) {
+    throw new Error(`不支持的 LUT 格式 ${ext || "(无扩展名)"}；可用扩展名：${LUT_EXTENSIONS.join(" ")}`);
+  }
+  return lutPath;
+}
+
+/**
+ * Build the LUT filter chain for a given input label.
+ *
+ * intensity=1（默认）直接 `lut3d`；intensity<1 拆两路混合——实测（ffmpeg 9.1，
+ * color=red/color=blue @ all_opacity=0.25 → R=63=255*0.25, B≈255*0.75）证明
+ * blend 的 all_opacity 是**第一路输入**的权重，所以 lut3d 结果必须放第一路，
+ * 原图放第二路：out = lut*intensity + original*(1-intensity)。
+ */
+export function buildLutFilter(inputLabel: string, lut: LutSettings, outputLabel: string): string[] {
+  validateLutPath(lut.path);
+  const escaped = escapeFilterPath(lut.path);
+  const intensity = lut.intensity ?? 1;
+  if (intensity >= 1) {
+    return [`[${inputLabel}]lut3d=file='${escaped}'[${outputLabel}]`];
+  }
+  if (intensity <= 0) {
+    return [`[${inputLabel}]null[${outputLabel}]`];
+  }
+  const opacity = Math.min(1, Math.max(0, intensity)).toFixed(4);
+  return [
+    `[${inputLabel}]split=2[lutbase${outputLabel}][lutorig${outputLabel}]`,
+    `[lutbase${outputLabel}]lut3d=file='${escaped}'[lutapplied${outputLabel}]`,
+    `[lutapplied${outputLabel}][lutorig${outputLabel}]blend=all_mode=normal:all_opacity=${opacity}[${outputLabel}]`,
+  ];
+}
+
 export interface TranscodeArgsInput {
   input: string;
   output: string;
@@ -19,6 +64,8 @@ export interface TranscodeArgsInput {
   loudness?: LoudnessTarget;
   /** Optional local cleanup/EQ applied before loudnorm. */
   audioEnhance?: AudioEnhanceSetting;
+  /** Optional 3D LUT (调色查找表) applied to the video stream. */
+  lut?: LutSettings;
 }
 
 export interface AssembleSegment {
@@ -119,15 +166,27 @@ export interface AssembleArgsInput {
   loudness?: LoudnessTarget;
   /** Optional local cleanup/EQ applied before loudnorm, once after the mix. */
   audioEnhance?: AudioEnhanceSetting;
+  /**
+   * Optional global 3D LUT applied to the concatenated video, before subtitles
+   * are burned in（先调色、后烧字幕，与 OpenFilm 调色语义一致）。
+   */
+  lut?: LutSettings;
 }
 
 export function buildTranscodeArgs(input: TranscodeArgsInput): string[] {
   const args = ["-y", "-i", input.input, "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264"];
   args.push("-crf", String(input.crf ?? 23), "-preset", input.preset ?? "veryfast");
-  if (input.scaleWidth || input.scaleHeight) {
-    const width = input.scaleWidth ? String(Math.round(input.scaleWidth)) : "-2";
-    const height = input.scaleHeight ? String(Math.round(input.scaleHeight)) : "-2";
-    args.push("-vf", `scale=${width}:${height}`);
+  if (input.scaleWidth || input.scaleHeight || input.lut) {
+    const parts: string[] = [];
+    if (input.scaleWidth || input.scaleHeight) {
+      const width = input.scaleWidth ? String(Math.round(input.scaleWidth)) : "-2";
+      const height = input.scaleHeight ? String(Math.round(input.scaleHeight)) : "-2";
+      parts.push(`scale=${width}:${height}`);
+    }
+    if (input.lut) {
+      parts.push(...buildLutFilter("v", input.lut, "vlutout"));
+    }
+    args.push("-vf", parts.join(";"));
   }
   if (input.fps) args.push("-r", String(input.fps));
   const enhanceFilter = buildAudioEnhanceFilter(input.audioEnhance);
@@ -293,6 +352,11 @@ export function buildAssembleArgs(input: AssembleArgsInput): string[] {
   const font = input.font || defaultDrawtextFont();
   const subtitleMode: SubtitleRenderMode = input.subtitleMode ?? "drawtext";
   let videoLabel = "vconcat";
+  if (input.lut) {
+    // 全局调色放在字幕烧录之前：lut3d 作用于画面，字幕保持原样可读。
+    buildLutFilter(videoLabel, input.lut, "vlutgraded").forEach((filter) => filters.push(filter));
+    videoLabel = "vlutgraded";
+  }
   if (subtitleMode === "ass" && input.subtitleFile) {
     const next = "vsub";
     filters.push(`[${videoLabel}]subtitles=filename='${escapeFilterPath(input.subtitleFile)}'[${next}]`);

@@ -1,4 +1,6 @@
-import { Body, Controller, Delete, Get, NotFoundException, Param, Post, Put } from "@nestjs/common";
+import { Body, Controller, Delete, Get, NotFoundException, Param, Post, Put, Res } from "@nestjs/common";
+import type { Response } from "express";
+import { edlFileName, exportProjectToEdl } from "./edl";
 import { ProjectsService } from "./projects.service";
 
 function notFound(code: string, message: string): never {
@@ -32,6 +34,33 @@ export class ProjectsController {
     const row = this.projects.get(id);
     if (!row) return notFound("not_found", "Project not found");
     return row;
+  }
+
+  /** CMX3600 EDL 导出（OpenFilm P1 借鉴）：视频-only 单轨 conform，供 DaVinci/FCP/Premiere 导入。 */
+  @Get(":id/export.edl")
+  async exportEdl(@Param("id") id: string, @Res() res: Response): Promise<void> {
+    const row = await this.projects.get(id);
+    if (!row) return notFound("not_found", "Project not found");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.data);
+    } catch {
+      return notFound("invalid_project_data", "Stored project data is not valid JSON");
+    }
+    const wrapper = parsed as { project?: Record<string, unknown> };
+    const project = (wrapper.project ?? parsed) as unknown as Parameters<typeof exportProjectToEdl>[0];
+    const result = exportProjectToEdl(project);
+    const filename = edlFileName(row.title || id);
+    res.setHeader("Content-Type", "application/x-edl; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+    res.setHeader("X-Edl-Events", String(result.events));
+    if (result.issues.length) {
+      res.setHeader(
+        "X-Edl-Issues",
+        encodeURIComponent(JSON.stringify(result.issues.map(({ code, clipId, message }) => ({ code, clipId, message })))),
+      );
+    }
+    res.send(result.edl);
   }
 
   @Post()
