@@ -66,7 +66,7 @@ describe("skillsForCategory", () => {
 });
 
 describe("AI FDE Hub project skill pack", () => {
-  it("registers the eleven project skills as built-ins with origin metadata", () => {
+  it("registers the twelve project skills as built-ins with origin metadata", () => {
     const ids = [
       "ai-fde-hub-master",
       "article-research-writer",
@@ -79,6 +79,7 @@ describe("AI FDE Hub project skill pack", () => {
       "subtitle",
       "render",
       "publish",
+      "digital-human-real",
     ];
     expect([...PROJECT_SKILL_IDS].sort()).toEqual([...ids].sort());
     for (const id of ids) {

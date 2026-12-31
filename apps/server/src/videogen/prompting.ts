@@ -64,6 +64,34 @@ export const CHARACTER_LOCK_NEGATIVE = [
   "extra characters",
 ].join(", ");
 
+/**
+ * Talking-head performance law (adapted from lonely-dance-lab/digital-human-real-skill,
+ * MIT). A presenter shot fails when it "moves unlike a human", not when it lacks
+ * resolution: gaze must breathe, blinks must be irregular, the mouth must relax
+ * between sentences, and the body must keep breathing. Appended to every shot that
+ * contains a character so live / oral / remix plans share one performance standard.
+ */
+export const TALKING_HEAD_PERFORMANCE_POSITIVE = [
+  "Natural gaze mostly at the lens with occasional brief motivated gaze shifts returning within 1.5s.",
+  "Irregular natural blinks landing on sentence pauses and gaze returns.",
+  "Mouth relaxed and closed between sentences, jaw loose, only a hint of upper teeth while speaking.",
+  "Subtle head sway following speech stress; shoulders rise gently with breathing throughout.",
+  "Hands rest still at a natural resting position; at most one simple gesture per sentence.",
+  "Single continuous take, real-time speed, no camera push or cut, do not freeze on the final frame.",
+].join(" ");
+
+/** Performance-side negatives: the ways a digital presenter looks fake. */
+export const TALKING_HEAD_PERFORMANCE_NEGATIVE = [
+  "staring fixed gaze",
+  "mechanical metronomic blinking",
+  "frozen mouth between sentences",
+  "stiff mannequin body",
+  "exaggerated pantomime",
+  "camera push-in",
+  "mid-shot cuts",
+  "frozen final frame",
+].join(", ");
+
 /** Photographic law appended to every scene prompt. Short enough to survive
  * gateway prompt limits, strict enough to keep the deck out of the film. */
 export const CINEMATIC_LAW = [
@@ -153,12 +181,14 @@ export function normalizePromptPack(
   const videoParts = [
     videoBase,
     lock ? `保持以下人物完全一致：${lock}` : "",
+    cast.length ? TALKING_HEAD_PERFORMANCE_POSITIVE : "",
     "从给定首帧无缝开始，动作连续，镜头不跳切；画面中不要出现文字、字幕或水印。",
   ].filter(Boolean);
 
   const negative = [
     CINEMATIC_NEGATIVE_PROMPT,
     cast.length ? CHARACTER_LOCK_NEGATIVE : "",
+    cast.length ? TALKING_HEAD_PERFORMANCE_NEGATIVE : "",
     String(override?.negative ?? "").trim(),
   ].filter(Boolean).join(", ");
 

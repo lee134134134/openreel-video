@@ -96,7 +96,8 @@
           "editing": "allow",
           "subtitle": "allow",
           "render": "allow",
-          "publish": "allow"
+          "publish": "allow",
+          "digital-human-real": "allow"
         },
         "comfyui_*": "allow"
       }

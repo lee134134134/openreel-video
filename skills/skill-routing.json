@@ -134,12 +134,15 @@
         "数字人",
         "PPT 数字人",
         "真人出镜",
-        "数字人成片"
+        "数字人成片",
+        "数字人真人感",
+        "真人感数字人"
       ],
       "skills": [
         "ai-fde-hub-master",
         "article-to-spoken-script",
         "article-to-video-script",
+        "digital-human-real",
         "quality-gate"
       ],
       "optionalSkills": [
@@ -154,6 +157,7 @@
         "一屏一观点或逐镜口播结构",
         "每段旁白与画面/幻灯片对应",
         "数字人小窗不遮挡标题要点",
+        "出镜表演规则（眼神/眨眼/停顿/口型/换气/身体）与首帧图规范",
         "quality-gate 结论"
       ]
     },

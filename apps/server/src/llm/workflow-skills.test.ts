@@ -116,8 +116,9 @@ describe("SkillsController", () => {
     };
     expect(payload.ok).toBe(true);
     expect(payload.errors).toEqual([]);
-    expect(payload.counts.skills).toBe(11);
+    expect(payload.counts.skills).toBe(12);
     expect(payload.counts.workflows).toBeGreaterThanOrEqual(13);
+    expect(payload.skills.map((skill) => skill.id)).toContain("digital-human-real");
     expect(payload.skills.map((skill) => skill.id)).toContain("ai-fde-hub-master");
     expect(payload.skills.map((skill) => skill.id)).toEqual(
       expect.arrayContaining(["editing", "subtitle", "render", "publish"]),

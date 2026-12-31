@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { resolveWorkflowSkills } from "../llm/workflow-skills";
 import { StorageService } from "../storage/storage.service";
 import { ScriptService } from "./script.service";
+import { TALKING_HEAD_PERFORMANCE_POSITIVE } from "./prompting";
 
 export interface LivePlanInput {
   /** Spoken script or markdown */
@@ -262,7 +263,7 @@ export class LiveService {
       id: "host",
       name: persona.name,
       appearance: `${faceImage ? "same person as reference face, " : ""}${persona.appearance}, ${outfit}, consistent identity, natural skin texture, realistic`,
-      anchorPrompt: `portrait of the same host person, ${persona.appearance}, ${outfit}, ${scene}, front facing, photorealistic`,
+      anchorPrompt: `portrait of the same host person, ${persona.appearance}, ${outfit}, ${scene}, front facing, photorealistic, large clear head framing with eyes and mouth fully visible, relaxed closed lips or slight closed-mouth smile, visible skin pores and fine flaws, matte skin, single motivated key light, focus on the eyes`,
     };
     plan.characters = [character, ...(plan.characters ?? []).filter(c => c.id !== 'host')].slice(0, 4);
     plan.scenes = plan.scenes.map((s, i) => ({
@@ -277,7 +278,7 @@ export class LiveService {
         ...(s.shotSpec ?? {}),
         ...(faceImage ? { referenceImage: faceImage, referenceRole: "character" as const } : {}),
       },
-      visualPrompt: `Photorealistic talking-head presenter video, same person as reference image, ${outfit}, ${scene}. ${s.visualPrompt || s.narration}. Natural speaking gestures, subtle head movement, eye contact, cinematic lighting.`,
+      visualPrompt: `Photorealistic talking-head presenter video, same person as reference image, ${outfit}, ${scene}. ${s.visualPrompt || s.narration}. Natural speaking gestures, subtle head movement, eye contact, cinematic lighting. ${TALKING_HEAD_PERFORMANCE_POSITIVE}`,
       motion: s.motion || (i % 2 === 0 ? "zoom-in" : "dynamic"),
       requiresVideo: true,
     }));

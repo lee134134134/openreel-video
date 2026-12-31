@@ -3,6 +3,8 @@ import type { VideogenPlan } from "@openreel/plugin-sdk";
 import {
   CHARACTER_LOCK_NEGATIVE,
   CINEMATIC_LAW,
+  TALKING_HEAD_PERFORMANCE_NEGATIVE,
+  TALKING_HEAD_PERFORMANCE_POSITIVE,
   normalizePromptPack,
   stableSeed,
 } from "./prompting";
@@ -42,6 +44,26 @@ describe("prompt engineering", () => {
     expect(pack.negative).toContain("cartoon");
     expect(pack.negative).toContain(CHARACTER_LOCK_NEGATIVE);
     expect(pack.seed).toBe(123);
+  });
+
+  it("adds talking-head performance clauses for on-camera characters", () => {
+    const pack = normalizePromptPack(plan, plan.scenes[0]);
+    expect(pack.video).toContain(TALKING_HEAD_PERFORMANCE_POSITIVE);
+    expect(pack.negative).toContain(TALKING_HEAD_PERFORMANCE_NEGATIVE);
+    expect(pack.negative.length).toBeLessThanOrEqual(1_200);
+  });
+
+  it("omits performance and character locks for castless shots", () => {
+    // A castless plan (pure b-roll): no character list at all.
+    const broll: VideogenPlan = {
+      ...plan,
+      characters: [],
+      scenes: [{ ...plan.scenes[0], characters: [] }],
+    };
+    const pack = normalizePromptPack(broll, broll.scenes[0]);
+    expect(pack.video).not.toContain(TALKING_HEAD_PERFORMANCE_POSITIVE);
+    expect(pack.negative).not.toContain(TALKING_HEAD_PERFORMANCE_NEGATIVE);
+    expect(pack.negative).not.toContain(CHARACTER_LOCK_NEGATIVE);
   });
 
   it("keeps LLM creative copy but never drops the hard locks", () => {

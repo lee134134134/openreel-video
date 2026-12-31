@@ -202,6 +202,7 @@ const PROJECT_SKILL_LABELS: Readonly<Record<string, string>> = {
   "subtitle": "OpenReel 字幕制作与烧录",
   "render": "OpenReel 渲染与成片验收",
   "publish": "OpenReel 平台发布",
+  "digital-human-real": "数字人真人感表演配方",
 };
 
 /** Default UI category for each project-synced skill. */
@@ -217,11 +218,12 @@ const PROJECT_SKILL_CATEGORIES: Readonly<Record<string, SkillCategory>> = {
   "subtitle": "video",
   "render": "video",
   "publish": "general",
+  "digital-human-real": "oral",
 };
 
 /**
  * Project skills generated from `skills/ai-fde-hub` plus the native
- * `skills/{editing,subtitle,render,publish}` sources and synced to
+ * `skills/{editing,subtitle,render,publish,digital-human-real}` sources and synced to
  * `.opencode/skills`. They are browser-safe so both the settings UI and the
  * NestJS server resolve the exact same prompts.
  */
