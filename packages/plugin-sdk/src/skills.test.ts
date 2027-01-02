@@ -66,7 +66,7 @@ describe("skillsForCategory", () => {
 });
 
 describe("AI FDE Hub project skill pack", () => {
-  it("registers the twelve project skills as built-ins with origin metadata", () => {
+  it("registers the thirteen project skills as built-ins with origin metadata", () => {
     const ids = [
       "ai-fde-hub-master",
       "article-research-writer",
@@ -80,6 +80,7 @@ describe("AI FDE Hub project skill pack", () => {
       "render",
       "publish",
       "digital-human-real",
+      "documentary-real-video",
     ];
     expect([...PROJECT_SKILL_IDS].sort()).toEqual([...ids].sort());
     for (const id of ids) {
@@ -94,9 +95,9 @@ describe("AI FDE Hub project skill pack", () => {
 
   it("exposes all routed workflows with master first and a release gate", () => {
     expect(SKILL_ROUTING_RULES.alwaysLoadFirst).toBe("ai-fde-hub-master");
-    expect(SKILL_WORKFLOWS.length).toBeGreaterThanOrEqual(13);
+    expect(SKILL_WORKFLOWS.length).toBeGreaterThanOrEqual(14);
     expect(SKILL_WORKFLOWS.map((workflow) => workflow.id)).toEqual(
-      expect.arrayContaining(["editing", "subtitle", "render", "publish"]),
+      expect.arrayContaining(["editing", "subtitle", "render", "publish", "documentary-real-video"]),
     );
     for (const workflow of SKILL_WORKFLOWS) {
       expect(workflow.skills[0]).toBe("ai-fde-hub-master");
@@ -142,6 +143,7 @@ describe("resolveWorkflowSkillRefs", () => {
 describe("detectWorkflowId", () => {
   it("routes requests to the matching workflow and keeps a fallback", () => {
     expect(detectWorkflowId("帮我做一支爆款复刻短片")).toBe("remix");
+    expect(detectWorkflowId("生成极致纪实感手机随手拍和四视图定妆照")).toBe("documentary-real-video");
     expect(detectWorkflowId("把 PPT 数字人做成成片")).toBe("oral-presenter");
     expect(detectWorkflowId("请检查 ComfyUI 运维 安装依赖 报错")).toBe("comfy-ops");
     expect(detectWorkflowId("帮我剪辑时间线并调色")).toBe("editing");

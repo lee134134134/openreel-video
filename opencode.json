@@ -97,7 +97,8 @@
           "subtitle": "allow",
           "render": "allow",
           "publish": "allow",
-          "digital-human-real": "allow"
+          "digital-human-real": "allow",
+          "documentary-real-video": "allow"
         },
         "comfyui_*": "allow"
       }

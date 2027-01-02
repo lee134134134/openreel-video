@@ -72,6 +72,7 @@ describe("resolveWorkflowSkillPrompt", () => {
 
   it("routes chat text to the matching workflow", () => {
     expect(detectRequestWorkflow("帮我做一支爆款复刻短片")).toBe("remix");
+    expect(detectRequestWorkflow("生成极致纪实感 9:16 纪实视频提示词")).toBe("documentary-real-video");
     expect(detectRequestWorkflow("检查 ComfyUI 运维 安装依赖", "video-script")).toBe("comfy-ops");
     expect(detectRequestWorkflow("帮我剪辑时间线并调色")).toBe("editing");
     expect(detectRequestWorkflow("给这段口播加字幕并做字幕对齐")).toBe("subtitle");
@@ -116,9 +117,10 @@ describe("SkillsController", () => {
     };
     expect(payload.ok).toBe(true);
     expect(payload.errors).toEqual([]);
-    expect(payload.counts.skills).toBe(12);
-    expect(payload.counts.workflows).toBeGreaterThanOrEqual(13);
+    expect(payload.counts.skills).toBe(13);
+    expect(payload.counts.workflows).toBeGreaterThanOrEqual(14);
     expect(payload.skills.map((skill) => skill.id)).toContain("digital-human-real");
+    expect(payload.skills.map((skill) => skill.id)).toContain("documentary-real-video");
     expect(payload.skills.map((skill) => skill.id)).toContain("ai-fde-hub-master");
     expect(payload.skills.map((skill) => skill.id)).toEqual(
       expect.arrayContaining(["editing", "subtitle", "render", "publish"]),

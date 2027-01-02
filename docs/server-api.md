@@ -34,7 +34,7 @@ AgentEvent: `{session|status|message|tool_call|tool_result|usage|error}` (see pl
 ## Skills（OpenCode 项目技能 + AI FDE Hub 工作流路由）
 
 规范源：AI FDE Hub 内容技能 `skills/ai-fde-hub/<NN-name>/SKILL.md`（7 个）+ 原生操作技能
-`skills/{editing,subtitle,render,publish,digital-human-real}/SKILL.md`（5 个，含上游 MIT 改编的 `digital-human-real` 数字人真人感配方）+ `skills/skill-routing.json`（13 个工作流）；
+`skills/{editing,subtitle,render,publish,digital-human-real,documentary-real-video}/SKILL.md`（6 个，含上游 MIT 改编的 `digital-human-real` 数字人真人感配方与 `documentary-real-video` 极致纪实感视频提示词）+ `skills/skill-routing.json`（14 个工作流）；
 同步目标：`.opencode/skills/<skill-id>/SKILL.md` 与浏览器安全的 `packages/plugin-sdk/src/skill-pack.generated.ts`。
 修改后运行 `node scripts/sync-agent-skills.mjs`，提交前用 `node scripts/sync-agent-skills.mjs --check`。
 

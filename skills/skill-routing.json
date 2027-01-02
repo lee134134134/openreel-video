@@ -161,6 +161,44 @@
         "quality-gate 结论"
       ]
     },
+    "documentary-real-video": {
+      "label": "极致纪实感 AI 视频（四视图定妆照 + 9:16 纪实视频提示词）",
+      "intents": [
+        "极致纪实感",
+        "纪实视频",
+        "纪实偷拍",
+        "手机随手拍",
+        "四视图定妆照",
+        "人物四视图",
+        "定妆照提示词",
+        "毫无AI味",
+        "以假乱真",
+        "9:16纪实"
+      ],
+      "skills": [
+        "ai-fde-hub-master",
+        "article-to-video-script",
+        "documentary-real-video",
+        "quality-gate"
+      ],
+      "optionalSkills": [
+        "technical-validation"
+      ],
+      "inputContract": [
+        "视频时长（默认 8–10 秒）",
+        "人物（年龄/性别/气质/穿搭）",
+        "地点与时间（精确到月份/工作日时间/城市/场所）",
+        "画外掌镜人身份",
+        "是否带产品及状态（无则省略）",
+        "2–3 句大白话台词"
+      ],
+      "outputContract": [
+        "人物四视图定妆照提示词（16:9 纯中灰棚拍、特写+正侧背全身、无磨皮/文字/水印）",
+        "竖屏 9:16 纪实视频提示词（完整 8 模块、@Image1 锚定、拍摄失误与收尾、按秒 3 段分镜）",
+        "分别输出中文版与英文框架+中文台词版",
+        "quality-gate 结论"
+      ]
+    },
     "remix": {
       "label": "爆款复刻（参考拆解 / 复盘）",
       "intents": [

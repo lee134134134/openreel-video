@@ -11,11 +11,11 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 四个创作工作流统一由你管理（Web 编辑器右侧 AI 面板的 4 个页签）：**视频生成 / 文章转语音 / 数字人视频 / 爆款复刻**（数字人视频含 PPT 数字人 / 数字人成片 / 真人出镜三模式；爆款复刻原「参考拆解」，再早为「复盘」）。
 本地执行面包括：ComfyUI、indexTTS2、字幕渲染、文生图、文生视频。
-内容创作与原生操作工作流按 `skills/skill-routing.json`（13 个工作流）路由，用 `skill` 工具加载 `.opencode/skills/` 下的 AI FDE Hub 技能（`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`）与原生操作技能（`editing` 剪辑/项目版本、`subtitle` 字幕制作/烧录、`render` 渲染/转码/审片/成片验收、`publish` 平台发布、`digital-human-real` 数字人真人感出镜表演）；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
+内容创作与原生操作工作流按 `skills/skill-routing.json`（14 个工作流）路由，用 `skill` 工具加载 `.opencode/skills/` 下的 AI FDE Hub 技能（`ai-fde-hub-master` → `article-research-writer` →（按需）`technical-validation` → `article-to-spoken-script` → `article-to-video-script` → `content-repurposing` → `quality-gate`）与原生操作技能（`editing` 剪辑/项目版本、`subtitle` 字幕制作/烧录、`render` 渲染/转码/审片/成片验收、`publish` 平台发布、`digital-human-real` 数字人真人感出镜表演、`documentary-real-video` 极致纪实感 AI 视频提示词）；内置技能 `fde-video-script` / `fde-oral-script` / `fde-quality-gate` 已接入分类默认。
 
 ## 0.5 Skill 自动加载（必须，先于执行）
 
-项目已配置 OpenCode 项目技能源 `.opencode/skills/<skill-id>/SKILL.md`（共 12 个：AI FDE Hub 7 个由 `skills/ai-fde-hub/` 原样同步自 `AI_FDE_Hub_Skills`，原生操作技能 `editing/subtitle/render/publish/digital-human-real` 由 `skills/<id>/SKILL.md` 同步；`digital-human-real` 是上游 `lonely-dance-lab/digital-human-real-skill`（MIT）的本地化改编，用于数字人口播的出镜表演与首帧规范），权威路由表在 `skills/skill-routing.json`。每次任务：
+项目已配置 OpenCode 项目技能源 `.opencode/skills/<skill-id>/SKILL.md`（共 13 个：AI FDE Hub 7 个由 `skills/ai-fde-hub/` 原样同步自 `AI_FDE_Hub_Skills`，原生操作技能 `editing/subtitle/render/publish/digital-human-real/documentary-real-video` 由 `skills/<id>/SKILL.md` 同步；`digital-human-real` 是上游 `lonely-dance-lab/digital-human-real-skill`（MIT）的本地化改编，用于数字人口播的出镜表演与首帧规范；`documentary-real-video` 用于四视图定妆照与竖屏 9:16 极致纪实感视频双语提示词改写），权威路由表在 `skills/skill-routing.json`。每次任务：
 
 1. 先识别工作流（可多选），再对路由表中该工作流的 `skills` 按顺序调用 `skill({name})` 加载；始终先加载 `ai-fde-hub-master`。
 2. 在任务契约中写明 `已加载技能：…`；交付证据中记录实际加载的 skill id 与关键约束。
@@ -30,6 +30,7 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 | 口播稿/文字转语音 | `ai-fde-hub-master` → `article-to-spoken-script` →（按需 `technical-validation`）→ `quality-gate` | 已审核母本、时长/语速/音色（默认 0.86/warm） | 可朗读口语稿；API `skills` 默认带 `fde-oral-script` |
 | 视频创作/剧本分镜 | `ai-fde-hub-master` → `article-to-video-script` →（按需 `technical-validation`）→ `quality-gate` | 主题/文章、画幅、时长、关键图用途 | 可执行分镜 + 连续性锚点 + 禁文字提示词 |
 | 数字人/口播视频/PPT 数字人 | `ai-fde-hub-master` → `article-to-spoken-script` → `article-to-video-script` → `digital-human-real` → `quality-gate` | 文案/Markdown、人脸图、音色、小窗位置 | 一屏一观点/逐镜口播，小窗不遮挡要点；出镜表演规则（眼神/眨眼/停顿/口型/换气/身体）与首帧图规范 |
+| 极致纪实感 AI 视频 | `ai-fde-hub-master` → `article-to-video-script` → `documentary-real-video` → `quality-gate` | 时长（默认 8–10s）、人物、地点时间、画外掌镜人、产品状态、2–3 句大白话台词 | 四视图定妆照提示词 + 8 模块竖屏 9:16 纪实视频提示词（中文版 + 英文框架/中文台词版） |
 | 爆款复刻 | `ai-fde-hub-master` → `article-to-video-script` → `quality-gate` | 参考分析、目标时长/平台 | 节奏/镜头/复刻公式 + 门禁 |
 | 字幕/文生图/文生视频 | `ai-fde-hub-master` → `article-to-video-script` → `quality-gate` | 画面/字幕需求、分辨率/帧率/安全区 | 无文字/水印提示词、字幕安全区 + ffprobe 证据 |
 | 多平台分发 | `ai-fde-hub-master` → `content-repurposing` → `quality-gate` | 已审核母本、平台/受众/语言 | 按平台重组的版本与分发计划 |
@@ -190,7 +191,7 @@ indexTTS2 与后端 API。所有模型调用必须使用免费模型：provider 
 
 - 流水线档位与串行调度：`skills/video-pipeline/skill.md`
 - Skill 路由配置：`skills/skill-routing.json`
-- OpenCode 项目技能源：`.opencode/skills/<skill-id>/SKILL.md`（由 `node scripts/sync-agent-skills.mjs` 从 `skills/ai-fde-hub/` 与原生 `skills/{editing,subtitle,render,publish,digital-human-real}/SKILL.md` 同步）
+- OpenCode 项目技能源：`.opencode/skills/<skill-id>/SKILL.md`（由 `node scripts/sync-agent-skills.mjs` 从 `skills/ai-fde-hub/` 与原生 `skills/{editing,subtitle,render,publish,digital-human-real,documentary-real-video}/SKILL.md` 同步）
 - AI FDE Hub 内容技能：`skills/ai-fde-hub/README.md`（原样复制自上游 `AI_FDE_Hub_Skills` 技能包）
 - ComfyUI 自主编排：`skills/comfyui-autonomous/SKILL.md`
 - 本地栈与接口：`docs/local-stack.md`、`docs/server-api.md`
