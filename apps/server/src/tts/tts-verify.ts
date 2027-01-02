@@ -96,7 +96,11 @@ export function normalizePronunciationEquivalence(text: string): string {
     .replace(/axion/gi, "阿克西恩")
     // ASR 把 Axion 听成 action/axie 的各种前缀变体（D-Action/1Action/Eaction/以Action/AXIE）。
     .replace(/(?:[德欧以亿一1e]?-?)action/gi, "阿克西恩")
-    .replace(/axie/gi, "阿克西恩");
+    .replace(/axie/gi, "阿克西恩")
+    // 3) 中文叠词「X不X」被 ASR 归一化成「X部Y」式同音写法（确定性，重试无效）：
+    //    「全不全」(quán bu quán，轻声不) 被 mlx_whisper 稳定听成「全部权」(quánbùquán)。
+    //    只折叠 3 字叠词整体，不动单独的「不全」（「不全对」≠「不对」语义不同，不能折叠）。
+    .replace(/全不全/g, "全部权");
   return normalizeForCompare(folded)
     .replace(/大语言模型/g, "llm")
     .replace(/智能体/g, "agent");

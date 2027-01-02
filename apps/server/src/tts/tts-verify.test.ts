@@ -61,6 +61,24 @@ describe("pronunciation equivalence and critical tokens", () => {
     }
   });
 
+  it("folds the 全不全 reduplication ASR drift without touching 不全 (RAG regression)", () => {
+    // 真实回归：20261124-RAG 12 字分段「另一件是标签贴得全不全。」被 mlx_whisper
+    // 确定性听成「另一件是标签贴的全部权。」（quán bu quán 轻声不 → quánbùquán），
+    // sim 0.727 三次重试全挂（same=3）。折叠 3 字叠词整体后应通过。
+    const expected = "另一件是标签贴得全不全。";
+    const transcript = "另一件是标签贴的全部权。";
+    expect(textSimilarity(expected, transcript)).toBeGreaterThanOrEqual(0.82);
+    const alignment = analyzeTextAlignment(expected, transcript);
+    expect(alignment.longestMismatch?.length ?? 0).toBeLessThan(8);
+    // 孤立变体也应等价。
+    expect(textSimilarity("全不全都可以。", "全部权都可以。")).toBe(1);
+    // 误伤防护：单独的「不全」不折叠（「不全对」≠「不对」），「全部权」自身不受影响。
+    expect(normalizePronunciationEquivalence("这个方案不全对")).not.toBe(
+      normalizePronunciationEquivalence("这个方案不对"),
+    );
+    expect(textSimilarity("全部权利归用户所有", "全部权利归用户所有")).toBe(1);
+  });
+
   it("flags missing multi-digit numbers", () => {
     expect(checkCriticalTokens("2026年目标720p输出", "2026年目标720p输出")).toEqual([]);
     expect(checkCriticalTokens("2026年目标720p输出", "二零二五年目标高清输出")).toEqual(["2026", "720"]);
