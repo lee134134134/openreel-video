@@ -98,10 +98,10 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
         <Card
           variant="red"
           padding={3}
-          className="flex items-center gap-2 border border-red-500/30"
+          className="flex items-center gap-2 border border-status-error/30"
         >
-          <AlertCircle size={14} className="text-red-400 shrink-0" aria-hidden />
-          <Text type="supporting" className="text-[10px] text-red-400">
+          <AlertCircle size={14} className="text-status-error shrink-0" aria-hidden />
+          <Text type="supporting" className="text-[10px] text-status-error">
             {error}
           </Text>
         </Card>
@@ -139,7 +139,7 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
       ) : (
         <div className="space-y-4">
           <Card
-            variant="green"
+            variant="default"
             padding={3}
             className="flex items-center justify-between border border-primary/30"
           >
@@ -358,12 +358,12 @@ export const AudioTextSyncPanel: React.FC<BeatSyncPanelProps> = ({ clipId }) => 
 
           {progress?.phase === "complete" && (
             <Card
-              variant="green"
+              variant="default"
               padding={2}
-              className="flex items-center gap-2 border border-green-500/30"
+              className="flex items-center gap-2 border border-status-success/30"
             >
-              <Check size={14} className="text-green-400" aria-hidden />
-              <Text type="supporting" className="text-[10px] text-green-400">
+              <Check size={14} className="text-status-success" aria-hidden />
+              <Text type="supporting" className="text-[10px] text-status-success">
                 {progress.message}
               </Text>
             </Card>

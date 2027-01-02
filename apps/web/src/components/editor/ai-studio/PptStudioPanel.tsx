@@ -282,7 +282,7 @@ export function PptStudioPanel(): JSX.Element {
         </section>
 
         {warning && (
-          <div className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2.5 py-2 text-[10px] leading-relaxed text-amber-400">
+          <div className="rounded-md border border-primary/30 bg-primary/10 px-2.5 py-2 text-[10px] leading-relaxed text-primary">
             {warning}
           </div>
         )}
@@ -304,7 +304,7 @@ export function PptStudioPanel(): JSX.Element {
                 </button>
               </div>
               {jobId && !trackedJob && (
-                <div className="mt-2 rounded-md border border-green-500/30 bg-green-500/10 px-2 py-1.5 text-[10px] text-green-400">
+                <div className="mt-2 rounded-md border border-status-success/30 bg-status-success/10 px-2 py-1.5 text-[10px] text-status-success">
                   任务 {jobId.slice(0, 8)} 已排队，可在「视频生成」页签查看进度与成片。
                 </div>
               )}

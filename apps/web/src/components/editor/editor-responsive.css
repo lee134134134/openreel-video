@@ -3,8 +3,8 @@
 .editor-mode-switch { display: inline-flex; align-items: center; gap: 3px; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); }
 .editor-mode-button { min-height: 30px; border: 0; border-radius: 7px; padding: 0 12px; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 140ms ease, color 140ms ease; }
 .editor-mode-button:hover { background: var(--hover); color: var(--fg); }
-.editor-mode-button.is-active { background: var(--bg-1); color: var(--accent); box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
-.editor-mode-button:focus-visible, .editor-layout-reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.editor-mode-button.is-active { background: var(--bg-1); color: var(--accent); border: 1px solid var(--ds-hairline); }
+.editor-mode-button:focus-visible, .editor-layout-reset:focus-visible { outline: 2px solid var(--ds-primary-focus); outline-offset: 2px; }
 .editor-mode-hint { overflow: hidden; color: var(--fg-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .editor-layout-reset { margin-left: auto; border: 0; border-radius: 7px; padding: 6px 9px; background: transparent; color: var(--fg-2); font: inherit; font-size: 11px; cursor: pointer; }
 .editor-layout-reset:hover { background: var(--hover); color: var(--fg); }
@@ -39,8 +39,8 @@
 .editor-compact [data-timeline-height-resize] { display: none; }
 .editor-compact [data-timeline-clip][aria-pressed="true"] { overflow: visible; }
 .editor-compact [data-timeline-trim] { width: 44px; min-height: 44px; touch-action: none; background: transparent !important; }
-.editor-compact [data-timeline-trim="left"] { transform: translateX(-22px); box-shadow: inset 3px 0 0 #4ade80; }
-.editor-compact [data-timeline-trim="right"] { transform: translateX(22px); box-shadow: inset -3px 0 0 #4ade80; }
+.editor-compact [data-timeline-trim="left"] { transform: translateX(-22px); outline: 3px solid var(--ds-primary); outline-offset: -3px; }
+.editor-compact [data-timeline-trim="right"] { transform: translateX(22px); outline: 3px solid var(--ds-primary); outline-offset: -3px; }
 .editor-compact [data-timeline-clip]:not([aria-pressed="true"]) [data-timeline-trim],
 .editor-compact [data-timeline-clip][data-locked="true"] [data-timeline-trim] { pointer-events: none; }
 .editor-touch-move { display: none; }

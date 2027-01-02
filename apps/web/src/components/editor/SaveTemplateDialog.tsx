@@ -167,18 +167,18 @@ export const SaveTemplateDialog: React.FC<SaveTemplateDialogProps> = ({
           <LayoutContent className="max-h-[70vh] overflow-y-auto">
         <div className="space-y-4">
           {success && (
-            <Card variant="green" padding={3} className="flex items-center gap-2 border border-green-500/30">
-              <Check size={16} className="text-green-400" aria-hidden />
-              <Text type="supporting" className="text-green-400">
+            <Card variant="default" padding={3} className="flex items-center gap-2 border border-status-success/30">
+              <Check size={16} className="text-status-success" aria-hidden />
+              <Text type="supporting" className="text-status-success">
                 模板已保存
               </Text>
             </Card>
           )}
 
           {error && (
-            <Card variant="red" padding={3} className="flex items-center gap-2 border border-red-500/30">
-              <AlertCircle size={16} className="text-red-400" aria-hidden />
-              <Text type="supporting" className="text-red-400">{error}</Text>
+            <Card variant="red" padding={3} className="flex items-center gap-2 border border-status-error/30">
+              <AlertCircle size={16} className="text-status-error" aria-hidden />
+              <Text type="supporting" className="text-status-error">{error}</Text>
             </Card>
           )}
 

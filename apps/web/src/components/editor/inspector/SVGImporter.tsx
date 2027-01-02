@@ -193,9 +193,9 @@ export const SVGImporter: React.FC<SVGImporterProps> = ({
  transition-colors duration-200
  ${
    status === "error"
-     ? "border-red-500 bg-red-500/10"
+     ? "border-status-error bg-status-error/10"
      : status === "success"
-       ? "border-green-500 bg-green-500/10"
+       ? "border-status-success bg-status-success/10"
        : "border-border hover:border-primary hover:bg-primary/5"
  }
  `}
@@ -205,9 +205,9 @@ export const SVGImporter: React.FC<SVGImporterProps> = ({
           {status === "loading" ? (
             <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" />
           ) : status === "success" ? (
-            <Check size={24} className="text-green-500" />
+            <Check size={24} className="text-status-success" />
           ) : status === "error" ? (
-            <AlertCircle size={24} className="text-red-500" />
+            <AlertCircle size={24} className="text-status-error" />
           ) : (
             <Upload size={24} className="text-fg-3" />
           )}
@@ -219,11 +219,11 @@ export const SVGImporter: React.FC<SVGImporterProps> = ({
                 导入中…
               </Text>
             ) : status === "success" ? (
-              <Text type="supporting" className="text-[10px] text-green-500">
+              <Text type="supporting" className="text-[10px] text-status-success">
                 SVG 导入成功
               </Text>
             ) : status === "error" ? (
-              <Text type="supporting" className="text-[10px] text-red-500">
+              <Text type="supporting" className="text-[10px] text-status-error">
                 {errorMessage}
               </Text>
             ) : (

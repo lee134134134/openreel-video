@@ -391,7 +391,7 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
   return (
     <div className="space-y-3">
       <Card
-        variant="green"
+        variant="default"
         padding={2}
         className="flex items-center gap-2 border border-primary/30"
       >
@@ -414,7 +414,7 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
         <div className="flex items-center gap-2">
           <div
             className={`w-2 h-2 rounded-full ${
-              showControls ? "bg-green-400" : "bg-gray-500"
+              showControls ? "bg-status-success" : "bg-gray-500"
             }`}
           />
           <Text type="supporting" color="primary" weight="bold">
@@ -607,12 +607,12 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
               ) : (
                 <div className="space-y-2">
                   <Card
-                    variant="green"
+                    variant="default"
                     padding={2}
-                    className="flex items-center gap-2 border border-green-500/20"
+                    className="flex items-center gap-2 border border-status-success/20"
                   >
-                    <Check size={12} className="text-green-400" aria-hidden />
-                    <Text type="supporting" className="text-[10px] text-green-400">
+                    <Check size={12} className="text-status-success" aria-hidden />
+                    <Text type="supporting" className="text-[10px] text-status-success">
                       闪避已应用
                     </Text>
                   </Card>
@@ -638,7 +638,7 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
                       size="sm"
                       onClick={handleRemoveDucking}
                       isDisabled={isApplying}
-                      className="text-red-400"
+                      className="text-status-error"
                     />
                   </div>
                 </div>
@@ -652,10 +652,10 @@ export const AudioDuckingSection: React.FC<AudioDuckingSectionProps> = ({
         <Card
           variant="red"
           padding={2}
-          className="flex items-center gap-2 border border-red-500/20"
+          className="flex items-center gap-2 border border-status-error/20"
         >
-          <AlertCircle size={12} className="text-red-400" aria-hidden />
-          <Text type="supporting" className="text-[9px] text-red-400">
+          <AlertCircle size={12} className="text-status-error" aria-hidden />
+          <Text type="supporting" className="text-[9px] text-status-error">
             {errorMessage}
           </Text>
         </Card>

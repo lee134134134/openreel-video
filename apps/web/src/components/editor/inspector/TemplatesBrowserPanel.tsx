@@ -350,8 +350,8 @@ export const TemplatesBrowserPanel: React.FC<TemplatesBrowserPanelProps> = ({
         </div>
 
         {applyError && (
-          <div className="p-2 bg-red-500/10 border border-red-500/30 rounded-lg">
-            <Text type="supporting" display="block" className="text-[10px] text-red-400">
+          <div className="p-2 bg-status-error/10 border border-status-error/30 rounded-lg">
+            <Text type="supporting" display="block" className="text-[10px] text-status-error">
               {applyError}
             </Text>
           </div>
@@ -422,8 +422,8 @@ export const TemplatesBrowserPanel: React.FC<TemplatesBrowserPanelProps> = ({
       </div>
 
       {applyError && (
-        <div className="p-2 bg-red-500/10 border border-red-500/30 rounded-lg">
-          <Text type="supporting" display="block" className="text-[10px] text-red-400">
+        <div className="p-2 bg-status-error/10 border border-status-error/30 rounded-lg">
+          <Text type="supporting" display="block" className="text-[10px] text-status-error">
             {applyError}
           </Text>
         </div>

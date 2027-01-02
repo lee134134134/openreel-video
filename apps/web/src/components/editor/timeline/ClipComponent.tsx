@@ -807,12 +807,12 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
           onDrop={handleDrop}
           className={`group absolute top-[7px] h-12 rounded-lg overflow-hidden ${
             isDragging
-              ? `cursor-grabbing z-50 ${isInvalidDrop ? "opacity-50 ring-2 ring-red-500" : "opacity-90 shadow-lg"}`
+              ? `cursor-grabbing z-50 ${isInvalidDrop ? "opacity-50 ring-2 ring-status-error" : "opacity-90"}`
               : "cursor-grab"
           } ${
             isSelected && !isDragging
               ? isApplyingEffect
-                ? "ring-2 ring-amber-400 z-10"
+                ? "ring-2 ring-primary z-10"
                 : "ring-2 ring-accent z-10"
               : !isDragging ? "hover:brightness-[1.04]" : ""
           } ${clipStyle.bg} border ${clipStyle.border} ${
@@ -831,9 +831,9 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
       {isSelected && !track.locked && <TimelineTouchMoveHandle label={`移动 ${clipName}`} onPointerDown={(event) => touchGesture.start(event, handleMouseDown)} />}
       {isApplyingEffect && (
         <>
-          <div className="absolute -inset-px rounded-lg border border-amber-300/80 shadow-[0_0_18px_rgba(251,191,36,0.55)] pointer-events-none animate-pulse" />
-          <div className="absolute inset-0 bg-[linear-gradient(110deg,transparent_0%,rgba(255,255,255,0.08)_28%,rgba(251,191,36,0.28)_50%,rgba(255,255,255,0.08)_72%,transparent_100%)] pointer-events-none animate-pulse" />
-          <div className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.12em] text-amber-200 pointer-events-none">
+          <div className="absolute -inset-px rounded-lg border border-primary/80 pointer-events-none animate-pulse" />
+          <div className="absolute inset-0 border border-primary pointer-events-none animate-pulse" />
+          <div className="absolute top-1 right-1 rounded-full bg-black/70 px-2 py-0.5 text-[9px] font-medium uppercase tracking-[0.12em] text-primary pointer-events-none">
             {effectApplicationLabel ?? "正在应用效果"}
           </div>
         </>
@@ -921,14 +921,14 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
       )}
 
       {isMotionClip && (
-        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-r from-teal-500/30 via-cyan-500/20 to-slate-500/20 pointer-events-none">
-          <Box size={22} className="text-teal-100/70" />
+        <div className="absolute inset-0 flex items-center justify-center bg-gradient-to-r from-status-success/30 via-primary/20 to-slate-500/20 pointer-events-none">
+          <Box size={22} className="text-status-success/70" />
         </div>
       )}
 
       {isCompoundClip && (
         <div
-          className="absolute inset-0 flex items-center justify-center bg-gradient-to-r from-violet-600/80 via-fuchsia-600/65 to-violet-500/70 pointer-events-none"
+          className="absolute inset-0 flex items-center justify-center bg-gradient-to-r from-primary/80 via-fuchsia-600/65 to-primary/70 pointer-events-none"
           style={
             typeof clip.metadata?.compoundClipColor === "string"
               ? { backgroundColor: clip.metadata.compoundClipColor }
@@ -984,7 +984,7 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
             return (
               <div
                 key={kf.id}
-                className="absolute w-2 h-2 bg-yellow-400 rotate-45 border border-yellow-600"
+                className="absolute w-2 h-2 bg-primary rotate-45 border border-primary"
                 style={{ left: `${posPercent}%`, marginLeft: "-4px" }}
                 title={`${kf.property} @ ${kf.time.toFixed(2)}s`}
               />
@@ -1002,7 +1002,7 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
             onMouseDown={handleTrimMouseDown("left")}
             className={`absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize z-20 flex items-center justify-center transition-opacity ${
               isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            } ${isSelected ? "bg-primary" : isAudio ? "hover:bg-blue-400/50" : isVideo ? "hover:bg-green-400/50" : "hover:bg-primary/50"}`}
+            } ${isSelected ? "bg-primary" : isAudio ? "hover:bg-primary/50" : isVideo ? "hover:bg-status-success/50" : "hover:bg-primary/50"}`}
             style={{ borderRadius: "6px 0 0 6px" }}
             onClick={(e) => e.stopPropagation()}
           >
@@ -1017,7 +1017,7 @@ export const ClipComponent: React.FC<ClipComponentProps> = ({
             onMouseDown={handleTrimMouseDown("right")}
             className={`absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize z-20 flex items-center justify-center transition-opacity ${
               isSelected ? "opacity-100" : "opacity-0 group-hover:opacity-100"
-            } ${isSelected ? "bg-primary" : isAudio ? "hover:bg-blue-400/50" : isVideo ? "hover:bg-green-400/50" : "hover:bg-primary/50"}`}
+            } ${isSelected ? "bg-primary" : isAudio ? "hover:bg-primary/50" : isVideo ? "hover:bg-status-success/50" : "hover:bg-primary/50"}`}
             style={{ borderRadius: "0 6px 6px 0" }}
             onClick={(e) => e.stopPropagation()}
           >

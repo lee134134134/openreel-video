@@ -104,7 +104,7 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
           使用 AI 语义分析（有字幕/提示词时更准）
         </label>
         <Button label={isProcessing ? `${phase} (${progress}%)` : "查找亮点"} icon={isProcessing ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Sparkles size={14} aria-hidden />} variant="primary" size="md" onClick={handleAnalyze} isDisabled={isProcessing} className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-primary hover:bg-primary/90 text-white rounded text-[11px] font-medium transition-colors disabled:opacity-50" />
-        {error && <Text type="supporting" className="text-[10px] text-red-400">{error}</Text>}
+        {error && <Text type="supporting" className="text-[10px] text-status-error">{error}</Text>}
       </div>
       {highlights.length > 0 && (
         <div className="space-y-1.5">
@@ -112,7 +112,7 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
             <div key={index} className={`p-2 rounded border transition-colors cursor-pointer ${selected.has(index) ? "bg-primary/10 border-primary/30" : "bg-background-tertiary border-transparent hover:border-border"}`} onClick={() => toggleSelect(index)}>
               <div className="flex items-center justify-between mb-1">
                 <div className="flex items-center gap-1.5">
-                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white ${highlight.score >= 8 ? "bg-green-500" : highlight.score >= 5 ? "bg-yellow-500" : "bg-gray-500"}`}>{highlight.score}</div>
+                  <div className={`w-5 h-5 rounded-full flex items-center justify-center text-[9px] font-bold text-white ${highlight.score >= 8 ? "bg-status-success" : highlight.score >= 5 ? "bg-primary" : "bg-gray-500"}`}>{highlight.score}</div>
                   <span className="text-[10px] text-text-primary font-medium truncate max-w-[140px]">{highlight.title}</span>
                 </div>
                 <div className="flex items-center gap-1">
@@ -126,7 +126,7 @@ export const HighlightExtractorPanel: React.FC<HighlightExtractorPanelProps> = (
               </div>
             </div>
           ))}
-          <Button label={`应用 ${selected.size} 个亮点`} icon={<Check size={14} aria-hidden />} variant="primary" size="md" onClick={async () => { const selectedHighlights = highlights.filter((_, i) => selected.has(i)); await applyHighlightRanges(clipId, selectedHighlights.map((h) => ({ start: h.start, end: h.end }))); }} isDisabled={selected.size === 0} className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded text-[11px] font-medium transition-colors disabled:opacity-50" />
+          <Button label={`应用 ${selected.size} 个亮点`} icon={<Check size={14} aria-hidden />} variant="primary" size="md" onClick={async () => { const selectedHighlights = highlights.filter((_, i) => selected.has(i)); await applyHighlightRanges(clipId, selectedHighlights.map((h) => ({ start: h.start, end: h.end }))); }} isDisabled={selected.size === 0} className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-status-success hover:bg-status-success text-white rounded text-[11px] font-medium transition-colors disabled:opacity-50" />
         </div>
       )}
     </div>

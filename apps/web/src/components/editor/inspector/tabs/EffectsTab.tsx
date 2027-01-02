@@ -204,7 +204,7 @@ export const EffectsTab: React.FC<EffectsTabProps> = ({
                         variant="ghost"
                         size="sm"
                         icon={<Trash2 size={11} aria-hidden />}
-                        className="text-fg-3 hover:text-red-400"
+                        className="text-fg-3 hover:text-status-error"
                       />
                     </div>
                   </div>
@@ -264,7 +264,7 @@ export const EffectsTab: React.FC<EffectsTabProps> = ({
                   className="flex items-center justify-between gap-2 border border-border bg-bg-2/70"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <Zap size={11} className="text-amber-400 shrink-0" />
+                    <Zap size={11} className="text-primary shrink-0" />
                     <Text
                       type="supporting"
                       color="primary"
@@ -277,7 +277,7 @@ export const EffectsTab: React.FC<EffectsTabProps> = ({
                     type="supporting"
                     color={effect.enabled !== false ? "active" : "secondary"}
                     className={`text-[9px] font-medium ${
-                      effect.enabled !== false ? "text-green-400" : ""
+                      effect.enabled !== false ? "text-status-success" : ""
                     }`}
                   >
                     {effect.enabled !== false ? "On" : "Off"}

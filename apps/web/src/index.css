@@ -14,11 +14,9 @@
    them onto Tailwind's utility namespaces.
    ============================================================ */
 @theme inline {
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text",
-    "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    "Segoe UI", system-ui, sans-serif;
-  --font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
-    monospace;
+  --font-sans: var(--ds-font-text);
+  --font-display: var(--ds-font-display);
+  --font-mono: var(--ds-font-mono);
 
   /* editor tokens */
   --color-bg: var(--bg);
@@ -78,17 +76,20 @@
   --color-text-primary: var(--fg);
   --color-text-secondary: var(--fg-2);
   --color-text-muted: var(--fg-3);
-  --color-status-success: var(--accent);
-  --color-status-warning: #eab308;
-  --color-status-error: #ef4444;
-  --color-status-info: #3b82f6;
+  --color-status-success: var(--ds-primary);
+  --color-status-warning: var(--ds-primary);
+  --color-status-error: #ff3b30;
+  --color-status-info: var(--ds-primary);
 
-  /* geometry */
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-xl: 0.75rem;
-  --radius-2xl: 1rem;
+  /* geometry — DESIGN.md / rounded */
+  --radius-none: var(--ds-radius-none);
+  --radius-xs: var(--ds-radius-xs);
+  --radius-sm: var(--ds-radius-sm);
+  --radius-md: var(--ds-radius-md);
+  --radius-lg: var(--ds-radius-lg);
+  --radius-xl: var(--ds-radius-lg);
+  --radius-2xl: var(--ds-radius-lg);
+  --radius-pill: var(--ds-radius-pill);
 
   /* layout spacing */
   --spacing-topbar: var(--topbar-h);
@@ -102,14 +103,13 @@
   --text-xs-plus: 10.5px;
   --text-xs-plus--line-height: 1.35;
 
-  /* elevation (runtime tokens are --elev-* to avoid colliding with
-     Tailwind's own --shadow-* namespace) */
-  --shadow-sm: var(--elev-sm);
-  --shadow-md: var(--elev-md);
-  --shadow-lg: var(--elev-lg);
-  --shadow-glow: 0 2px 8px var(--accent-glow);
-  --shadow-glow-lg: 0 4px 14px var(--accent-glow);
-  --shadow-panel: var(--elev-md);
+  /* elevation: flat chrome; single product-imagery shadow lives in --ds-shadow-product */
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-glow: none;
+  --shadow-glow-lg: none;
+  --shadow-panel: none;
 
   /* motion */
   --animate-accordion-down: accordion-down 0.2s ease-out;
@@ -174,84 +174,88 @@
     color-scheme: dark;
   }
 
-  /* light theme — Apple Design System (DESIGN.md): Action Blue #0071E3,
-     surface #F5F5F7, ink #1D1D1F, hairline #E0E0E0 */
+  /* light theme — DESIGN.md (Apple design system): single Action Blue
+     #0066CC, ink #1D1D1F, canvas #FFFFFF / parchment #F5F5F7, hairline #E0E0E0 */
   :root,
   [data-theme="light"] {
-    --bg: #f5f5f7;            /* window / app background (Apple surface) */
-    --bg-1: #ffffff;          /* cards & elevated surfaces (Apple canvas) */
-    --bg-2: #f0f0f3;          /* recessed insets, pills, search fields */
-    --bg-3: #ececed;          /* segmented-control track */
-    --bg-elev: #ffffff;
-    --border: #e0e0e0;        /* hairline */
-    --border-strong: #d2d2d7;
-    --fg: #1d1d1f;            /* primary text (Apple ink) */
-    --fg-2: #3a3a3c;          /* secondary text */
-    --fg-3: #7a7a7a;          /* tertiary / labels (Apple ink-muted) */
-    --fg-muted: #8e8e93;      /* muted / placeholder */
-    --hover: #f0f0f3;
-    --selected: #e6effc;      /* Apple blue soft selected state */
-    --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.06);
-    --elev-md: 0 6px 20px rgba(0, 0, 0, 0.08);
-    --elev-lg: 0 24px 60px rgba(0, 0, 0, 0.16);
-    --track-bg: #f7f7f9;
-    --tl-bg: #ffffff;
-    --waveform: #8cc79a;
+    --bg: var(--ds-canvas-parchment);
+    --bg-1: var(--ds-canvas);
+    --bg-2: var(--ds-divider-soft);
+    --bg-3: var(--ds-divider-soft);
+    --bg-elev: var(--ds-canvas);
+    --border: var(--ds-hairline);
+    --border-strong: var(--ds-chip-translucent);
+    --fg: var(--ds-ink);
+    --fg-2: var(--ds-ink-muted-80);
+    --fg-3: var(--ds-ink-muted-48);
+    --fg-muted: var(--ds-ink-muted-48);
+    --hover: var(--ds-divider-soft);
+    --selected: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-canvas));
+    --elev-sm: none;
+    --elev-md: none;
+    --elev-lg: none;
+    --track-bg: var(--ds-canvas-parchment);
+    --tl-bg: var(--ds-canvas);
+    --waveform: var(--ds-primary);
     /* preview stage: white so the area around the monitor matches the
        other white surfaces instead of a grey cinema stage */
-    --stage-bg: #ffffff;
-    --screen-bg: #ffffff;
+    --stage-bg: var(--ds-canvas);
+    --screen-bg: var(--ds-canvas);
 
-    /* accent (Apple Action Blue #0071E3 per DESIGN.md) */
-    --accent: #0071e3;
-    --accent-hover: #0077ed;  /* hover state */
-    --accent-strong: #0066cc; /* pressed / strong state */
-    --accent-soft: #e6effc;
-    --accent-fg: #ffffff;
-    --accent-glow: rgba(0, 113, 227, 0.35);
+    /* accent (single Action Blue per DESIGN.md) */
+    --accent: var(--ds-primary);
+    --accent-hover: var(--ds-primary-focus);
+    --accent-strong: var(--ds-primary);
+    --accent-soft: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-canvas));
+    --accent-fg: var(--ds-on-primary);
+    --accent-glow: transparent;
 
-    /* clip palette */
-    --c-video: #6a9bd8;
-    --c-text: #e8a44a;
-    --c-audio: #8cc79a;
-    --c-music: #14b8a6;
+    /* timeline clip palette: single-hue blue/ink tonal scale */
+    --c-video: var(--ds-primary);
+    --c-text: color-mix(in srgb, var(--ds-primary) 75%, var(--ds-ink));
+    --c-audio: color-mix(in srgb, var(--ds-primary) 50%, var(--ds-ink));
+    --c-music: color-mix(in srgb, var(--ds-primary) 28%, var(--ds-ink));
   }
 
-  /* dark theme — Apple system dark: true black window, #1c1c1e
-     elevated surfaces, #2c2c2e raised controls, #0A84FF action blue.
-     (DESIGN.md: no decorative gradients, depth from surface shifts.) */
+  /* dark theme — DESIGN.md: true black surface, #272729/#2A2A2C/#252527
+     tiles, #2997FF action blue. No decorative gradients, flat chrome. */
   [data-theme="dark"],
   .dark {
-    --bg: #000000;
-    --bg-1: #1c1c1e;
-    --bg-2: #2c2c2e;
-    --bg-3: #3a3a3c;
-    --bg-elev: #2c2c2e;
-    --border: rgba(255, 255, 255, 0.1);
-    --border-strong: rgba(255, 255, 255, 0.18);
-    --fg: #f5f5f7;
-    --fg-2: #d1d1d6;
-    --fg-3: #a1a1a6;
-    --fg-muted: #8e8e93;
-    --hover: rgba(255, 255, 255, 0.08);
-    --selected: rgba(10, 132, 255, 0.26);
-    --elev-sm: 0 1px 2px rgba(0, 0, 0, 0.5);
-    --elev-md: 0 8px 28px rgba(0, 0, 0, 0.5);
-    --elev-lg: 0 28px 70px rgba(0, 0, 0, 0.62);
-    --track-bg: #101012;
-    --tl-bg: #141416;
-    --waveform: rgba(48, 209, 88, 0.85);
-    --stage-bg: #000000;
+    --bg: var(--ds-surface-black);
+    --bg-1: var(--ds-surface-tile-1);
+    --bg-2: var(--ds-surface-tile-2);
+    --bg-3: var(--ds-surface-tile-3);
+    --bg-elev: var(--ds-surface-tile-2);
+    --border: color-mix(in srgb, var(--ds-body-on-dark) 12%, transparent);
+    --border-strong: color-mix(in srgb, var(--ds-body-on-dark) 20%, transparent);
+    --fg: var(--ds-body-on-dark);
+    --fg-2: var(--ds-body-muted);
+    --fg-3: color-mix(in srgb, var(--ds-body-muted) 80%, var(--ds-surface-black));
+    --fg-muted: var(--ds-ink-muted-48);
+    --hover: color-mix(in srgb, var(--ds-body-on-dark) 8%, transparent);
+    --selected: color-mix(in srgb, var(--ds-primary-on-dark) 26%, transparent);
+    --elev-sm: none;
+    --elev-md: none;
+    --elev-lg: none;
+    --track-bg: var(--ds-surface-black);
+    --tl-bg: var(--ds-surface-tile-3);
+    --waveform: var(--ds-primary-on-dark);
+    --stage-bg: var(--ds-surface-black);
     /* the preview "screen" itself (canvas + letterbox): black in dark */
-    --screen-bg: #000000;
+    --screen-bg: var(--ds-surface-black);
 
-    /* accent (Apple dark-mode blue #0A84FF) */
-    --accent: #0a84ff;
-    --accent-hover: #409cff;
-    --accent-strong: #0071e3;
-    --accent-soft: rgba(10, 132, 255, 0.22);
-    --accent-fg: #ffffff;
-    --accent-glow: rgba(10, 132, 255, 0.45);
+    /* accent (Apple dark-mode blue #2997FF per DESIGN.md) */
+    --accent: var(--ds-primary-on-dark);
+    --accent-hover: var(--ds-primary-on-dark);
+    --accent-strong: var(--ds-primary-focus);
+    --accent-soft: color-mix(in srgb, var(--ds-primary-on-dark) 22%, transparent);
+    --accent-fg: var(--ds-on-dark);
+    --accent-glow: transparent;
+
+    --c-video: var(--ds-primary-on-dark);
+    --c-text: color-mix(in srgb, var(--ds-primary-on-dark) 75%, var(--ds-body-on-dark));
+    --c-audio: color-mix(in srgb, var(--ds-primary-on-dark) 50%, var(--ds-body-on-dark));
+    --c-music: color-mix(in srgb, var(--ds-primary-on-dark) 28%, var(--ds-body-on-dark));
   }
 
   [data-density="compact"] {
@@ -274,7 +278,7 @@
     --card-foreground: 240 10% 4%;
     --popover: 0 0% 100%;
     --popover-foreground: 240 10% 4%;
-    --primary: 210 100% 45%;
+    --primary: 210 100% 40%; /* #0066CC */
     --primary-foreground: 0 0% 100%;
     --secondary: 240 5% 96%;
     --secondary-foreground: 240 6% 10%;
@@ -282,11 +286,11 @@
     --muted-foreground: 240 4% 46%;
     --accent-hsl: 240 5% 96%;
     --accent-foreground: 240 6% 10%;
-    --destructive: 0 84% 60%;
+    --destructive: 6 100% 59%; /* #FF3B30 */
     --destructive-foreground: 0 0% 98%;
     --input: 240 6% 90%;
-    --ring: 210 100% 45%;
-    --radius: 0.625rem;
+    --ring: 211 100% 45%; /* #0071E3 */
+    --radius: var(--ds-radius-md);
   }
 
   [data-theme="dark"],
@@ -297,7 +301,7 @@
     --card-foreground: 240 11% 96%;
     --popover: 240 3% 11%;
     --popover-foreground: 240 11% 96%;
-    --primary: 210 100% 52%;
+    --primary: 210 100% 58%; /* #2997FF */
     --primary-foreground: 0 0% 100%;
     --secondary: 240 2% 17%;
     --secondary-foreground: 240 11% 96%;
@@ -305,10 +309,10 @@
     --muted-foreground: 240 3% 66%;
     --accent-hsl: 240 2% 20%;
     --accent-foreground: 240 11% 96%;
-    --destructive: 0 62% 50%;
+    --destructive: 6 100% 59%; /* #FF3B30 */
     --destructive-foreground: 0 0% 95%;
     --input: 240 2% 22%;
-    --ring: 210 100% 52%;
+    --ring: 210 100% 58%; /* #2997FF */
   }
 
   html,
@@ -372,12 +376,12 @@
   background: var(--fg);
   color: var(--bg-1);
   padding: 3px 7px;
-  border-radius: 4px;
-  font-size: 10.5px;
+  border-radius: var(--ds-radius-xs);
+  font-size: var(--ds-fine-print);
   white-space: nowrap;
   z-index: 100;
   pointer-events: none;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 /* Downward variant — for tools at a container's top edge where an upward
@@ -392,12 +396,12 @@
   background: var(--fg);
   color: var(--bg-1);
   padding: 3px 7px;
-  border-radius: 4px;
-  font-size: 10.5px;
+  border-radius: var(--ds-radius-xs);
+  font-size: var(--ds-fine-print);
   white-space: nowrap;
   z-index: 100;
   pointer-events: none;
-  font-weight: 500;
+  font-weight: 400;
 }
 
 /* ============================================================
@@ -406,13 +410,13 @@
    single class addition upgrades an existing surface.
    ============================================================ */
 body {
-  font-family: var(--lg-font);
+  font-family: var(--ds-font-text);
 }
 
 /* ambient colour behind the glass chrome */
 .editor-shell.lg-ambient {
   background-color: var(--bg);
-  background-image: var(--lg-ambient);
+  background-image: none;
   background-attachment: fixed;
 }
 
@@ -433,13 +437,12 @@ body {
   background: var(--lg-glass-bg-strong);
   color: var(--lg-ink);
   border: 1px solid var(--lg-glass-border);
-  -webkit-backdrop-filter: blur(18px) saturate(170%);
-  backdrop-filter: blur(18px) saturate(170%);
-  border-radius: 7px;
+  -webkit-backdrop-filter: var(--ds-backdrop-frosted);
+  backdrop-filter: var(--ds-backdrop-frosted);
+  border-radius: var(--ds-radius-sm);
   padding: 4px 9px;
-  font-family: var(--lg-font);
-  font-weight: 500;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
+  font-family: var(--ds-font-text);
+  font-weight: 400;
 }
 
 /* Apple pill scrollbars */
@@ -518,7 +521,7 @@ input[type="number"] {
 /* One focus ring for the whole product, Apple style: a soft blue halo
    instead of the browser outline. */
 :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--ds-primary-focus);
   outline-offset: 2px;
 }
 .lg-btn:focus-visible,
@@ -545,9 +548,9 @@ kbd,
   border-bottom-width: 1.5px;
   background: var(--bg-2);
   color: var(--fg-3);
-  font-family: var(--lg-font);
+  font-family: var(--ds-font-text);
   font-size: 10.5px;
-  font-weight: 500;
+  font-weight: 400;
   line-height: 1;
 }
 
@@ -573,37 +576,14 @@ kbd,
 .editor-shell > header,
 .editor-shell .editor-topbar {
   background: var(--lg-glass-bg-thin);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: var(--ds-backdrop-frosted);
+  backdrop-filter: var(--ds-backdrop-frosted);
   border-bottom-color: var(--lg-glass-border);
-  box-shadow: inset 0 1px 0 0 var(--lg-glass-highlight);
 }
 
 .editor-panel.lg-glass,
 .editor-panel.lg-glass-thin {
-  border-color: color-mix(in srgb, var(--lg-glass-border) 70%, var(--border));
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-glass-highlight),
-    0 1px 2px rgba(0, 0, 0, 0.05),
-    0 10px 34px rgba(0, 0, 0, 0.07);
-}
-
-[data-theme="dark"] .editor-panel.lg-glass,
-[data-theme="dark"] .editor-panel.lg-glass-thin,
-.dark .editor-panel.lg-glass,
-.dark .editor-panel.lg-glass-thin {
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-glass-highlight),
-    0 1px 2px rgba(0, 0, 0, 0.4),
-    0 14px 44px rgba(0, 0, 0, 0.32);
-}
-
-/* Panels nested inside a panel (timeline tracks, inspector sections)
-   stay flat: no double glass, no double shadow. */
-.editor-panel .editor-panel,
-.editor-panel .lg-glass,
-.editor-panel .lg-glass-thin {
-  box-shadow: none;
+  border-color: var(--lg-glass-border);
 }
 
 /* Rails and chrome bars are hairlines, not boxes. */
@@ -619,9 +599,9 @@ kbd,
 .lg-menu [role="menuitem"],
 .lg-menu [role="menuitemcheckbox"],
 .lg-menu [role="menuitemradio"] {
-  border-radius: 8px;
+  border-radius: var(--ds-radius-sm);
   padding-block: 6px;
-  font-size: 13px;
+  font-size: var(--ds-caption);
   letter-spacing: -0.006em;
   transition: background-color 0.12s var(--ease-apple), color 0.12s var(--ease-apple);
 }
@@ -661,7 +641,7 @@ kbd,
 .lg-dialog input,
 .lg-dialog textarea,
 .lg-dialog select {
-  font-family: var(--lg-font);
+  font-family: var(--ds-font-text);
   letter-spacing: -0.006em;
 }
 
@@ -685,8 +665,9 @@ kbd,
 .lg-dialog input[type="number"]:focus,
 .lg-dialog textarea:focus {
   outline: none;
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-glow);
+  border-color: var(--ds-primary-focus);
+  outline: 2px solid var(--ds-primary-focus);
+  outline-offset: 1px;
 }
 
 /* Range sliders: Apple thin track, white knob with a soft shadow. */
@@ -696,72 +677,24 @@ input[type="range"] {
 
 /* ── cards ────────────────────────────────────────────────── */
 .lg-card {
-  position: relative;
-  isolation: isolate;
-  border-radius: var(--lg-radius-lg);
+  border-radius: var(--ds-radius-lg);
   background: var(--lg-glass-bg);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: var(--ds-backdrop-frosted);
+  backdrop-filter: var(--ds-backdrop-frosted);
   border: 1px solid var(--lg-glass-border);
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-glass-highlight),
-    0 1px 2px rgba(0, 0, 0, 0.05),
-    0 12px 36px rgba(0, 0, 0, 0.08);
-  transition:
-    transform 0.24s var(--ease-out-apple),
-    box-shadow 0.24s var(--ease-out-apple),
-    border-color 0.24s var(--ease-apple),
-    background-color 0.24s var(--ease-apple);
+  transition: border-color 0.2s var(--ds-ease), transform 0.2s var(--ds-ease);
 }
 
 .lg-card:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--accent) 35%, var(--lg-glass-border));
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-glass-highlight),
-    0 2px 4px rgba(0, 0, 0, 0.06),
-    0 18px 50px rgba(0, 0, 0, 0.12);
+  border-color: var(--ds-chip-translucent);
 }
 
 .lg-card:active {
-  transform: translateY(0) scale(0.992);
-}
-
-/* specular sheen that appears as the card is hovered */
-.lg-card::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  background: radial-gradient(
-    120% 80% at 50% 0%,
-    rgba(255, 255, 255, 0.55),
-    transparent 60%
-  );
-  transition: opacity 0.24s var(--ease-apple);
-}
-
-.lg-card:hover::after {
-  opacity: 1;
-}
-
-[data-theme="dark"] .lg-card::after,
-.dark .lg-card::after {
-  background: radial-gradient(
-    120% 80% at 50% 0%,
-    rgba(255, 255, 255, 0.14),
-    transparent 60%
-  );
+  transform: var(--ds-press);
 }
 
 .lg-card--selected {
-  border-color: var(--accent);
-  box-shadow:
-    inset 0 1px 0 0 var(--lg-glass-highlight),
-    0 0 0 3px var(--accent-glow);
+  border-color: var(--ds-primary-focus);
 }
 
 /* ── segmented / pill controls ────────────────────────────── */
@@ -776,7 +709,6 @@ input[type="range"] {
   .lg-card:active,
   .lg-menu [role="menuitem"] {
     transition: none;
-    transform: none;
   }
 }
 

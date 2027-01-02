@@ -47,9 +47,9 @@ const NEXT_STATUS: Record<MediaReviewItemStatus, MediaReviewItemStatus> = {
 };
 
 const STATUS_STYLE: Record<MediaReviewItemStatus, string> = {
-  open: "border-red-500/35 bg-red-500/10 text-red-500 dark:text-red-400",
-  fixed: "border-amber-500/35 bg-amber-500/10 text-amber-600 dark:text-amber-400",
-  verified: "border-emerald-500/35 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400",
+  open: "border-status-error/35 bg-status-error/10 text-status-error dark:text-status-error",
+  fixed: "border-primary/35 bg-primary/10 text-primary dark:text-primary",
+  verified: "border-status-success/35 bg-status-success/10 text-status-success dark:text-status-success",
 };
 
 type FilterMode = "unresolved" | "currentRound" | "all";
@@ -290,14 +290,14 @@ export function MediaReviewPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1.5 text-[10px] font-semibold text-fg">
-          <Flag size={11} className="text-amber-500" aria-hidden />
+          <Flag size={11} className="text-primary" aria-hidden />
           <span>{targetType === "video" ? "视频问题帧记录" : "音频问题秒点记录"}</span>
           <span className="rounded bg-bg-2 px-1.5 py-0.5 text-[9px] font-normal text-fg-muted">第 {round} 轮</span>
         </div>
         <div className="flex items-center gap-1.5 text-[9px] tabular-nums text-fg-muted">
-          <span className="text-red-500 dark:text-red-400">待改 {counts.open}</span>
-          <span className="text-amber-600 dark:text-amber-400">待复核 {counts.fixed}</span>
-          <span className="text-emerald-600 dark:text-emerald-400">通过 {counts.verified}</span>
+          <span className="text-status-error dark:text-status-error">待改 {counts.open}</span>
+          <span className="text-primary dark:text-primary">待复核 {counts.fixed}</span>
+          <span className="text-status-success dark:text-status-success">通过 {counts.verified}</span>
           <button
             type="button"
             title="刷新记录"
@@ -325,7 +325,7 @@ export function MediaReviewPanel({
               <span className="ml-1 text-fg-muted">· 第 {currentFrame} 帧</span>
             ) : null}
             {activeContext.segmentIndex !== undefined ? (
-              <span className="ml-1 text-violet-600 dark:text-violet-300">
+              <span className="ml-1 text-primary dark:text-primary">
                 · {targetType === "video" ? `第 ${activeContext.segmentIndex + 1} 镜` : `第 ${activeContext.segmentIndex + 1} 句`}
               </span>
             ) : null}
@@ -348,7 +348,7 @@ export function MediaReviewPanel({
             <button
               type="button"
               onClick={handleCaptureNow}
-              className="rounded border border-amber-500/40 bg-amber-500/10 px-1.5 py-0.5 text-[9px] font-medium text-amber-600 hover:bg-amber-500/20 dark:text-amber-300"
+              className="rounded border border-primary/40 bg-primary/10 px-1.5 py-0.5 text-[9px] font-medium text-primary hover:bg-primary/20 dark:text-primary"
             >
               {targetType === "video" ? "锁定当前帧" : "锁定当前秒"}
             </button>
@@ -462,7 +462,7 @@ export function MediaReviewPanel({
               type="button"
               disabled={unresolvedCount === 0}
               onClick={handleSendToAi}
-              className="inline-flex items-center gap-1 rounded border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 text-[10px] text-violet-600 hover:bg-violet-500/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-violet-300"
+              className="inline-flex items-center gap-1 rounded border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10px] text-primary hover:bg-primary/20 disabled:cursor-not-allowed disabled:opacity-40 dark:text-primary"
             >
               <Sparkles size={10} aria-hidden />
               发给 AI 修改
@@ -481,7 +481,7 @@ export function MediaReviewPanel({
       </div>
 
       {loadError ? (
-        <div className="rounded border border-red-500/30 bg-red-500/10 px-2 py-1 text-[9px] text-red-500 dark:text-red-400">
+        <div className="rounded border border-status-error/30 bg-status-error/10 px-2 py-1 text-[9px] text-status-error dark:text-status-error">
           {loadError}
         </div>
       ) : null}
@@ -536,7 +536,7 @@ export function MediaReviewPanel({
                 type="button"
                 onClick={() => void handleDelete(item.id)}
                 aria-label="删除此条记录"
-                className="shrink-0 rounded p-0.5 text-fg-muted hover:bg-red-500/10 hover:text-red-500"
+                className="shrink-0 rounded p-0.5 text-fg-muted hover:bg-status-error/10 hover:text-status-error"
               >
                 <Trash2 size={10} aria-hidden />
               </button>

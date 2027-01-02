@@ -16,9 +16,9 @@ interface CreationReviewPanelProps {
 const EMPTY_MOTION_COMPOSITIONS: readonly MotionComposition[] = [];
 
 const SEVERITY_ICON: Record<CreationIssueSeverity, React.ReactNode> = {
-  error: <AlertTriangle className="h-3.5 w-3.5 text-red-400" />,
-  warning: <AlertTriangle className="h-3.5 w-3.5 text-amber-400" />,
-  info: <Info className="h-3.5 w-3.5 text-sky-400" />,
+  error: <AlertTriangle className="h-3.5 w-3.5 text-status-error" />,
+  warning: <AlertTriangle className="h-3.5 w-3.5 text-primary" />,
+  info: <Info className="h-3.5 w-3.5 text-primary" />,
 };
 
 const SceneCard: React.FC<{ scene: CreationSceneReview; active: boolean }> = ({
@@ -27,7 +27,7 @@ const SceneCard: React.FC<{ scene: CreationSceneReview; active: boolean }> = ({
 }) => (
   <div
     className={`rounded-lg border p-3 ${
-      active ? "border-sky-500/50 bg-sky-500/5" : "border-white/10 bg-white/5"
+      active ? "border-primary/50 bg-primary/5" : "border-white/10 bg-white/5"
     }`}
   >
     <div className="flex items-center justify-between">
@@ -36,9 +36,9 @@ const SceneCard: React.FC<{ scene: CreationSceneReview; active: boolean }> = ({
         <span className="text-sm font-medium text-white/90">{scene.name}</span>
       </div>
       {scene.ok ? (
-        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+        <CheckCircle2 className="h-4 w-4 text-status-success" />
       ) : (
-        <AlertTriangle className="h-4 w-4 text-red-400" />
+        <AlertTriangle className="h-4 w-4 text-status-error" />
       )}
     </div>
     <div className="mt-1 text-xs text-white/50">

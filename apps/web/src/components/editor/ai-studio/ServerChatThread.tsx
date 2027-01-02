@@ -88,7 +88,7 @@ export function ServerChatThread({
       {favoriteCount > 0 && (
         <div className="flex shrink-0 items-center justify-between gap-2 rounded-lg border border-border bg-bg-2/60 px-2 py-1.5">
           <div className="flex items-center gap-1 text-[11px] text-fg-muted">
-            <Star size={11} className="text-amber-400" fill="currentColor" aria-hidden />
+            <Star size={11} className="text-primary" fill="currentColor" aria-hidden />
             <span>已收藏 {favoriteCount} 个成片</span>
           </div>
           <button
@@ -117,7 +117,7 @@ export function ServerChatThread({
       )}
       {!empty && threadItems.length === 0 && (
         <div className="flex flex-col items-center justify-center py-10 text-center">
-          <Star size={20} className="text-amber-400" fill="currentColor" aria-hidden />
+          <Star size={20} className="text-primary" fill="currentColor" aria-hidden />
           <div className="mt-2 text-[12px] font-medium text-fg">没有已收藏的成片</div>
           <p className="mt-1 text-[10px] text-fg-muted">在成片卡片右上角点击星标即可收藏。</p>
           <Button label="查看全部" size="sm" variant="ghost" onClick={() => setOnlyFavorites(false)} className="mt-2 border border-border" />

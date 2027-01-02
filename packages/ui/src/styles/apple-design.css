@@ -1,0 +1,107 @@
+/* ============================================================
+   Apple Design System — canonical tokens from docs/DESIGN.md
+   ------------------------------------------------------------
+   Single source of truth for the web app, desktop shell, studio,
+   image editor and the shared UI package. Plain CSS: no Tailwind
+   directives, no @apply. All component colors, typography,
+   spacing, radii and elevation resolve to these variables.
+   ============================================================ */
+
+:root {
+  /* ── colors (DESIGN.md / colors) ───────────────────────────── */
+  --ds-primary: #0066cc;
+  --ds-primary-focus: #0071e3;
+  --ds-primary-on-dark: #2997ff;
+  --ds-ink: #1d1d1f;
+  --ds-body-on-dark: #ffffff;
+  --ds-body-muted: #cccccc;
+  --ds-ink-muted-80: #333333;
+  --ds-ink-muted-48: #7a7a7a;
+  --ds-divider-soft: #f0f0f0;
+  --ds-hairline: #e0e0e0;
+  --ds-canvas: #ffffff;
+  --ds-canvas-parchment: #f5f5f7;
+  --ds-surface-pearl: #fafafc;
+  --ds-surface-tile-1: #272729;
+  --ds-surface-tile-2: #2a2a2c;
+  --ds-surface-tile-3: #252527;
+  --ds-surface-black: #000000;
+  --ds-surface-chip-translucent: #d2d2d7;
+  --ds-chip-translucent: var(--ds-surface-chip-translucent);
+  --ds-border-chip: rgba(210, 210, 215, 0.64);
+  --ds-on-primary: #ffffff;
+  --ds-on-dark: #ffffff;
+
+  /* semantic aliases used across the apps */
+  --ds-accent: var(--ds-primary);
+  --ds-accent-focus: var(--ds-primary-focus);
+  --ds-accent-on-dark: var(--ds-primary-on-dark);
+  --ds-surface: var(--ds-canvas-parchment);
+  --ds-ink-2: var(--ds-ink-muted-80);
+  --ds-ink-3: var(--ds-ink-muted-48);
+
+  /* ── typography (DESIGN.md / typography) ──────────────────── */
+  --ds-font-display: "SF Pro Display", system-ui, -apple-system,
+    BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Inter", "Segoe UI", sans-serif;
+  --ds-font-text: "SF Pro Text", system-ui, -apple-system,
+    BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Inter", "Segoe UI", sans-serif;
+  --ds-font-mono: "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* type scale (DESIGN.md / typography) */
+  --ds-hero-display: 56px;
+  --ds-display-lg: 40px;
+  --ds-display-md: 34px;
+  --ds-lead: 28px;
+  --ds-lead-airy: 24px;
+  --ds-tagline: 21px;
+  --ds-body-strong: 17px;
+  --ds-body: 17px;
+  --ds-dense-link: 17px;
+  --ds-caption: 14px;
+  --ds-caption-strong: 14px;
+  --ds-button-large: 18px;
+  --ds-button-utility: 14px;
+  --ds-fine-print: 12px;
+  --ds-micro-legal: 10px;
+  --ds-nav-link: 12px;
+
+  /* ── rounded (DESIGN.md / rounded) ─────────────────────────── */
+  --ds-radius-none: 0px;
+  --ds-radius-xs: 5px;
+  --ds-radius-sm: 8px;
+  --ds-radius-md: 11px;
+  --ds-radius-lg: 18px;
+  --ds-radius-pill: 9999px;
+  --ds-radius-full: 9999px;
+
+  /* ── spacing (DESIGN.md / spacing) ─────────────────────────── */
+  --ds-space-xxs: 4px;
+  --ds-space-xs: 8px;
+  --ds-space-sm: 12px;
+  --ds-space-md: 17px;
+  --ds-space-lg: 24px;
+  --ds-space-xl: 32px;
+  --ds-space-xxl: 48px;
+  --ds-space-section: 80px;
+
+  /* ── elevation: exactly one shadow, for product imagery ────── */
+  --ds-shadow-product: 3px 5px 30px rgba(0, 0, 0, 0.22);
+  --ds-backdrop-frosted: saturate(180%) blur(20px);
+
+  /* ── motion ────────────────────────────────────────────────── */
+  --ds-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+  --ds-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ds-press: scale(0.95);
+
+  color-scheme: light;
+}
+
+[data-theme="dark"],
+.dark {
+  --ds-accent: var(--ds-primary-on-dark);
+  --ds-accent-focus: var(--ds-primary-focus);
+  --ds-accent-on-dark: var(--ds-primary-on-dark);
+  color-scheme: dark;
+}

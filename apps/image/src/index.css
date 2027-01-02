@@ -6,70 +6,69 @@
 
 @layer base {
   :root {
-    --background: 0 0% 100%;
-    --foreground: 0 0% 3.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 0 0% 3.9%;
-    --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 3.9%;
-    --primary: 210 100% 45%;
-    --primary-foreground: 355.7 100% 97.3%;
-    --secondary: 240 5% 96%;
-    --secondary-foreground: 240 5.9% 10%;
-    --muted: 240 4.8% 95.9%;
-    --muted-foreground: 240 3.8% 46.1%;
-    --accent: 240 4.8% 95.9%;
-    --accent-foreground: 240 5.9% 10%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 5.9% 90%;
-    --input: 240 5.9% 90%;
-    --ring: 210 100% 45%;
-    --radius: 0.5rem;
+    /* DESIGN.md light tokens */
+    --background: var(--ds-canvas);
+    --foreground: var(--ds-ink);
+    --card: var(--ds-canvas);
+    --card-foreground: var(--ds-ink);
+    --popover: var(--ds-surface-pearl);
+    --popover-foreground: var(--ds-ink);
+    --primary: var(--ds-primary);
+    --primary-foreground: var(--ds-on-primary);
+    --secondary: var(--ds-canvas-parchment);
+    --secondary-foreground: var(--ds-ink);
+    --muted: var(--ds-canvas-parchment);
+    --muted-foreground: var(--ds-ink-muted-48);
+    --accent: var(--ds-primary);
+    --accent-foreground: var(--ds-on-primary);
+    --destructive: #ff3b30;
+    --destructive-foreground: var(--ds-on-primary);
+    --border: var(--ds-hairline);
+    --input: var(--ds-hairline);
+    --ring: var(--ds-primary-focus);
+    --radius: var(--ds-radius-md);
 
-    --color-background-secondary: 245 245 247;
-    --color-background-tertiary: 245 245 245;
-    --color-background-elevated: 255 255 255;
-    --color-text-primary: 10 10 10;
-    --color-text-secondary: 115 115 115;
-    --color-text-muted: 163 163 163;
-    --color-border-hover: 212 212 212;
-    --color-border-active: 163 163 163;
+    --color-background-secondary: var(--ds-canvas-parchment);
+    --color-background-tertiary: var(--ds-divider-soft);
+    --color-background-elevated: var(--ds-canvas);
+    --color-text-primary: var(--ds-ink);
+    --color-text-secondary: var(--ds-ink-muted-80);
+    --color-text-muted: var(--ds-ink-muted-48);
+    --color-border-hover: var(--ds-chip-translucent);
+    --color-border-active: var(--ds-ink-muted-48);
   }
 
   .dark {
-    --background: 0 0% 11%;
-    --foreground: 0 0% 95%;
-    --card: 0 0% 14%;
-    --card-foreground: 0 0% 95%;
-    --popover: 0 0% 14%;
-    --popover-foreground: 0 0% 95%;
-    --primary: 210 100% 52%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 240 3.7% 15.9%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 15%;
-    --muted-foreground: 240 5% 64.9%;
-    --accent: 0 0% 15%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 50.6%;
-    --destructive-foreground: 0 0% 98%;
-    --border: 240 4% 24%;
-    --input: 240 4% 24%;
-    --ring: 210 100% 52%;
+    --background: var(--ds-surface-black);
+    --foreground: var(--ds-body-on-dark);
+    --card: var(--ds-surface-tile-1);
+    --card-foreground: var(--ds-body-on-dark);
+    --popover: var(--ds-surface-tile-2);
+    --popover-foreground: var(--ds-body-on-dark);
+    --primary: var(--ds-primary-on-dark);
+    --primary-foreground: var(--ds-on-dark);
+    --secondary: var(--ds-surface-tile-2);
+    --secondary-foreground: var(--ds-body-on-dark);
+    --muted: var(--ds-surface-tile-3);
+    --muted-foreground: var(--ds-body-muted);
+    --accent: var(--ds-primary-on-dark);
+    --accent-foreground: var(--ds-on-dark);
+    --destructive: #ff3b30;
+    --destructive-foreground: var(--ds-on-dark);
+    --border: rgba(255, 255, 255, 0.12);
+    --input: rgba(255, 255, 255, 0.12);
+    --ring: var(--ds-primary-on-dark);
 
-    --color-background-secondary: 28 28 30;
-    --color-background-tertiary: 44 44 46;
-    --color-background-elevated: 36 36 38;
-    --color-text-primary: 250 250 250;
-    --color-text-secondary: 163 163 163;
-    --color-text-muted: 115 115 115;
-    --color-border-hover: 64 64 64;
-    --color-border-active: 82 82 82;
+    --color-background-secondary: var(--ds-surface-tile-1);
+    --color-background-tertiary: var(--ds-surface-tile-2);
+    --color-background-elevated: var(--ds-surface-tile-3);
+    --color-text-primary: var(--ds-body-on-dark);
+    --color-text-secondary: var(--ds-body-muted);
+    --color-text-muted: var(--ds-ink-muted-48);
+    --color-border-hover: rgba(255, 255, 255, 0.2);
+    --color-border-active: rgba(255, 255, 255, 0.3);
   }
-}
 
-@layer base {
   * {
     @apply border-border;
   }
@@ -89,7 +88,7 @@ html, body, #root {
 }
 
 body {
-  font-family: var(--lg-font);
+  font-family: var(--ds-font-text);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
@@ -104,16 +103,12 @@ body {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: hsl(var(--muted-foreground) / 0.3);
-  border-radius: 4px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--muted-foreground) / 0.5);
+  background: var(--ds-chip-translucent);
+  border-radius: var(--ds-radius-pill);
 }
 
 ::selection {
-  background: hsl(var(--primary) / 0.3);
+  background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
 }
 
 input[type="number"]::-webkit-inner-spin-button,
@@ -126,29 +121,31 @@ input[type="number"] {
   -moz-appearance: textfield;
 }
 
+/* photo-editor transparency checkerboard is functional canvas content,
+   not decorative chrome. */
 .canvas-container {
   background-image:
-    linear-gradient(45deg, hsl(var(--muted)) 25%, transparent 25%),
-    linear-gradient(-45deg, hsl(var(--muted)) 25%, transparent 25%),
-    linear-gradient(45deg, transparent 75%, hsl(var(--muted)) 75%),
-    linear-gradient(-45deg, transparent 75%, hsl(var(--muted)) 75%);
+    linear-gradient(45deg, var(--ds-divider-soft) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--ds-divider-soft) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--ds-divider-soft) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--ds-divider-soft) 75%);
   background-size: 20px 20px;
   background-position: 0 0, 0 10px, 10px -10px, -10px 0px;
 }
 
 .layer-drag-ghost {
   opacity: 0.8;
-  background: hsl(var(--primary) / 0.2);
-  border: 2px dashed hsl(var(--primary));
-  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--ds-primary) 20%, transparent);
+  border: 2px dashed var(--ds-primary);
+  border-radius: var(--ds-radius-xs);
 }
 
 .resize-handle {
   width: 10px;
   height: 10px;
-  background: white;
-  border: 2px solid hsl(var(--primary));
-  border-radius: 2px;
+  background: var(--ds-canvas);
+  border: 2px solid var(--ds-primary);
+  border-radius: var(--ds-radius-xs);
   position: absolute;
   cursor: pointer;
 }
@@ -165,9 +162,9 @@ input[type="number"] {
 .rotation-handle {
   width: 12px;
   height: 12px;
-  background: white;
-  border: 2px solid hsl(var(--primary));
-  border-radius: 50%;
+  background: var(--ds-canvas);
+  border: 2px solid var(--ds-primary);
+  border-radius: var(--ds-radius-pill);
   position: absolute;
   top: -30px;
   left: 50%;
@@ -179,12 +176,6 @@ input[type="number"] {
   cursor: grabbing;
 }
 
-@keyframes pulse-selection {
-  0%, 100% { box-shadow: 0 0 0 2px hsl(var(--primary)); }
-  50% { box-shadow: 0 0 0 4px hsl(var(--primary) / 0.5); }
-}
-
 .selection-box {
-  border: 2px solid hsl(var(--primary));
-  animation: pulse-selection 2s ease-in-out infinite;
+  border: 2px solid var(--ds-primary);
 }

@@ -261,7 +261,7 @@ export const MotionPathSection: React.FC<MotionPathSectionProps> = ({
                 variant="secondary"
                 size="sm"
                 onClick={handleClearPath}
-                className="p-1.5 rounded bg-red-500/20 text-red-400 hover:bg-red-500/30 transition-colors"
+                className="p-1.5 rounded bg-status-error/20 text-status-error hover:bg-status-error/30 transition-colors"
               />
             </div>
           </Card>

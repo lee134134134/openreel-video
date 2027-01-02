@@ -654,7 +654,7 @@ export const MotionPresetsPanel: React.FC<MotionPresetsPanelProps> = ({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleRemovePresets("entrance")}
-                className="flex items-center gap-1 px-2 py-1 bg-green-500/20 text-green-400 rounded text-[9px] hover:bg-green-500/30"
+                className="flex items-center gap-1 px-2 py-1 bg-status-success/20 text-status-success rounded text-[9px] hover:bg-status-success/30"
               />
             )}
             {appliedState.exit && (
@@ -664,7 +664,7 @@ export const MotionPresetsPanel: React.FC<MotionPresetsPanelProps> = ({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleRemovePresets("exit")}
-                className="flex items-center gap-1 px-2 py-1 bg-red-500/20 text-red-400 rounded text-[9px] hover:bg-red-500/30"
+                className="flex items-center gap-1 px-2 py-1 bg-status-error/20 text-status-error rounded text-[9px] hover:bg-status-error/30"
               />
             )}
             {appliedState.emphasis && (
@@ -674,7 +674,7 @@ export const MotionPresetsPanel: React.FC<MotionPresetsPanelProps> = ({
                 variant="ghost"
                 size="sm"
                 onClick={() => handleRemovePresets("emphasis")}
-                className="flex items-center gap-1 px-2 py-1 bg-yellow-500/20 text-yellow-400 rounded text-[9px] hover:bg-yellow-500/30"
+                className="flex items-center gap-1 px-2 py-1 bg-primary/20 text-primary rounded text-[9px] hover:bg-primary/30"
               />
             )}
           </div>
@@ -705,7 +705,7 @@ export const MotionPresetsPanel: React.FC<MotionPresetsPanelProps> = ({
               }`}
             >
               {isApplied && (
-                <div className="absolute -top-1 -right-1 w-2 h-2 bg-green-500 rounded-full" />
+                <div className="absolute -top-1 -right-1 w-2 h-2 bg-status-success rounded-full" />
               )}
             </Button>
           );

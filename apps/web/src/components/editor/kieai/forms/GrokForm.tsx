@@ -14,8 +14,8 @@ interface Props {
 export function GrokForm({ value, onChange, onSubmit, isLoading }: Props) {
   return (
     <div className="space-y-4">
-      <Card variant="blue" padding={2} className="border border-blue-500/30">
-        <Text type="supporting" className="text-xs text-blue-400">
+      <Card variant="blue" padding={2} className="border border-primary/30">
+        <Text type="supporting" className="text-xs text-primary">
           Grok Imagine uses the source image as a reference for style and
           composition. An optional prompt can guide the transformation.
         </Text>

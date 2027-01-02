@@ -27,9 +27,9 @@ const LevelMeter: React.FC<{ level: number; peak: number }> = ({
 
   // Determine color based on level
   const getColor = (percent: number) => {
-    if (percent > 90) return "bg-red-500";
-    if (percent > 75) return "bg-yellow-500";
-    return "bg-green-500";
+    if (percent > 90) return "bg-status-error";
+    if (percent > 75) return "bg-primary";
+    return "bg-status-success";
   };
 
   return (
@@ -100,7 +100,6 @@ const Fader: React.FC<{
  [&::-webkit-slider-thumb]:bg-gray-300
  [&::-webkit-slider-thumb]:rounded
  [&::-webkit-slider-thumb]:cursor-pointer
- [&::-webkit-slider-thumb]:shadow-md
  [&::-moz-range-thumb]:w-4
  [&::-moz-range-thumb]:h-6
  [&::-moz-range-thumb]:bg-gray-300
@@ -140,12 +139,12 @@ const PanKnob: React.FC<{
  [&::-webkit-slider-thumb]:appearance-none
  [&::-webkit-slider-thumb]:w-3
  [&::-webkit-slider-thumb]:h-3
- [&::-webkit-slider-thumb]:bg-blue-500
+ [&::-webkit-slider-thumb]:bg-primary
  [&::-webkit-slider-thumb]:rounded-full
  [&::-webkit-slider-thumb]:cursor-pointer
  [&::-moz-range-thumb]:w-3
  [&::-moz-range-thumb]:h-3
- [&::-moz-range-thumb]:bg-blue-500
+ [&::-moz-range-thumb]:bg-primary
  [&::-moz-range-thumb]:rounded-full
  [&::-moz-range-thumb]:cursor-pointer
  [&::-moz-range-thumb]:border-0"
@@ -250,7 +249,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           className={`px-2 py-1 text-xs font-bold rounded transition-colors
  ${
    channel.muted
-     ? "bg-red-600 text-white"
+     ? "bg-status-error text-white"
      : "bg-gray-700 text-gray-400 hover:bg-gray-600"
  }`}
         />
@@ -264,7 +263,7 @@ export const ChannelStrip: React.FC<ChannelStripProps> = ({
           className={`px-2 py-1 text-xs font-bold rounded transition-colors
  ${
    channel.solo
-     ? "bg-yellow-500 text-black"
+     ? "bg-primary text-black"
      : "bg-gray-700 text-gray-400 hover:bg-gray-600"
  }`}
         />

@@ -36,9 +36,9 @@ const MasterChannel: React.FC<{
   const peakPercent = Math.min(100, Math.max(0, peakLevel * 100));
 
   const getColor = (percent: number) => {
-    if (percent > 90) return "bg-red-500";
-    if (percent > 75) return "bg-yellow-500";
-    return "bg-green-500";
+    if (percent > 90) return "bg-status-error";
+    if (percent > 75) return "bg-primary";
+    return "bg-status-success";
   };
 
   return (
@@ -93,13 +93,12 @@ const MasterChannel: React.FC<{
  [&::-webkit-slider-thumb]:appearance-none
  [&::-webkit-slider-thumb]:w-4
  [&::-webkit-slider-thumb]:h-6
- [&::-webkit-slider-thumb]:bg-orange-500
+ [&::-webkit-slider-thumb]:bg-primary
  [&::-webkit-slider-thumb]:rounded
  [&::-webkit-slider-thumb]:cursor-pointer
- [&::-webkit-slider-thumb]:shadow-md
  [&::-moz-range-thumb]:w-4
  [&::-moz-range-thumb]:h-6
- [&::-moz-range-thumb]:bg-orange-500
+ [&::-moz-range-thumb]:bg-primary
  [&::-moz-range-thumb]:rounded
  [&::-moz-range-thumb]:cursor-pointer
  [&::-moz-range-thumb]:border-0"
@@ -355,7 +354,7 @@ export const AudioMixer: React.FC<AudioMixerProps> = ({
         <span>
           {channels.length} channel{channels.length !== 1 ? "s" : ""}
           {hasSoloedTracks && (
-            <span className="ml-2 text-yellow-500">• Solo active</span>
+            <span className="ml-2 text-primary">• Solo active</span>
           )}
         </span>
         <span>

@@ -22,11 +22,11 @@ const TaskItem: React.FC<{ task: ProcessingTask }> = ({ task }) => {
       case "queued":
         return <Clock size={14} className="text-text-muted" aria-hidden />;
       case "processing":
-        return <Loader2 size={14} className="text-blue-400 animate-spin" aria-hidden />;
+        return <Loader2 size={14} className="text-primary animate-spin" aria-hidden />;
       case "completed":
-        return <CheckCircle size={14} className="text-green-400" aria-hidden />;
+        return <CheckCircle size={14} className="text-status-success" aria-hidden />;
       case "failed":
-        return <XCircle size={14} className="text-red-400" aria-hidden />;
+        return <XCircle size={14} className="text-status-error" aria-hidden />;
     }
   };
 
@@ -35,11 +35,11 @@ const TaskItem: React.FC<{ task: ProcessingTask }> = ({ task }) => {
       case "queued":
         return "text-text-muted";
       case "processing":
-        return "text-blue-400";
+        return "text-primary";
       case "completed":
-        return "text-green-400";
+        return "text-status-success";
       case "failed":
-        return "text-red-400";
+        return "text-status-error";
     }
   };
 
@@ -76,7 +76,7 @@ const TaskItem: React.FC<{ task: ProcessingTask }> = ({ task }) => {
           </div>
         )}
         {task.status === "failed" && task.error && (
-          <Text type="supporting" display="block" maxLines={1} className="mt-0.5 text-[9px] text-red-400">
+          <Text type="supporting" display="block" maxLines={1} className="mt-0.5 text-[9px] text-status-error">
             {task.error}
           </Text>
         )}
@@ -103,11 +103,11 @@ export const ProcessingOverlay: React.FC = () => {
       <Card
         variant="default"
         padding={6}
-        className="max-w-sm w-full mx-4 bg-background-secondary/95 shadow-2xl border border-border"
+        className="max-w-sm w-full mx-4 bg-background-secondary/95  border border-border"
       >
         <div className="flex items-center gap-3 mb-4">
-          <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center">
-            <Loader2 size={20} className="text-blue-400 animate-spin" aria-hidden />
+          <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center">
+            <Loader2 size={20} className="text-primary animate-spin" aria-hidden />
           </div>
           <div>
             <Text as="h3" type="label" weight="bold" display="block">

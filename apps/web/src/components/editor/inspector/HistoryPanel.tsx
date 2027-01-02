@@ -173,7 +173,7 @@ export const HistoryPanel: React.FC = () => {
             ) : (
               <ChevronRight size={12} aria-hidden />
             )}
-            <Bookmark size={12} className="text-yellow-500" aria-hidden />
+            <Bookmark size={12} className="text-primary" aria-hidden />
             <Text type="supporting" color="secondary" className="text-xs">
               Snapshots ({snapshots.length})
             </Text>
@@ -196,7 +196,7 @@ export const HistoryPanel: React.FC = () => {
                 className="group flex items-center justify-between gap-2"
               >
                 <div className="flex items-center gap-2">
-                  <Bookmark size={10} className="text-yellow-500" aria-hidden />
+                  <Bookmark size={10} className="text-primary" aria-hidden />
                   <div className="flex flex-col gap-0.5">
                     <Text type="supporting" color="primary" display="block" className="text-xs">
                       {snapshot.name}
@@ -212,7 +212,7 @@ export const HistoryPanel: React.FC = () => {
                   variant="ghost"
                   size="sm"
                   onClick={() => handleDeleteSnapshot(snapshot.id)}
-                  className="text-fg-3 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-all"
+                  className="text-fg-3 hover:text-status-error opacity-0 group-hover:opacity-100 transition-all"
                 />
               </Card>
             ))}
@@ -315,7 +315,7 @@ export const HistoryPanel: React.FC = () => {
                     </Text>
                   )}
                   {item.isClipEntry && (
-                    <Text type="supporting" className="px-1 py-0.5 bg-amber-500/20 rounded text-[8px] text-amber-400">
+                    <Text type="supporting" className="px-1 py-0.5 bg-primary/20 rounded text-[8px] text-primary">
                       片段
                     </Text>
                   )}

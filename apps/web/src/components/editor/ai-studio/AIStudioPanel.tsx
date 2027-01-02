@@ -345,7 +345,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
                 aria-pressed={tab === item.id}
                 className={`inline-flex min-w-0 flex-1 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-[8px] px-1.5 py-1.5 text-[10.5px] font-medium tracking-[-0.01em] transition-all duration-150 ${
                   tab === item.id
-                    ? "bg-bg-elev text-fg shadow-[0_1px_2px_rgba(0,0,0,0.10),inset_0_0_0_1px_rgba(0,0,0,0.04)]"
+                    ? "bg-bg-elev text-fg"
                     : "text-fg-3 hover:text-fg-2"
                 }`}
               >
@@ -403,7 +403,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
                     type="button"
                     aria-pressed={videoMode === "real"}
                     onClick={() => setVideoMode("real")}
-                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "real" ? "bg-bg-elev text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "real" ? "bg-bg-elev text-fg" : "text-fg-muted hover:text-fg"}`}
                   >
                     真实视频
                   </button>
@@ -411,7 +411,7 @@ export function AIStudioPanel({ onClose }: { onClose?: () => void }): JSX.Elemen
                     type="button"
                     aria-pressed={videoMode === "digital-human"}
                     onClick={() => setVideoMode("digital-human")}
-                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "digital-human" ? "bg-bg-elev text-fg shadow-sm" : "text-fg-muted hover:text-fg"}`}
+                    className={`flex-1 rounded-md px-2 py-1.5 text-[11px] ${videoMode === "digital-human" ? "bg-bg-elev text-fg" : "text-fg-muted hover:text-fg"}`}
                   >
                     数字人视频
                   </button>

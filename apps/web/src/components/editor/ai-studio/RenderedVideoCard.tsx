@@ -181,8 +181,8 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             aria-pressed={isFavorite}
             title={isFavorite ? "取消收藏" : "收藏该成片"}
             onClick={() => void handleStarClick()}
-            className={`pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg ${
-              isFavorite ? "text-amber-400 hover:text-amber-300" : ""
+            className={`pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg ${
+              isFavorite ? "text-primary hover:text-primary" : ""
             }`}
           >
             <Star size={13} fill={isFavorite ? "currentColor" : "none"} aria-hidden />
@@ -192,7 +192,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             aria-label="悬浮发布"
             title="发布"
             onClick={publishVideo}
-            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
+            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
           >
             <ExternalLink size={13} aria-hidden />
           </button>
@@ -201,7 +201,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             aria-label="悬浮下载"
             title="下载"
             onClick={() => void download()}
-            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 shadow-sm backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
+            className="pointer-events-auto grid h-7 w-7 place-items-center rounded-full border border-border/60 bg-bg-3/80 text-fg-2 backdrop-blur-sm transition-colors hover:bg-bg-3 hover:text-fg"
           >
             <Download size={13} aria-hidden />
           </button>
@@ -238,9 +238,9 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           <div className="mt-1 text-[10px] text-fg-muted">计划 {formatDuration(job.plan.estimatedDurationSec ?? 0)} / 实际 {formatDuration(job.durationSec ?? 0)} · 场景 {job.plan.scenes.length}</div>
         ) : null}
         {job.warnings?.length ? (
-          <ul className="mt-2 space-y-1 rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-1.5" aria-label="生成降级提示">
+          <ul className="mt-2 space-y-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-1.5" aria-label="生成降级提示">
             {job.warnings.map((warning) => (
-              <li key={warning} className="flex items-start gap-1 text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
+              <li key={warning} className="flex items-start gap-1 text-[10px] leading-relaxed text-primary dark:text-primary">
                 <span aria-hidden>⚠</span>
                 <span className="min-w-0">{warning}</span>
               </li>
@@ -248,7 +248,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
           </ul>
         ) : null}
         {evalReport ? (
-          <div className={`mt-2 rounded-md border px-2 py-1.5 ${evalReport.passed ? "border-status-success/30 bg-status-success/10" : "border-amber-500/30 bg-amber-500/10"}`} aria-label="视频质量自检结果">
+          <div className={`mt-2 rounded-md border px-2 py-1.5 ${evalReport.passed ? "border-status-success/30 bg-status-success/10" : "border-primary/30 bg-primary/10"}`} aria-label="视频质量自检结果">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[11px] font-semibold text-fg">
                 质量自检 {evalReport.score} 分 · {gradeLabel(evalReport.grade)} · {evalReport.passed ? "通过" : "待优化"}
@@ -257,7 +257,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                 type="button"
                 disabled={evaluating}
                 onClick={() => void reevaluate()}
-                className="shrink-0 text-[10px] text-violet-600 underline-offset-2 hover:underline disabled:opacity-50 dark:text-violet-300"
+                className="shrink-0 text-[10px] text-primary underline-offset-2 hover:underline disabled:opacity-50 dark:text-primary"
               >
                 {evaluating ? "自检中…" : "重新自检"}
               </button>
@@ -271,7 +271,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             {evalReport.look?.issues?.length ? (
               <ul className="mt-1 space-y-0.5" aria-label="Look 预检问题">
                 {evalReport.look.issues.map((issue, index) => (
-                  <li key={`${issue.code}-${index}`} className="text-[10px] leading-relaxed text-amber-600 dark:text-amber-400">
+                  <li key={`${issue.code}-${index}`} className="text-[10px] leading-relaxed text-primary dark:text-primary">
                     · {issue.message}
                   </li>
                 ))}
@@ -306,7 +306,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             {evalReport.checks?.length ? (
               <div className="mt-1 flex flex-wrap gap-1">
                 {evalReport.checks.map((c) => (
-                  <span key={c.name} className={`rounded px-1.5 py-0.5 text-[9px] ${c.passed ? "bg-status-success/10 text-status-success" : "bg-amber-500/10 text-amber-600 dark:text-amber-400"}`} title={c.detail ?? c.name}>
+                  <span key={c.name} className={`rounded px-1.5 py-0.5 text-[9px] ${c.passed ? "bg-status-success/10 text-status-success" : "bg-primary/10 text-primary dark:text-primary"}`} title={c.detail ?? c.name}>
                     {c.passed ? "✓" : "!"} {c.name}
                   </span>
                 ))}
@@ -319,7 +319,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             <div className="text-[10px] font-medium text-fg-muted">
               480p 审片审核 · {reviewStatus === "approved" ? "已通过" : reviewStatus === "rejected" ? "已驳回" : "待审核"}
               {reviewCounts.open > 0 ? (
-                <span className="ml-1 rounded bg-red-500/15 px-1 py-0.5 text-[9px] text-red-500 dark:text-red-400">
+                <span className="ml-1 rounded bg-status-error/15 px-1 py-0.5 text-[9px] text-status-error dark:text-status-error">
                   待改 {reviewCounts.open} 帧
                 </span>
               ) : null}
@@ -365,7 +365,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
             ) : null}
           </div>
           {!evalReport?.passed ? (
-            <div className="mt-1 text-[9px] leading-relaxed text-amber-600 dark:text-amber-400">
+            <div className="mt-1 text-[9px] leading-relaxed text-primary dark:text-primary">
               自动质量自检通过后才能人工审核通过；可先重新自检或重生成。
             </div>
           ) : null}
@@ -429,7 +429,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                     <span className="min-w-0 flex-1 truncate text-fg-2" title={scene.narration}>{scene.narration?.slice(0, 24) || "镜头"}</span>
                     <span className="shrink-0 text-[9px] text-fg-muted">{status}</span>
                     <button type="button" className="shrink-0 rounded border border-border px-1 py-0.5 text-[9px] text-fg-muted hover:bg-hover" onClick={() => void useVideogenJobsStore.getState().updateScene(job.id, i, { locked: !scene.locked })}>{scene.locked ? "解锁" : "锁定"}</button>
-                    <button type="button" className="shrink-0 rounded border border-violet-500/30 px-1 py-0.5 text-[9px] text-violet-600 hover:bg-violet-500/10 dark:text-violet-300" onClick={() => void useVideogenJobsStore.getState().regenerateScene(job.id, i)}>重生成</button>
+                    <button type="button" className="shrink-0 rounded border border-primary/30 px-1 py-0.5 text-[9px] text-primary hover:bg-primary/10 dark:text-primary" onClick={() => void useVideogenJobsStore.getState().regenerateScene(job.id, i)}>重生成</button>
                   </div>
                 );
               })}
@@ -474,8 +474,8 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
         ) : null}
         <div className="mt-3 grid grid-cols-4 gap-1">
           <Button label="插入时间线" size="sm" variant="primary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={inserting} isDisabled={!hasOpenProject} onClick={() => void insert()} />
-          <Button label="让 AI 改" size="sm" variant="ghost" onClick={() => setQuote({ jobId: job.id, title })} className="whitespace-nowrap border border-violet-500/40 bg-violet-500/15 px-1.5 text-[10px] text-violet-600 hover:bg-violet-500/25 hover:text-violet-700 dark:text-violet-300 dark:hover:text-violet-200" />
-          <Button label="发布" size="sm" variant="ghost" onClick={publishVideo} className="whitespace-nowrap border border-emerald-600/40 bg-emerald-600/10 px-1.5 text-[10px] text-emerald-600 hover:bg-emerald-600/25 dark:text-emerald-400" />
+          <Button label="让 AI 改" size="sm" variant="ghost" onClick={() => setQuote({ jobId: job.id, title })} className="whitespace-nowrap border border-primary/40 bg-primary/15 px-1.5 text-[10px] text-primary hover:bg-primary/25 hover:text-primary dark:text-primary dark:hover:text-primary" />
+          <Button label="发布" size="sm" variant="ghost" onClick={publishVideo} className="whitespace-nowrap border border-status-success/40 bg-status-success/10 px-1.5 text-[10px] text-status-success hover:bg-status-success/25 dark:text-status-success" />
           <Button label="下载" size="sm" variant="secondary" className="whitespace-nowrap px-1.5 text-[10px]" isLoading={downloading} onClick={() => void download()} />
         </div>
         <div className="mt-1.5 grid grid-cols-2 gap-1">
@@ -518,7 +518,7 @@ export function RenderedVideoCard({ job }: { job: VideogenJobDTO }): JSX.Element
                 label={busy ? `提交 ${meta.label} 请求…` : `提交待确认 · ${meta.label}`}
                 size="sm"
                 variant="ghost"
-                className="whitespace-nowrap border border-red-500/30 bg-red-500/10 px-1.5 text-[10px] text-red-600 hover:bg-red-500/20 dark:text-red-400"
+                className="whitespace-nowrap border border-status-error/30 bg-status-error/10 px-1.5 text-[10px] text-status-error hover:bg-status-error/20 dark:text-status-error"
                 isLoading={busy}
                 isDisabled={publishingTarget !== null}
                 onClick={() => void publishDirect(target)}

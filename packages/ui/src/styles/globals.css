@@ -1,75 +1,96 @@
+@import "./apple-design.css";
 @import "tailwindcss";
 
-@custom-variant dark (&:where(.dark, .dark *));
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
 
+/* ============================================================
+   Shared shadcn-compatible theme mapping → DESIGN.md tokens.
+   Single Action Blue accent (#0066CC light / #2997FF dark),
+   flat chrome, SF Pro type stack, DESIGN.md radius ladder.
+   ============================================================ */
 @theme inline {
-  --color-background: hsl(var(--background));
-  --color-foreground: hsl(var(--foreground));
-  --color-card: hsl(var(--card));
-  --color-card-foreground: hsl(var(--card-foreground));
-  --color-popover: hsl(var(--popover));
-  --color-popover-foreground: hsl(var(--popover-foreground));
-  --color-primary: hsl(var(--primary));
-  --color-primary-foreground: hsl(var(--primary-foreground));
-  --color-secondary: hsl(var(--secondary));
-  --color-secondary-foreground: hsl(var(--secondary-foreground));
-  --color-muted: hsl(var(--muted));
-  --color-muted-foreground: hsl(var(--muted-foreground));
-  --color-accent: hsl(var(--accent));
-  --color-accent-foreground: hsl(var(--accent-foreground));
-  --color-destructive: hsl(var(--destructive));
-  --color-destructive-foreground: hsl(var(--destructive-foreground));
-  --color-border: hsl(var(--border));
-  --color-input: hsl(var(--input));
-  --color-ring: hsl(var(--ring));
-  --radius-lg: var(--radius);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-sm: calc(var(--radius) - 4px);
+  --font-sans: var(--ds-font-text);
+  --font-display: var(--ds-font-display);
+
+  --color-background: var(--ds-canvas);
+  --color-foreground: var(--ds-ink);
+  --color-card: var(--ds-canvas);
+  --color-card-foreground: var(--ds-ink);
+  --color-popover: var(--ds-surface-pearl);
+  --color-popover-foreground: var(--ds-ink);
+  --color-primary: var(--ds-primary);
+  --color-primary-foreground: var(--ds-on-primary);
+  --color-secondary: var(--ds-canvas-parchment);
+  --color-secondary-foreground: var(--ds-ink);
+  --color-muted: var(--ds-canvas-parchment);
+  --color-muted-foreground: var(--ds-ink-muted-48);
+  --color-accent: var(--ds-primary);
+  --color-accent-foreground: var(--ds-on-primary);
+  --color-destructive: #ff3b30;
+  --color-destructive-foreground: var(--ds-on-primary);
+  --color-border: var(--ds-hairline);
+  --color-input: var(--ds-hairline);
+  --color-ring: var(--ds-primary-focus);
+
+  --radius-none: var(--ds-radius-none);
+  --radius-xs: var(--ds-radius-xs);
+  --radius-sm: var(--ds-radius-sm);
+  --radius-md: var(--ds-radius-md);
+  --radius-lg: var(--ds-radius-lg);
+  --radius-xl: var(--ds-radius-lg);
+  --radius-2xl: var(--ds-radius-lg);
+  --radius-pill: var(--ds-radius-pill);
+
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-xl: none;
 }
 
 :root {
-  --background: 0 0% 100%;
-  --foreground: 240 10% 3.9%;
-  --card: 0 0% 100%;
-  --card-foreground: 240 10% 3.9%;
-  --popover: 0 0% 100%;
-  --popover-foreground: 240 10% 3.9%;
-  --primary: 142 71% 45%;
-  --primary-foreground: 0 0% 0%;
-  --secondary: 240 4.8% 95.9%;
-  --secondary-foreground: 240 5.9% 10%;
-  --muted: 240 4.8% 95.9%;
-  --muted-foreground: 240 3.8% 46.1%;
-  --accent: 240 4.8% 95.9%;
-  --accent-foreground: 240 5.9% 10%;
-  --destructive: 0 84.2% 60.2%;
-  --destructive-foreground: 0 0% 98%;
-  --border: 240 5.9% 90%;
-  --input: 240 5.9% 90%;
-  --ring: 142 71% 45%;
-  --radius: 0.5rem;
+  --background: var(--ds-canvas);
+  --foreground: var(--ds-ink);
+  --card: var(--ds-canvas);
+  --card-foreground: var(--ds-ink);
+  --popover: var(--ds-surface-pearl);
+  --popover-foreground: var(--ds-ink);
+  --primary: var(--ds-primary);
+  --primary-foreground: var(--ds-on-primary);
+  --secondary: var(--ds-canvas-parchment);
+  --secondary-foreground: var(--ds-ink);
+  --muted: var(--ds-canvas-parchment);
+  --muted-foreground: var(--ds-ink-muted-48);
+  --accent: var(--ds-primary);
+  --accent-foreground: var(--ds-on-primary);
+  --destructive: #ff3b30;
+  --destructive-foreground: var(--ds-on-primary);
+  --border: var(--ds-hairline);
+  --input: var(--ds-hairline);
+  --ring: var(--ds-primary-focus);
+  --radius: var(--ds-radius-md);
 }
 
-.dark {
-  --background: 240 6% 6%;
-  --foreground: 0 0% 95%;
-  --card: 240 6% 10%;
-  --card-foreground: 0 0% 95%;
-  --popover: 240 6% 10%;
-  --popover-foreground: 0 0% 95%;
-  --primary: 142 71% 45%;
-  --primary-foreground: 0 0% 0%;
-  --secondary: 240 4% 16%;
-  --secondary-foreground: 0 0% 95%;
-  --muted: 240 4% 16%;
-  --muted-foreground: 240 5% 65%;
-  --accent: 240 4% 16%;
-  --accent-foreground: 0 0% 95%;
-  --destructive: 0 62% 50%;
-  --destructive-foreground: 0 0% 95%;
-  --border: 240 4% 20%;
-  --input: 240 4% 20%;
-  --ring: 142 71% 45%;
+.dark,
+[data-theme="dark"] {
+  --background: var(--ds-surface-black);
+  --foreground: var(--ds-body-on-dark);
+  --card: var(--ds-surface-tile-1);
+  --card-foreground: var(--ds-body-on-dark);
+  --popover: var(--ds-surface-tile-2);
+  --popover-foreground: var(--ds-body-on-dark);
+  --primary: var(--ds-primary-on-dark);
+  --primary-foreground: var(--ds-on-dark);
+  --secondary: var(--ds-surface-tile-2);
+  --secondary-foreground: var(--ds-body-on-dark);
+  --muted: var(--ds-surface-tile-3);
+  --muted-foreground: var(--ds-body-muted);
+  --accent: var(--ds-primary-on-dark);
+  --accent-foreground: var(--ds-on-dark);
+  --destructive: #ff3b30;
+  --destructive-foreground: var(--ds-on-dark);
+  --border: rgba(255, 255, 255, 0.12);
+  --input: rgba(255, 255, 255, 0.12);
+  --ring: var(--ds-primary-on-dark);
 }
 
 @layer base {
@@ -78,10 +99,14 @@
   ::before,
   ::backdrop,
   ::file-selector-button {
-    border-color: hsl(var(--border));
+    border-color: var(--border);
   }
   body {
-    background: hsl(var(--background));
-    color: hsl(var(--foreground));
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--ds-font-text);
+  }
+  :focus-visible {
+    outline: 2px solid var(--ds-primary-focus);
   }
 }

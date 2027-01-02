@@ -38,24 +38,7 @@ const CATEGORY_ICONS: Record<string, React.ElementType> = {
   custom: Square,
 };
 
-const CATEGORY_GRADIENTS: Record<string, string> = {
-  tiktok: "from-emerald-500 to-cyan-500",
-  "instagram-reels": "from-emerald-500 to-teal-500",
-  "instagram-stories": "from-amber-500 to-emerald-500",
-  "instagram-post": "from-emerald-500 to-teal-500",
-  "youtube-shorts": "from-red-500 to-orange-500",
-  "youtube-video": "from-red-600 to-red-400",
-  facebook: "from-blue-600 to-blue-400",
-  twitter: "from-sky-500 to-blue-500",
-  linkedin: "from-blue-700 to-blue-500",
-  pinterest: "from-red-500 to-rose-400",
-  intro: "from-emerald-500 to-green-500",
-  outro: "from-green-500 to-emerald-500",
-  promo: "from-amber-500 to-orange-500",
-  "lower-third": "from-emerald-500 to-teal-500",
-  slideshow: "from-teal-500 to-cyan-500",
-  custom: "from-zinc-500 to-zinc-400",
-};
+/* DESIGN.md: flat monochrome category thumbnails, no decorative gradients */
 
 export const TemplateCard: React.FC<TemplateCardProps> = ({
   template,
@@ -67,8 +50,6 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
   const preset = SOCIAL_MEDIA_PRESETS[category];
   const isVertical = preset && preset.height > preset.width;
   const Icon = CATEGORY_ICONS[category] || Square;
-  const gradient =
-    CATEGORY_GRADIENTS[category] || "from-primary to-emerald-500";
 
   const formatDuration = (seconds: number): string => {
     if (seconds < 60) return `${seconds}s`;
@@ -85,7 +66,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
       onMouseLeave={() => setIsHovered(false)}
       padding={0}
       variant="muted"
-      className="group relative mb-4 flex w-full flex-col break-inside-avoid rounded-xl bg-background-tertiary border border-border overflow-hidden transition-all duration-200 hover:bg-background-elevated hover:border-border-hover hover:shadow-lg hover:-translate-y-0.5"
+      className="group relative mb-4 flex w-full flex-col break-inside-avoid rounded-xl bg-background-tertiary border border-border overflow-hidden transition-all duration-200 hover:bg-background-elevated hover:border-border-hover"
     >
       <div
         className={`relative flex items-center justify-center overflow-hidden ${
@@ -100,7 +81,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
           />
         ) : (
           <div
-            className={`w-full h-full bg-gradient-to-br ${gradient} opacity-40 flex items-center justify-center`}
+            className="w-full h-full bg-surface-pearl flex items-center justify-center"
           >
             <Icon
               size={32}
@@ -110,7 +91,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
         )}
 
         <div
-          className={`absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent transition-opacity duration-200 ${isHovered ? "opacity-100" : "opacity-0"}`}
+          className={`absolute inset-0 bg-black/25 transition-opacity duration-200 ${isHovered ? "opacity-100" : "opacity-0"}`}
         />
 
         {template.previewVideoUrl && isHovered && (
@@ -126,7 +107,7 @@ export const TemplateCard: React.FC<TemplateCardProps> = ({
         )}
 
         {template.featured && (
-          <div className="absolute top-2 left-2 px-2 py-0.5 bg-amber-500 text-black text-[10px] font-semibold rounded-full flex items-center gap-1">
+          <div className="absolute top-2 left-2 px-2 py-0.5 bg-primary text-black text-[10px] font-semibold rounded-full flex items-center gap-1">
             <Star size={10} fill="currentColor" />
             精选
           </div>

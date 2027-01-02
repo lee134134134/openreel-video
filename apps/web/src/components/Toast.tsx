@@ -24,57 +24,57 @@ const THEME_CONFIG: Record<
   success: {
     light: {
       bg: "bg-bg-1",
-      border: "border-emerald-200",
-      icon: "text-emerald-600",
-      progress: "bg-emerald-500",
+      border: "border-status-success",
+      icon: "text-status-success",
+      progress: "bg-status-success",
     },
     dark: {
       bg: "bg-zinc-900/95",
-      border: "border-emerald-500/30",
-      icon: "text-emerald-400",
-      progress: "bg-emerald-500",
+      border: "border-status-success/30",
+      icon: "text-status-success",
+      progress: "bg-status-success",
     },
   },
   error: {
     light: {
       bg: "bg-bg-1",
-      border: "border-red-200",
-      icon: "text-red-600",
-      progress: "bg-red-500",
+      border: "border-status-error",
+      icon: "text-status-error",
+      progress: "bg-status-error",
     },
     dark: {
       bg: "bg-zinc-900/95",
-      border: "border-red-500/30",
-      icon: "text-red-400",
-      progress: "bg-red-500",
+      border: "border-status-error/30",
+      icon: "text-status-error",
+      progress: "bg-status-error",
     },
   },
   warning: {
     light: {
       bg: "bg-bg-1",
-      border: "border-amber-200",
-      icon: "text-amber-600",
-      progress: "bg-amber-500",
+      border: "border-primary",
+      icon: "text-primary",
+      progress: "bg-primary",
     },
     dark: {
       bg: "bg-zinc-900/95",
-      border: "border-amber-500/30",
-      icon: "text-amber-400",
-      progress: "bg-amber-500",
+      border: "border-primary/30",
+      icon: "text-primary",
+      progress: "bg-primary",
     },
   },
   info: {
     light: {
       bg: "bg-bg-1",
-      border: "border-blue-200",
-      icon: "text-blue-600",
-      progress: "bg-blue-500",
+      border: "border-primary",
+      icon: "text-primary",
+      progress: "bg-primary",
     },
     dark: {
       bg: "bg-zinc-900/95",
-      border: "border-blue-500/30",
-      icon: "text-blue-400",
-      progress: "bg-blue-500",
+      border: "border-primary/30",
+      icon: "text-primary",
+      progress: "bg-primary",
     },
   },
 };
@@ -127,7 +127,7 @@ const ToastItem = React.forwardRef<HTMLDivElement, ToastItemProps>(
       className={`
         relative overflow-hidden
         min-w-[320px] max-w-[420px]
-        rounded-xl border shadow-lg
+        rounded-lg border
         ${config.bg} ${config.border}
         backdrop-blur-xl
       `}

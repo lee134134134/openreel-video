@@ -222,7 +222,7 @@ export const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  <div className="w-full h-full bg-gradient-to-br from-primary/20 to-emerald-500/20 flex items-center justify-center">
+                  <div className="w-full h-full bg-surface-pearl flex items-center justify-center">
                     <Play size={40} className="text-text-muted" />
                   </div>
                 )}
@@ -247,7 +247,7 @@ export const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
                       >
                         <div
                           className="w-2 h-2 rounded-full"
-                          style={{ backgroundColor: scene.color || "#22c55e" }}
+                          style={{ backgroundColor: scene.color || "var(--ds-primary)" }}
                         />
                         <span className="text-text-secondary">
                           {scene.label}
@@ -324,8 +324,8 @@ export const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
               )}
 
               {error && (
-                <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg">
-                  <Text type="supporting" className="text-sm text-red-400">{error}</Text>
+                <div className="p-3 bg-status-error/10 border border-status-error/30 rounded-lg">
+                  <Text type="supporting" className="text-sm text-status-error">{error}</Text>
                 </div>
               )}
             </div>
@@ -345,7 +345,6 @@ export const TemplatePreviewModal: React.FC<TemplatePreviewModalProps> = ({
             variant="primary"
             onClick={handleApply}
             isDisabled={isApplying}
-            className="shadow-glow"
           />
         </LayoutFooter>
         }
@@ -486,7 +485,7 @@ const PlaceholderInput: React.FC<PlaceholderInputProps> = ({
           {placeholder.label}
         </Text>
         {placeholder.required && (
-          <span className="text-red-400 text-xs">*</span>
+          <span className="text-status-error text-xs">*</span>
         )}
       </div>
       {placeholder.description && placeholder.type !== "boolean" && (

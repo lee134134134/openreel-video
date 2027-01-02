@@ -300,8 +300,8 @@ export function KieAIImageDialog({ open, onClose, sourceFile, previewUrl }: Prop
 
           {step === "error" && (
             <div className="space-y-4 py-2">
-              <Card variant="muted" padding={3} className="border border-red-500/30 bg-red-500/10">
-                <Text type="body" display="block" className="text-red-400">
+              <Card variant="muted" padding={3} className="border border-status-error/30 bg-status-error/10">
+                <Text type="body" display="block" className="text-status-error">
                   {errorMsg}
                 </Text>
               </Card>

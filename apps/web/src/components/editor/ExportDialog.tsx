@@ -1721,7 +1721,7 @@ export const ExportDialog: React.FC<ExportDialogProps> = ({
                       deviceProfile?.encoding[
                         customSettings.codec as keyof typeof deviceProfile.encoding
                       ]?.hardware && (
-                        <div className="flex items-center gap-1 text-green-500">
+                        <div className="flex items-center gap-1 text-status-success">
                           <Zap size={12} />
                           硬件加速
                         </div>

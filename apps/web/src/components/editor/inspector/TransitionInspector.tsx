@@ -384,7 +384,7 @@ const TransitionPreview: React.FC<{
         style={{ ...styles.clipA, transition: "none" }}
       />
       <div
-        className="absolute inset-0 bg-green-500/30"
+        className="absolute inset-0 bg-status-success/30"
         style={{ ...styles.clipB, transition: "none" }}
       />
       {(type === "dipToBlack" || type === "dipToWhite") && (
@@ -1017,8 +1017,8 @@ export const TransitionInspector: React.FC<TransitionInspectorProps> = ({
 
       {/* Validation Warning */}
       {validation.warning && (
-        <Card variant="muted" padding={2} className="border border-yellow-500/30 bg-yellow-500/10">
-          <Text type="supporting" className="text-[10px] text-yellow-500">
+        <Card variant="muted" padding={2} className="border border-primary/30 bg-primary/10">
+          <Text type="supporting" className="text-[10px] text-primary">
             {validation.warning}
           </Text>
         </Card>
@@ -1077,7 +1077,7 @@ export const TransitionInspector: React.FC<TransitionInspectorProps> = ({
             variant="secondary"
             size="sm"
             onClick={handleRemove}
-            className="flex-1 py-2 bg-red-500/10 border border-red-500/30 rounded-lg text-[10px] text-red-400 hover:bg-red-500/20 transition-colors flex items-center justify-center gap-1"
+            className="flex-1 py-2 bg-status-error/10 border border-status-error/30 rounded-lg text-[10px] text-status-error hover:bg-status-error/20 transition-colors flex items-center justify-center gap-1"
           />
         ) : (
           <Button
@@ -1098,7 +1098,7 @@ export const TransitionInspector: React.FC<TransitionInspectorProps> = ({
 
       {/* Error Message */}
       {!validation.valid && validation.error && (
-        <Text type="supporting" className="block text-center text-[10px] text-red-400">
+        <Text type="supporting" className="block text-center text-[10px] text-status-error">
           {validation.error}
         </Text>
       )}

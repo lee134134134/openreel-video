@@ -679,7 +679,7 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
       />
 
       <Card
-        variant="green"
+        variant="default"
         padding={2}
         className="flex items-center justify-between border border-primary/30"
       >
@@ -706,8 +706,8 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
       </Card>
 
       {!hasLocalTts && (
-        <Card variant="yellow" padding={2} className="border border-amber-500/30">
-          <Text type="supporting" className="text-[10px] text-amber-400">
+        <Card variant="yellow" padding={2} className="border border-primary/30">
+          <Text type="supporting" className="text-[10px] text-primary">
             本地 indexTTS2 服务不可用。请启动本地配音服务（services/indextts2）后再试。
           </Text>
         </Card>
@@ -757,7 +757,7 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
           </label>
         )}
         {oralMode === "digital" && (
-          <Text type="supporting" className="block text-[9px] leading-relaxed text-amber-400">
+          <Text type="supporting" className="block text-[9px] leading-relaxed text-primary">
             数字人口播会以当前口播稿创建 /videogen/live 任务（参考人像 + 分镜 I2V/TTS）；真实口型同步 lipsync 仍未配置。
           </Text>
         )}
@@ -927,7 +927,7 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
       <div className="flex items-center justify-between">
         <Text
           type="supporting"
-          className={`text-[9px] ${spokenChars >= ORAL_TARGET_CHARS ? "text-green-400" : "text-amber-400"}`}
+          className={`text-[9px] ${spokenChars >= ORAL_TARGET_CHARS ? "text-status-success" : "text-primary"}`}
         >
           {spokenChars.toLocaleString()} / {ORAL_TARGET_CHARS.toLocaleString()} 字
         </Text>
@@ -937,8 +937,8 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
       </div>
 
       {oralizeNote && (
-        <Card variant="yellow" padding={2} className="border border-amber-500/30">
-          <Text type="supporting" className="text-[9px] text-amber-400">
+        <Card variant="yellow" padding={2} className="border border-primary/30">
+          <Text type="supporting" className="text-[9px] text-primary">
             {oralizeNote}
           </Text>
         </Card>
@@ -950,13 +950,13 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
           padding={2}
           role="alert"
           aria-label="文本完整性提示"
-          className="border border-amber-500/30"
+          className="border border-primary/30"
         >
-          <Text type="supporting" weight="medium" className="block text-[9px] text-amber-400">
+          <Text type="supporting" weight="medium" className="block text-[9px] text-primary">
             文本完整性提示（仍可继续，但建议先检查）
           </Text>
           {[...new Set([...textIntegrity, ...generationWarnings])].map((warning) => (
-            <Text key={warning} type="supporting" className="block text-[9px] text-amber-400">
+            <Text key={warning} type="supporting" className="block text-[9px] text-primary">
               · {warning}
             </Text>
           ))}
@@ -964,8 +964,8 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
       )}
 
       {selectedVoiceInfo && selectedVoiceInfo.configured === false && (
-        <Card variant="yellow" padding={2} role="status" aria-label="声纹未配置" className="border border-amber-500/30">
-          <Text type="supporting" className="block text-[9px] leading-relaxed text-amber-400">
+        <Card variant="yellow" padding={2} role="status" aria-label="声纹未配置" className="border border-primary/30">
+          <Text type="supporting" className="block text-[9px] leading-relaxed text-primary">
             当前音色「{selectedVoiceInfo.label}」未绑定参考音频（将回退默认参考音色）。请把 3–10 秒干净人声放到
             services/indextts2/voices/{selectedVoiceInfo.id}.wav，或配置 INDEXTTS2_VOICE_MAP / INDEXTTS2_REF_AUDIO。
           </Text>
@@ -988,25 +988,25 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
         <Card
           variant="red"
           padding={2}
-          className="flex items-center justify-between gap-2 border border-red-500/30"
+          className="flex items-center justify-between gap-2 border border-status-error/30"
         >
-          <Text type="supporting" className="text-[10px] text-red-400">
+          <Text type="supporting" className="text-[10px] text-status-error">
             {error}
           </Text>
         </Card>
       )}
 
       {successMsg && (
-        <Card variant="green" padding={2} className="border border-green-500/30">
-          <Text type="supporting" className="text-[10px] text-green-400">
+        <Card variant="default" padding={2} className="border border-status-success/30">
+          <Text type="supporting" className="text-[10px] text-status-success">
             {successMsg}
           </Text>
         </Card>
       )}
 
       {digitalMsg && (
-        <Card variant="green" padding={2} className="border border-green-500/30">
-          <Text type="supporting" className="text-[10px] text-green-400">
+        <Card variant="default" padding={2} className="border border-status-success/30">
+          <Text type="supporting" className="text-[10px] text-status-success">
             {digitalMsg}
           </Text>
         </Card>
@@ -1069,10 +1069,10 @@ const projectId = hasOpenProject ? activeProjectId : ttsWorkspaceId();
         <Card
           variant="yellow"
           padding={2}
-          className="flex items-center gap-1.5 border border-amber-500/30"
+          className="flex items-center gap-1.5 border border-primary/30"
         >
-          <AlertTriangle size={12} className="text-amber-400 shrink-0" aria-hidden />
-          <Text type="supporting" className="text-[9px] text-amber-400">
+          <AlertTriangle size={12} className="text-primary shrink-0" aria-hidden />
+          <Text type="supporting" className="text-[9px] text-primary">
             Unsaved audio — save to media, add to timeline, or download to keep it.
           </Text>
         </Card>

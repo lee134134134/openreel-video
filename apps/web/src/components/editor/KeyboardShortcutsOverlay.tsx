@@ -173,7 +173,7 @@ export const KeyboardShortcutsOverlay: React.FC<
         content={
           <LayoutContent className="max-h-[65vh] overflow-y-auto">
         <div className="space-y-4">
-        {shortcutError && <p role="status" className="text-sm text-red-400">{shortcutError}</p>}
+        {shortcutError && <p role="status" className="text-sm text-status-error">{shortcutError}</p>}
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
             <ToolcraftTextInputControl
@@ -199,7 +199,7 @@ export const KeyboardShortcutsOverlay: React.FC<
               <Card
                 variant="default"
                 padding={1}
-                className="absolute top-full right-0 z-10 mt-1 w-56 border border-border shadow-lg"
+                className="absolute top-full right-0 z-10 mt-1 w-56 border border-border"
               >
                 {presets.map((preset) => (
                   <ClickableCard

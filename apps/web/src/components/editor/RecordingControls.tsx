@@ -35,7 +35,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
         variant="destructive"
         size="md"
         onClick={expandControls}
-        className="fixed bottom-6 right-6 z-[200] flex items-center gap-2 px-4 py-2 bg-red-600 rounded-full shadow-2xl hover:bg-red-700 transition-all group"
+        className="fixed bottom-6 right-6 z-[200] flex items-center gap-2 px-4 py-2 bg-status-error rounded-full hover:bg-status-error transition-all group"
       >
         <div className="w-3 h-3 bg-white rounded-full animate-pulse" />
         <span className="text-sm font-bold text-white">
@@ -47,7 +47,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
 
   return (
     <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[200]">
-      <div className="flex items-center gap-4 px-6 py-4 bg-background-secondary/95 backdrop-blur-xl border border-border rounded-2xl shadow-2xl">
+      <div className="flex items-center gap-4 px-6 py-4 bg-background-secondary/95 backdrop-blur-xl border border-border rounded-2xl">
         <div className="flex items-center gap-3">
           <div
             className={`w-3 h-3 rounded-full ${
@@ -88,7 +88,7 @@ export const RecordingControls: React.FC<RecordingControlsProps> = ({
             size="lg"
             variant="destructive"
             onClick={onStop}
-            className="p-3 bg-red-600 hover:bg-red-700 rounded-xl transition-colors"
+            className="p-3 bg-status-error hover:bg-status-error rounded-xl transition-colors"
           />
 
           <IconButton

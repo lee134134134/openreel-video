@@ -1019,7 +1019,7 @@ export const InspectorPanel: React.FC = () => {
           </InspectorTabErrorBoundary>
         ) : selectedTransition && transitionClipA ? (
           <div className="space-y-3">
-            <Card variant="green" padding={3} className="rounded-lg border border-accent/30 bg-accent-soft">
+            <Card variant="default" padding={3} className="rounded-lg border border-accent/30 bg-accent-soft">
               <div className="flex items-center gap-2">
                 <Shuffle size={14} className="text-accent" aria-hidden />
                 <Text type="supporting" weight="bold" className="text-fg">
@@ -1055,7 +1055,7 @@ export const InspectorPanel: React.FC = () => {
         ) : selectedSubtitle ? (
           <>
             {/* Subtitle Info */}
-            <Card variant="green" padding={3} className="mb-4 rounded-lg border border-accent/30 bg-accent-soft">
+            <Card variant="default" padding={3} className="mb-4 rounded-lg border border-accent/30 bg-accent-soft">
               <div className="flex items-center gap-2 mb-1">
                 <Captions size={14} className="text-accent" aria-hidden />
                 <Text type="supporting" weight="bold" className="text-accent">
@@ -1197,8 +1197,8 @@ export const InspectorPanel: React.FC = () => {
                 {selectedSubtitle.animationStyle &&
                   selectedSubtitle.animationStyle !== "none" &&
                   !selectedSubtitle.words?.length && (
-                    <Card variant="muted" padding={2} className="bg-amber-400/10">
-                      <Text type="supporting" display="block" className="text-[9px] text-amber-400">
+                    <Card variant="muted" padding={2} className="bg-primary/10">
+                      <Text type="supporting" display="block" className="text-[9px] text-primary">
                       没有词级时间数据。重新生成字幕后即可启用动画。
                       </Text>
                     </Card>
@@ -1433,7 +1433,7 @@ export const InspectorPanel: React.FC = () => {
                   removeSubtitle(selectedSubtitle.id);
                 }}
                 variant="destructive"
-                className="w-full border border-red-500/30 bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                className="w-full border border-status-error/30 bg-status-error/20 text-status-error hover:bg-status-error/30"
               />
             </div>
           </>

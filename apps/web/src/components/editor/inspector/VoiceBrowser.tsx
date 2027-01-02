@@ -118,7 +118,7 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
         {favoriteVoices.length > 0 && (
           <div className="space-y-1.5">
             <span className="text-[9px] text-fg-3 flex items-center gap-1">
-              <Star size={9} className="text-amber-400 fill-amber-400" /> 收藏
+              <Star size={9} className="text-primary fill-primary" /> 收藏
             </span>
             <div className="flex flex-wrap gap-1.5">
               {favoriteVoices.map((fav) => (
@@ -136,7 +136,7 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
                       : "bg-bg-2 text-fg-2 hover:text-fg border border-border"
                   }`}
                 >
-                  <Star size={8} className="text-amber-400 fill-amber-400" />
+                  <Star size={8} className="text-primary fill-primary" />
                   <span>{fav.name}</span>
                   {fav.previewUrl && (
                     <IconButton
@@ -194,7 +194,7 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
               {filteredVoices.length === 0 ? (
                 <div className="p-3 text-center text-[10px] text-fg-3">
                   {isLoadingVoices ? "正在加载语音…" : allVoices.length === 0 ? (
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/15 px-3 py-1.5 font-medium text-amber-400">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/15 px-3 py-1.5 font-medium text-primary">
                       会话未解锁：请在设置中解锁后浏览语音
                     </span>
                   ) : "没有匹配的语音"}
@@ -227,11 +227,11 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
                             </span>
                           )}
                           {voice.configured === false ? (
-                            <span className="text-[8px] px-1 py-0.5 rounded bg-amber-500/20 text-amber-400" title={voice.reference ? `参考音频来源：${voice.reference}` : undefined}>
+                            <span className="text-[8px] px-1 py-0.5 rounded bg-primary/20 text-primary" title={voice.reference ? `参考音频来源：${voice.reference}` : undefined}>
                               未配置声纹
                             </span>
                           ) : voice.configured === true ? (
-                            <span className="text-[8px] px-1 py-0.5 rounded bg-green-500/20 text-green-400" title={voice.referencePath ?? voice.reference ?? "已绑定参考音频"}>
+                            <span className="text-[8px] px-1 py-0.5 rounded bg-status-success/20 text-status-success" title={voice.referencePath ?? voice.reference ?? "已绑定参考音频"}>
                               已配置声纹
                             </span>
                           ) : null}
@@ -277,7 +277,7 @@ export const VoiceBrowser: React.FC<VoiceBrowserProps> = ({
                             toggleFavoriteVoice(voice);
                           }}
                           className={`p-1 rounded hover:bg-bg-elev transition-colors ${
-                            isFav ? "text-amber-400" : "text-fg-3 hover:text-amber-400"
+                            isFav ? "text-primary" : "text-fg-3 hover:text-primary"
                           }`}
                         />
                       </div>

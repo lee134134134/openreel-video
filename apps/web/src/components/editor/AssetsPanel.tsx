@@ -317,13 +317,13 @@ const MediaThumbnail: React.FC<{
       : "text-status-info/50";
 
   const borderClass = item.kieaiError
-    ? "border-red-500 ring-1 ring-red-500/50 shadow-[0_0_10px_rgba(239,68,68,0.3)]"
+    ? "border-status-error ring-1 ring-status-error/50"
     : item.isPending
-    ? "border-primary ring-1 ring-primary shadow-glow"
+    ? "border-primary ring-1 ring-primary"
     : item.isPlaceholder
-      ? "border-yellow-500 ring-1 ring-yellow-500/50 shadow-[0_0_10px_rgba(234,179,8,0.3)]"
+      ? "border-primary ring-1 ring-primary/50"
       : isSelected
-        ? "border-accent ring-1 ring-accent/40 shadow-sm"
+        ? "border-accent ring-1 ring-accent/40"
         : "border-border hover:border-border-strong";
 
   const hoverOverlay = (
@@ -331,9 +331,9 @@ const MediaThumbnail: React.FC<{
       {item.kieaiError ? (
         <PanelIconButton
           label="重新生成"
-          icon={<RefreshCw size={14} className="text-red-400" />}
+          icon={<RefreshCw size={14} className="text-status-error" />}
           onClick={(e) => { e.stopPropagation(); onRetryKieAI?.(); }}
-          className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
+          className="p-2 bg-status-error/20 rounded-full hover:bg-status-error/40 backdrop-blur-xs transition-colors"
         />
       ) : item.isPending ? (
         <div title="KieAI 生成进行中…" className="p-2">
@@ -343,15 +343,15 @@ const MediaThumbnail: React.FC<{
         <>
           <PanelIconButton
             label="替换素材"
-            icon={<RefreshCw size={14} className="text-yellow-500" />}
+            icon={<RefreshCw size={14} className="text-primary" />}
             onClick={(e) => { e.stopPropagation(); onReplace(); }}
-            className="p-2 bg-yellow-500/20 rounded-full hover:bg-yellow-500/40 backdrop-blur-xs transition-colors"
+            className="p-2 bg-primary/20 rounded-full hover:bg-primary/40 backdrop-blur-xs transition-colors"
           />
           <PanelIconButton
             label="删除"
-            icon={<Trash2 size={14} className="text-red-400" />}
+            icon={<Trash2 size={14} className="text-status-error" />}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
+            className="p-2 bg-status-error/20 rounded-full hover:bg-status-error/40 backdrop-blur-xs transition-colors"
           />
         </>
       ) : (
@@ -372,9 +372,9 @@ const MediaThumbnail: React.FC<{
           />
           <PanelIconButton
             label="删除"
-            icon={<Trash2 size={14} className="text-red-400" />}
+            icon={<Trash2 size={14} className="text-status-error" />}
             onClick={(e) => { e.stopPropagation(); onDelete(); }}
-            className="p-2 bg-red-500/20 rounded-full hover:bg-red-500/40 backdrop-blur-xs transition-colors"
+            className="p-2 bg-status-error/20 rounded-full hover:bg-status-error/40 backdrop-blur-xs transition-colors"
           />
         </>
       )}
@@ -403,8 +403,8 @@ const MediaThumbnail: React.FC<{
             </div>
           )}
           {item.kieaiError && (
-            <div className="absolute inset-0 flex items-center justify-center bg-red-500/10">
-              <AlertTriangle size={12} className="text-red-400" />
+            <div className="absolute inset-0 flex items-center justify-center bg-status-error/10">
+              <AlertTriangle size={12} className="text-status-error" />
             </div>
           )}
           {!item.kieaiError && item.isPending && (
@@ -413,8 +413,8 @@ const MediaThumbnail: React.FC<{
             </div>
           )}
           {!item.kieaiError && !item.isPending && item.isPlaceholder && (
-            <div className="absolute inset-0 flex items-center justify-center bg-yellow-500/10">
-              <AlertTriangle size={12} className="text-yellow-500/70" />
+            <div className="absolute inset-0 flex items-center justify-center bg-primary/10">
+              <AlertTriangle size={12} className="text-primary/70" />
             </div>
           )}
         </div>
@@ -442,9 +442,9 @@ const MediaThumbnail: React.FC<{
             {item.kieaiError ? (
               <PanelIconButton
                 label="重新生成"
-                icon={<RefreshCw size={12} className="text-red-400" />}
+                icon={<RefreshCw size={12} className="text-status-error" />}
                 onClick={(e) => { e.stopPropagation(); onRetryKieAI?.(); }}
-                className="p-1 bg-red-500/20 rounded hover:bg-red-500/40 transition-colors"
+                className="p-1 bg-status-error/20 rounded hover:bg-status-error/40 transition-colors"
               />
             ) : item.isPending ? (
               <div className="p-1" title="正在生成…">
@@ -454,15 +454,15 @@ const MediaThumbnail: React.FC<{
               <>
                 <PanelIconButton
                   label="替换素材"
-                  icon={<RefreshCw size={12} className="text-yellow-500" />}
+                  icon={<RefreshCw size={12} className="text-primary" />}
                   onClick={(e) => { e.stopPropagation(); onReplace(); }}
-                  className="p-1 bg-yellow-500/20 rounded hover:bg-yellow-500/40 transition-colors"
+                  className="p-1 bg-primary/20 rounded hover:bg-primary/40 transition-colors"
                 />
                 <PanelIconButton
                   label="删除"
-                  icon={<Trash2 size={12} className="text-red-400" />}
+                  icon={<Trash2 size={12} className="text-status-error" />}
                   onClick={(e) => { e.stopPropagation(); onDelete(); }}
-                  className="p-1 bg-red-500/20 rounded hover:bg-red-500/40 transition-colors"
+                  className="p-1 bg-status-error/20 rounded hover:bg-status-error/40 transition-colors"
                 />
               </>
             ) : (
@@ -483,9 +483,9 @@ const MediaThumbnail: React.FC<{
                 />
                 <PanelIconButton
                   label="删除"
-                  icon={<Trash2 size={12} className="text-red-400" />}
+                  icon={<Trash2 size={12} className="text-status-error" />}
                   onClick={(e) => { e.stopPropagation(); onDelete(); }}
-                  className="p-1 bg-red-500/20 rounded hover:bg-red-500/40 transition-colors"
+                  className="p-1 bg-status-error/20 rounded hover:bg-status-error/40 transition-colors"
                 />
               </>
             )}
@@ -493,7 +493,7 @@ const MediaThumbnail: React.FC<{
         )}
 
         {isSelected && (
-          <div className="w-2 h-2 bg-accent rounded-full shadow-sm shrink-0" />
+          <div className="w-2 h-2 bg-accent rounded-full shrink-0" />
         )}
       </div>
     );
@@ -546,7 +546,7 @@ const MediaThumbnail: React.FC<{
 
         {/* KieAI Error Badge */}
         {item.kieaiError && (
-          <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-red-500 rounded text-[8px] text-white font-bold flex items-center gap-1">
+          <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-status-error rounded text-[8px] text-white font-bold flex items-center gap-1">
             <AlertTriangle size={8} />
             失败
           </div>
@@ -562,7 +562,7 @@ const MediaThumbnail: React.FC<{
 
         {/* Missing Asset Badge */}
         {!item.kieaiError && !item.isPending && item.isPlaceholder && (
-          <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-yellow-500 rounded text-[8px] text-black font-bold flex items-center gap-1">
+          <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-primary rounded text-[8px] text-black font-bold flex items-center gap-1">
             <AlertTriangle size={10} />
             缺失
           </div>
@@ -577,8 +577,8 @@ const MediaThumbnail: React.FC<{
 
         {/* Error overlay */}
         {item.kieaiError && !isHovered && (
-          <div className="absolute inset-0 flex items-center justify-center bg-red-500/10">
-            <AlertTriangle size={viewMode === "small" ? 20 : 32} className="text-red-400/60" />
+          <div className="absolute inset-0 flex items-center justify-center bg-status-error/10">
+            <AlertTriangle size={viewMode === "small" ? 20 : 32} className="text-status-error/60" />
           </div>
         )}
 
@@ -591,8 +591,8 @@ const MediaThumbnail: React.FC<{
 
         {/* Warning icon overlay for placeholders */}
         {!item.kieaiError && !item.isPending && item.isPlaceholder && !isHovered && (
-          <div className="absolute inset-0 flex items-center justify-center bg-yellow-500/10">
-            <AlertTriangle size={viewMode === "small" ? 20 : 32} className="text-yellow-500/50" />
+          <div className="absolute inset-0 flex items-center justify-center bg-primary/10">
+            <AlertTriangle size={viewMode === "small" ? 20 : 32} className="text-primary/50" />
           </div>
         )}
 
@@ -601,7 +601,7 @@ const MediaThumbnail: React.FC<{
 
         {/* Selection indicator */}
         {isSelected && (
-          <div className="absolute top-1 right-1 w-2 h-2 bg-accent rounded-full shadow-sm" />
+          <div className="absolute top-1 right-1 w-2 h-2 bg-accent rounded-full" />
         )}
       </div>
 
@@ -1097,22 +1097,22 @@ export const AssetsPanel: React.FC = () => {
                   onClick={() => setShowOnlyMissing(!showOnlyMissing)}
                   className={`w-full px-3 py-2 rounded-lg border text-xs font-medium transition-all flex items-center justify-between ${
                     showOnlyMissing
-                      ? "bg-yellow-500/10 border-yellow-500 text-yellow-500"
-                      : "bg-background-tertiary border-border text-text-secondary hover:border-yellow-500/50"
+                      ? "bg-primary/10 border-primary text-primary"
+                      : "bg-background-tertiary border-border text-text-secondary hover:border-primary/50"
                   }`}
                 >
                   <div className="flex items-center gap-2">
                     <AlertTriangle size={14} />
                     <span>只显示缺失素材</span>
                   </div>
-                  <div className="px-2 py-0.5 rounded-full bg-yellow-500 text-black text-[10px] font-bold">
+                  <div className="px-2 py-0.5 rounded-full bg-primary text-black text-[10px] font-bold">
                     {missingAssetsCount}
                   </div>
                 </PanelButton>
                 <PanelButton
                   label="从文件夹重新链接"
                   onClick={handleRelinkFromFolder}
-                  className="w-full px-3 py-2 rounded-lg border border-yellow-500/40 bg-yellow-500/5 text-yellow-500 text-xs font-medium transition-all hover:bg-yellow-500/15 flex items-center gap-2"
+                  className="w-full px-3 py-2 rounded-lg border border-primary/40 bg-primary/5 text-primary text-xs font-medium transition-all hover:bg-primary/15 flex items-center gap-2"
                 >
                   <RefreshCw size={14} />
                   <span>从文件夹重新链接…</span>
@@ -1174,7 +1174,7 @@ export const AssetsPanel: React.FC = () => {
 
                 {isDragOver && (
                   <div className="absolute inset-4 border-2 border-dashed border-accent rounded-xl flex items-center justify-center bg-accent-soft pointer-events-none z-50 backdrop-blur-xs">
-                    <div className="text-accent text-sm font-bold bg-bg-1 px-4 py-2 rounded-full shadow-lg">
+                    <div className="text-accent text-sm font-bold bg-bg-1 px-4 py-2 rounded-full">
                       拖放文件以导入
                     </div>
                   </div>
